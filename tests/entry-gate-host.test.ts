@@ -271,4 +271,23 @@ describe('entry gate on a when-capable host', () => {
     // 但子代理仍然恒封（白名单为空），共享不等于给子代理开口子。
     expect(when('bcdp_help')({ agent: childAgent })).toBe(false)
   })
+
+  it('entryGateOff: true also disables the subagent deny guard (1.22.9 regression lock)', () => {
+    // 逃生阀过去只关掉 `when` 那条路（staticGate），installSubagentGuard 仍
+    // 无条件对每个子代理 deny 全部 bcdp_*，翻开关毫无可观测变化——与 config.ts:229
+    // 的字段描述「no per-subagent filtering」矛盾。1.22.9 起该 guard 也读同一个
+    // 活开关：entryGateOff:true 时子代理路径必须零 restrict 调用。
+    const { ctx, registered, listeners } = makeWhenHost()
+    apply(ctx as never, { entryGateOff: true })
+    const restrictCalls: Array<{ deny: string[] }> = []
+    const childWithScope = {
+      id: 'child-off', session: { id: 'child-off', header: { delegationDepth: 1 } },
+      ctx: { tools: {
+        schemas: () => registered.map((r) => ({ name: r.name })),
+        restrict: (filter: { deny: string[] }) => { restrictCalls.push(filter); return () => {} },
+      } },
+    }
+    for (const listener of listeners.get('agent/created') ?? []) listener({ agent: childWithScope })
+    expect(restrictCalls).toEqual([])
+  })
 })

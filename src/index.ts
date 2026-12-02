@@ -3609,6 +3609,15 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
    * 规避宿主对未知名抛错；白名单放行的名字不 deny。
    */
   const installSubagentGuard = (agent: unknown): void => {
+    // 1.22.9 — the escape valve must cover THIS path too. `entryGateOff` is
+    // documented (config.ts:229) as "no per-session or per-subagent filtering",
+    // but before 1.22.9 it only cleared `staticGate` (the `when` predicate);
+    // this guard kept denying every bcdp_* tool to every subagent, so flipping
+    // the switch changed nothing observable. Read the same live switch here, once
+    // per agent creation. Only `entryGateOff`, NOT `staticGate`: on hosts without
+    // `when` this guard is the ONLY subagent isolation, and gating it on
+    // staticGate would change old-host behaviour beyond this fix's scope.
+    if (cfg.entryGateOff) return
     const a = agent as
       | (AgentLike & {
           ctx?: {

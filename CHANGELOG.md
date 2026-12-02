@@ -1,18 +1,47 @@
-## 1.21.6-rc.1 (2026-12-02)
+## 1.22.0-rc.1 (2026-12-02)
 
-**修复 #23：`localHeadless` 在 ego runtime 路径上从未生效——设置开关空转，Windows 上永远有窗口。顺带补上 `.volatile()` 与平台代价说明。**
+**工具入口门控：37 个 `bcdp_*` 的可见性改为按 session / 子代理逐 step 判定（宿主 `when`），子代理默认零 `bcdp_*`（含 `bcdp_help`），同实例多会话不再串味。**
 
-- 根因（报告人定位，与源码一致）：真实本地启动走 `ego-browser nodejs`（vendored ego runtime），
-  它只从进程环境读 `EGO_LINUX_HEADLESS`；`resolveEgoEnv()` 只用 `isHeadlessDetected()`
-  （非 win32/darwin 且无 DISPLAY）推导该变量，**从不读 `cfg.localHeadless`**；而 CLI 的 `--headless`
-  又被 `EGO_CLI_BLOCKED` 明确挡住。于是字段只对 chrome 直启路径 `launchLocalBrowser` 生效，
-  ego 路径完全没接线。
-- 改动：`resolveEgoEnv()` 判定改为 `isHeadlessDetected(platform, env) || cfg?.localHeadless === true`，
-  仍只在 `EGO_LINUX_HEADLESS === undefined` 时填 —— 用户显式设的环境变量优先，不覆盖。
-- 附带：`localHeadless` / `localUserDataDir` 补 `.volatile()`，设置卡改值不再需要重载（#3 遗留项）。
-- 文案：设置卡与 config 描述同步写明「仅作用于本插件自己拉起的浏览器（ego 运行时或 chrome 直启）；
-  Windows 上退回软件渲染，观察窗约 1 fps，截图/读页面/点击不受影响；要完全静默请改用 obscura / lightpanda 连接行」。
-- 门禁：`tsc` 干净、`vitest run` 全绿（含新增 `tests/resolve-ego-env-headless.test.ts`）。
+- 新模块 `src/entryGate.ts`：纯判定、零宿主依赖（不 import cordis，可脱离 peer typecheck）。唯一规则表（`GATE_RULES_VERSION = 2`）——
+  无 agent → `true`（fail-open）；`delegationDepth > 0` → 白名单命中才 `true`；`depth = 0` → `core` 恒可见，
+  否则 `eager` 或**本会话** grant；任何异常 → `true`。`GATE_RULES_VERSION = 1`，漂移由
+  `tests/fixtures/gate-rules.ts` 与单测双向钉住。
+- 注册面静态化（R4）：37 个工具挂载即全部注册一次，可见性交给 `ToolRegistrationOptions.when`（false 时从
+  **声明与派发两者**移除，schema 成本为零）。名字常驻后 `ctx.tools.restrict({deny})` / preset `toolFilter`
+  的静态名单才可用——反注册模式下这些名字会因「未知名」抛错。`reapply()` 只服务配置级封印（四个面板开关），
+  不再有「活动驱动反注册」这条第二真相路径；`tryRestrictSession` 删除。
+- 活动状态按会话（R3）：`browserActive` 布尔 → `activeSessions: Set<sessionId>`，解锁记忆
+  `entryState.grants: Map<sessionId, Set<surface>>`，删除跨会话 `max()` 聚合。会话 A 调 `bcdp_help` 只影响 A；
+  `agent/disposed` 与空闲回收只收回对应会话。
+- 子代理兜底（R2）：`agent/created` 时 `depth > 0` 用子代理自己的 `agent.ctx.tools.restrict({ deny })`，
+  `deny = 已注册名 ∩ 当前可见名 ∩ 非白名单`（规避未知名抛错）；失败只 warn，绝不阻塞 agent 创建。
+- 引导段收敛：`systemPrompt.section` 只在根会话与存在封印时注入 ≤3 行（`guideSection`，默认开）；子代理恒不注入。
+- doctor（R5）：新增 `entry gate:` 行——`mode`（`when (per step)` / `off (escape valve)` /
+  `legacy re-register (host has no when)`）、`subagentAllow`，以及逐会话
+  `session <id> depth=<n> unlocked=<yes|no> live=<n> sealed=<n>`；冷启动给一行 `(cold: ...)`。与 `when` 谓词同源。
+- 新配置（全部 `volatile()` + schema `.default()`）：`entryGateOff`（默认 `false`，逃生阀 = 纯直通，
+  与 1.21.x 逐字一致）、`subagentAllow`（默认 `[]`，面名/全名/裸名）、`guideSection`（默认 `true`）。
+  `sessionScopedPulse` 降级为 deprecated 兼容字段：入口层 `policy.shared()` 与分级层读同一开关，`false` 退化为进程级共享（**退化而非失效**，`rule5e`/`rule5f` + host 跨会话用例钉住）。
+- 能力探测 fail-open：宿主没有 `when`（0.1.x / 0.2.0 / 0.2.1 线）或 `entryGateOff: true` 时走 1.21.x 的
+  反注册封印路径，行为与改造前一致。
+- PTC / `run_code`：0.2.2+ 的派发链把 step 的 `toolSet` 带到 `executable(name, scope, toolSet)`，带 `when`
+  的注册在 `toolSet` 在场时正常解析；**没有 `toolSet` 的调用（模型 step 之外）得到 `UNKNOWN_TOOL`**，
+  这是宿主对 `when` 的既有语义，不是本插件的额外限制，已在 README「入口门控」节写明。
+- 实测 token 账（`.agents/plans/tool-entry-gate/baseline.json`，同一脚本可重跑）：全量 37 个 / 27,250 字符
+  ≈7,831 tok；根会话冷面 **1 个 / 504 字符 ≈145 tok（−98.2%）**；子代理面 **0 个 / 0 字符（−100%）**；
+  引导段 293 字符（小于它省下 schema 的一个零头）。
+- **真实宿主实测**（不是只靠假宿主）：在装着 `@deepseek-ai/dsh 0.2.2-rc.5` 的独立环境里挂真 `ToolsService`
+  跑探针（`.agents/plans/tool-entry-gate/probe-dsh-tools-when.mjs`）——`when:false` 的工具不进 `resolve()` 的
+  admitted 集合（零 schema 成本）；`executable(name, agent, toolSet)` 能派发带 `when` 的注册，
+  而不带 `toolSet` 时返回 undefined（→ `UNKNOWN_TOOL`）。附带查出两条必须写进文档的边界：
+  ① `schemas(agent)` 不传 `toolSet` 时列的是「已注册定义」而非解析结果（诊断代码照它数会多报封印工具）；
+  ② `when` 抛错会让**整个 step 准备失败**（`ToolActivationError`），这正是判定层必须 fail-open 的实证。
+  宿主线能力矩阵也实测了四条（`.agents/plans/tool-entry-gate/probe-host-lines.mjs`）：0.2.2 有 `definitions`/`resolve`，
+  0.2.1 / 0.2.0 / 0.1.7 全无 —— 能力探测在真实包上二分干净。
+- 门禁：`tsc` 干净、`npm run build` 通过、`npx vitest run` **1808 passed / 15 skipped**（含新增
+  `tests/entry-gate.test.ts`、`tests/entry-gate-host.test.ts`、`tests/tier-static-gate.test.ts`）。
+
+> 上一个 tag 是 `1.21.6-rc.1`（`localHeadless` 接到 ego runtime，issue #23）；本版在其上只做入口门控。
 
 ## 1.21.5 (2026-12-02)
 

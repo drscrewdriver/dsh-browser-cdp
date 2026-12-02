@@ -317,13 +317,55 @@ wait / space / escape 三族已按 `op` 合并，旧工具名**移除**（不保
 
 行为要点：
 
-- **封印 = 反注册**（工具从模型的工具列表里消失），不是执行期拒绝。解锁信号挂在 `bcdp_*` 调用的公共出口上，工具体不知道分级存在；`bcdp_help` / `bcdp_status` / `bcdp_doctor` 自身也算活动信号（读了指南就得有工具可用）——但冷启动下只有 `bcdp_help` 在场，所以它是唯一入口。
+- **封印 = 从模型的工具列表里消失**，不是执行期拒绝。解锁信号挂在 `bcdp_*` 调用的公共出口上，工具体不知道分级存在；`bcdp_help` / `bcdp_status` / `bcdp_doctor` 自身也算活动信号（读了指南就得有工具可用）——但冷启动下只有 `bcdp_help` 在场，所以它是唯一入口。**1.22.0 起封印的实现从「反注册」换成宿主的 `when` 谓词**（见下节「入口门控」）：注册面固定，`false` 的工具仍从声明与派发两者移除，schema 成本同样为零。
 - **闲置自动收回**：`lazy` + `idleTimeoutMin > 0` 时，空闲回收把后台浏览器停掉的同一刻收回扩展面；下次活动重新铺开。`always` 模式不受影响。
 - `legacyEgoToolNames` 的 `ego_*` 别名跟随其 `bcdp_*` 本体的级别。
 - 当前注入面写在 `bcdp_doctor` 报告首行（例：`tool injection: mode=lazy browse=open extended=open escape=open judge=open judgeKey=none active=yes → live 28 / sealed 6`，即一次 `bcdp_status` + 一次 `doctor` 之后的面），不用猜。注意 `doctor` 本身已属 act 批，要先调 `bcdp_help` 才能拿到它；冷启动时模型面上只有 `bcdp_help` 一个；调一次后它自己报 `live=24 sealed=11`（**调用后**的口径，不是调用前的 1）。
 - 默认档下不碰浏览器的会话只有 **1** 个工具在场（`bcdp_help` = 504 字符 ≈145 tok，较 1.5.0 的 4,978 字符 **−89.9%**、相对当前全量 25,933 字符 **−98.1%**）；它是解锁入口，调用即按批次铺开其余工具。要回到历史行为把 `toolInjection` 改成 `always`（35 件全在场需再配一个评审 Key）。
 - **各档实测注入面**（挂载级口径，1.10.0；序列化工具的 `name + description + parameters` 求和，token 按 3.48 字符/token 折算）：默认 **1 个 / 504 字符 ≈145 tok** → 首次活动（act 批 + power + session + escape）24 个 / 17,336 ≈4,982 tok → 第 2 波（+observe）与第 3 波（+wait）后 30 个 / 22,590 ≈6,491 tok → 全量（always + 评审 Key）35 个 / 25,933 ≈7,452 tok。这些数字由 `tests/tier-mount.test.ts` 的度量用例当场打印，不靠估算。
 - 五个字段都带 schema `.default()`：volatile 字段的表单描述符直接拿 schema 默认值，不写默认会出现「面板显示 A、运行时用 B」。
+
+## 入口门控：按 session / 子代理决定「谁能看见哪个面」（1.22.0）
+
+分级（tier）回答「这次会话放了几批工具」，入口门控回答**更前面的一层**：「这个 agent 有没有资格看见这个面」。判定收在 `src/entryGate.ts`（纯函数，零宿主依赖，可脱离 cordis 单测），注册面交给宿主的 `when` 谓词。
+
+**唯一规则表**（`GATE_RULES_VERSION = 2`，`tests/fixtures/gate-rules.ts` 与单测都以它为准）：
+
+| 调用者 | 结果 |
+|---|---|
+| 无 agent（全局视图 / doctor / 非会话装配） | `true`（fail-open） |
+| `delegationDepth > 0`（子代理） | 白名单命中 → `true`，否则 `false`（**含 `bcdp_help`**） |
+| `delegationDepth = 0`（根会话） | `core` → `true`；否则 `eager(surface)`、`shared(surface)`（仅 deprecated 逃生阀）或**本会话**已 grant |
+| 谓词抛错 / header 缺失 / 非法深度 | `true`（fail-open，绝不让整轮准备失败） |
+
+要点：
+
+- **子代理默认零 `bcdp_*`，连 `bcdp_help` 一起封印。** `help` 是「把 37 个工具拖回上下文」的开关，子代理持开关等于 deny-by-default 形同虚设。放行只能显式：`subagentAllow: ['browser']`（面名）/ `['bcdp_click']`（全名）/ `['click']`（裸名），或 agent preset 侧 `toolFilter`。
+- **子代理身份以 session header 为准**（`agent.session.header.delegationDepth`），不是运行时事件——resume/续跑后仍判为子代理，`agent/created.source` 没有 `delegation` 这一档，用不了。
+- **解锁按会话隔离（R3）**：`activeSessions: Set<sessionId>` + `entryState.grants: Map<sessionId, Set<surface>>`，会话 A 调 `bcdp_help` 只影响 A；会话结束/空闲回收只收回它自己。`sessionScopedPulse: false` 是 deprecated 逃生阀：入口层的 `policy.shared()` 与分级层读同一开关，退化为进程级共享（跨会话可见）——是「退化」而不是「失效」，两层都有单测钉住（`rule5e`/`rule5f` + host 侧跨会话用例）。
+- **注册面固定（R4）**：37 个工具挂载即全部注册一次，全部常驻 `restrictableNames`，于是 `ctx.tools.restrict({deny})` 与 preset `toolFilter` 的静态名单**可用**（反注册模式下这些名字会因「未知名」抛错）。`reapply()` 只服务**配置级**封印（四个面板开关），不再因「活动」反注册。
+- **子代理兜底**：`agent/created` 时若 `depth > 0`，用子代理自己的 `agent.ctx.tools.restrict({ deny })` 兜住不走 `when` 的旁路调用（PTC 内层、第三方插件直接派发）。`deny = 已注册名 ∩ 当前可见名 ∩ 非白名单`，规避宿主对未知名抛错，失败只 warn 绝不阻塞 agent 创建。
+- **引导段**：根会话注入 ≤3 行「如何进入」的 system prompt 段（`guideSection`，默认开）；子代理恒不注入（否则模型会反复撞一个它看不见的工具面）。`toolInjection: always` 时也不注入。
+- **可观测（R5）**：`bcdp_doctor` 带 `entry gate:` 行——`mode` / `subagentAllow`，以及逐会话矩阵 `session <id> depth=<n> unlocked=<yes|no> live=<n> sealed=<n>`；冷启动无会话解锁时给一行 `(cold: ...)`。`surface()` 与 `when` 谓词同源，不自欺。
+
+配置（`src/config.ts`，全部 `volatile()` + schema `.default()`，设置卡改值不重启）：
+
+| 字段 | 默认 | 语义 |
+|---|---|---|
+| `entryGateOff` | `false` | **逃生阀**：`true` = 纯直通，行为与 1.21.x 逐字一致（37 个工具对任何 agent 都可见，无 per-session / per-subagent 过滤） |
+| `subagentAllow` | `[]` | 子代理白名单（面名 / 全名 / 裸名）。空 = 子代理零 `bcdp_*` |
+| `guideSection` | `true` | 根会话是否注入那段 ≤3 行的引导；子代理恒不注入 |
+
+**版本能力探测（fail-open）**：宿主没有 `when`（0.1.x / 0.2.0 / 0.2.1 线）时自动退回 1.21.x 的「反注册封印」路径；`entryGateOff: true` 同样走该路径。探测判据是 `ctx.tools.definitions` / `ctx.tools.resolve` 是否存在——不存在就当宿主不认 `when`，绝不赌。四条线实测（`.agents/plans/tool-entry-gate/probe-host-lines.mjs`）：`0.2.2-rc.5` 的 `ToolsService` 三个方法齐全，`0.2.1-rc.5` / `0.2.0-rc.2` / `0.1.7-rc.2` 的 `ToolRuntime` **一个都没有**且 `register` arity 均为 1——判据在真实包上是干净的二分，没有中间态。
+
+**PTC / `run_code` 内层**（真实宿主实测，`dsh-tools@0.2.2-rc.5`）：0.2.2+ 的派发链把 step 的 `toolSet` 一路带到 `executable(name, scope, toolSet)`，带 `when` 的注册在 `toolSet` 在场时按 `view(scope)` 正常解析——只要该 step 解析时工具可见，内层调用就能派发。**没有 `toolSet` 的调用（模型 step 之外）会得到 `UNKNOWN_TOOL`**，这是宿主对 `when` 的既有语义（`packages/core/tools/src/index.ts:251-255`），不是本插件的额外限制。
+
+**两条实测出来的宿主边界**（探针见 `.agents/plans/tool-entry-gate/probe-dsh-tools-when.mjs`）：
+
+1. **`tools.schemas(agent)` 不传 `toolSet` 时列的是「已注册定义」，不是解析结果。** 想数「这个会话此刻有几个工具」，要么按 `resolve()` 得到的 set 去数，要么自己逐个求 `when`。`bcdp_doctor` / `surface()` 就是按后者算的——这也是为什么它们敢说「与 `when` 同源」。任何诊断代码若拿 `schemas()` 当冷面口径，会**多报**被 `when` 封印的工具。
+2. **`when` 抛错 = 整轮准备失败**（`ToolActivationError: cannot resolve availability of tool "<name>"`），不是「当作可见」也不是「当作不可见」。这就是 `allowed()` 全程 `try/catch` fail-open 的实证理由（findings R-1）：判定里任何一行抛错，代价是整个 step 起不来。
+
+**已知取舍**：解锁记忆是内存态（与 `mcp-client` on-demand 的「never persisted」一致）。进程重启或 resume 后 grant 为空，表现为「续跑会话的 `bcdp_*` 回到冷面」；`bcdp_help` 常驻且零副作用，一次调用即自救。
 
 > 取舍提醒：窄工具（一个动作一个工具）是模型写对参数、少重试的护栏。1.5.0 只合并了 **wait / space / escape** 三族同源冗余（41 → 34，省 1,869 字符 schema）：五个 wait 共用同一 preamble 与 timeout 语义、三个 space 本就是同一个 op 工具的碎片、cli/script 是同一 heredoc 运行时。代价是这三族的旧工具名不再存在（见上方迁移表）；交互原子（click/fill/key…）**不合并**，因为它们是模型写对参数的护栏。
 

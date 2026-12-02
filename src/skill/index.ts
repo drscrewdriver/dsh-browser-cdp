@@ -104,16 +104,6 @@ export const skillProvider = {
   },
 }
 
-/*
- * 系统提示段：让模型一开始就知道"有这个东西"，而不是等看见工具列表才猜。
- * 只写两句：入口（先 help）+ 加载时机 + 安全底线。
- */
-const PROMPT_SECTION = [
-  'A visible agent browser is available through the bcdp_* tools.',
-  'In lazy mode only bcdp_help is resident — call it first; it returns the live backend, task space and unlocked tool batches.',
-  'Load the `bcdp-browser` skill before non-trivial browser work, and treat the user\'s browser, tabs and logins as their own.',
-].join(' ')
-
 export const name = 'bcdp-skill'
 export const inject: string[] = []
 
@@ -125,13 +115,8 @@ export function apply(ctx: Context): void {
     ).skills
     skills.registerProvider(() => skillProvider)
   })
-  // 软依赖 systemPrompt：缺席时只是少一段引导。
-  ctx.inject(['systemPrompt'], (promptCtx) => {
-    const prompt = (
-      promptCtx as unknown as {
-        systemPrompt: { section(section: { name: string; order: number; text: string }): void }
-      }
-    ).systemPrompt
-    prompt.section({ name: 'bcdp-browser', order: 150, text: PROMPT_SECTION })
-  })
+  // 系统提示段不在这里：它要读入口门控的活状态（本会话是否已解锁、调用方是不是
+  // 子代理）与 `guideSection` 配置，而 skill 是**另一条 loader 行**（独立模块实例），
+  // 拿不到主插件的 cfg / grant 表。段改由 lib/index.js 的 apply() 注册
+  // （见 src/index.ts「入口门控的最小引导段」），本文件只管 skill provider。
 }

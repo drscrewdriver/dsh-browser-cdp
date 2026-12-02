@@ -186,6 +186,11 @@ export interface TierPolicy {
    * 缺省 = 全部放行：既有调用方与测试不必感知批次（`always` 模式也忽略它）。
    */
   batchDepth?: number
+  /**
+   * 这份快照属于哪个会话（仅日志/doctor 用）。`active` 与 `batchDepth` 已是
+   * 该会话自己的值——判定只读本会话，不做跨会话取最大。
+   */
+  sessionId?: string
 }
 
 /** 某级开关的当前极性；`core` 恒开放。 */
@@ -262,27 +267,55 @@ export interface TierToolLike {
   name?: unknown
 }
 
+/**
+ * 宿主 `when` 谓词：false = 该工具从**声明与派发**两者移除（零 schema 成本）。
+ * 调用方给的 agent 是结构型的（本模块不认识宿主类型）。
+ */
+export type TierGate = (context: { agent?: unknown }) => boolean
+
 export interface TierInjectorOptions {
   /** 真正交给宿主的注册调用；返回反注册的 disposer。 */
-  register(tool: TierToolLike): () => void
-  /** 当前策略快照（每次 reapply 重读，绝不缓存）。 */
-  policy(): TierPolicy
+  register(tool: TierToolLike, when?: TierGate): () => void
+  /**
+   * 当前策略快照（每次重读，绝不缓存）。`sessionKey` 缺省 = 进程级聚合视图
+   * （doctor / 全局装配）；传入 = 该会话自己的快照。
+   */
+  policy(sessionKey?: string): TierPolicy
   logger?: { info?: (m: string) => void; warn?: (m: string) => void }
   /** 日志前缀，默认 `dsh-browser-cdp`。 */
   label?: string
+  /**
+   * 静态注册模式：给出「名字 → when 谓词」时，全部工具**挂载即注册一次**，
+   * 可见性交给宿主逐 step 判定（注册面固定，`restrict`/`toolFilter` 的静态名单
+   * 因此可用）。缺省 = 旧的反注册模式（宿主不支持 `when` 时的兼容路径）。
+   */
+  when?: (name: string) => TierGate | undefined
 }
 
 export interface TierInjector {
   /** 登记一个工具并按当前策略尝试注册（不允许则挂着，等 reapply）。 */
   offer(tool: TierToolLike): void
-  /** 策略变了（设置热更 / 活动解锁 / 闲置回收）：补齐该注册的、收回该封印的。幂等。 */
+  /**
+   * 策略变了（设置热更 / 活动解锁 / 闲置回收）：补齐该注册的、收回该封印的。幂等。
+   * 静态注册模式下注册面固定，本方法是 no-op（可见性由 `when` 逐 step 求值）。
+   */
   reapply(): void
-  /** 当前注入面（测试与 doctor 用）。 */
-  surface(): { live: string[]; sealed: string[] }
+  /**
+   * 当前注入面（测试与 doctor 用）。`sessionKey` 缺省 = 进程级聚合视图。
+   * 静态模式下 live/sealed 由策略快照推导——它就是宿主此刻会声明的面，
+   * 不是「注册了几个」的自欺数字。
+   */
+  surface(sessionKey?: string): { live: string[]; sealed: string[] }
+  /** 注册面是否静态（宿主支持 `when` 的路径）。 */
+  isStatic(): boolean
+  /** 已登记的全部工具名（插入序；子代理兜底求交集用）。 */
+  names(): string[]
 }
 
 export function createTierInjector(o: TierInjectorOptions): TierInjector {
   const label = o.label ?? 'dsh-browser-cdp'
+  /** 静态注册模式：注册面固定，可见性交给宿主的 when 谓词。 */
+  const staticMode = typeof o.when === 'function'
   /** 全部已登记工具，插入序。 */
   const all = new Map<string, TierToolLike>()
   /** 此刻注册在宿主上的工具 → disposer。 */
@@ -291,6 +324,9 @@ export function createTierInjector(o: TierInjectorOptions): TierInjector {
   let anon = 0
 
   const reapply = (): void => {
+    // 静态模式：注册面不随策略变化（这正是本模式的目的——名字常驻使静态
+    // deny / preset allow / restrict 全部可用），可见性由 when 每步判定。
+    if (staticMode) return
     const p = o.policy()
     const added: string[] = []
     const removed: string[] = []
@@ -318,11 +354,26 @@ export function createTierInjector(o: TierInjectorOptions): TierInjector {
         return
       }
       all.set(name, tool)
+      if (staticMode) {
+        // 同一个名字只注册一次（offer 可能被 legacy 别名/重建路径重复调用）。
+        if (live.has(name)) return
+        live.set(name, o.register(tool, o.when?.(name)))
+        return
+      }
       reapply()
     },
     reapply,
-    surface() {
+    surface(sessionKey) {
+      if (staticMode) {
+        const p = o.policy(sessionKey)
+        const liveNames: string[] = []
+        const sealed: string[] = []
+        for (const name of all.keys()) (toolAllowed(name, p) ? liveNames : sealed).push(name)
+        return { live: liveNames, sealed }
+      }
       return { live: [...live.keys()], sealed: [...all.keys()].filter((n) => !live.has(n)) }
     },
+    isStatic: () => staticMode,
+    names: () => [...all.keys()],
   }
 }

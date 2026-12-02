@@ -306,8 +306,19 @@ export interface ResolvedConfig {
   toolEscape: boolean
   /** 评审级开关；开 + 配了 JEV/Laya Key 才会真的注入。 */
   toolJudge: boolean
-  /** 按会话隔离解锁触发：true = 每个会话各自推进批次深度；false = 进程级共享。 */
+  /**
+   * DEPRECATED（1.22.0 起语义常开）：解锁本就按会话隔离（`src/entryGate.ts` 的
+   * per-session grant + 宿主 `when`）。字段保留只为兼容旧 YAML：`false` 退化为
+   * 「解锁跨会话共享」，仅作逃生，不再有 `true` 之外的新行为。
+   */
   sessionScopedPulse: boolean
+  // ── 入口门控（见 src/entryGate.ts；子代理默认零 bcdp_*）────────────────
+  /** 逃生阀：true = 纯直通（不按 session/子代理判定，与改造前一致）。 */
+  entryGateOff: boolean
+  /** 子代理白名单：面名（`browser`）、工具全名或裸名；默认空 = 子代理零工具。 */
+  subagentAllow: string[]
+  /** 根会话是否注入「如何进入」的极小段散文（子代理恒不注入）。 */
+  guideSection: boolean
   chromeArgs: string
   /** Managed-browser HTTP proxy (bridged to EGO_LINUX_PROXY); '' = direct. */
   browserProxy: string

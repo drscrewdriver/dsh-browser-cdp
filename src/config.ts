@@ -224,7 +224,11 @@ export const Config = z.object({
   toolExtended: z.boolean().default(true).description('Extended tiers — power + session (8 tools: raw CDP / http / upload / download / dialog / captcha / auth_flush / login_import). Off = sealed even after browser activity.').volatile(),
   toolEscape: z.boolean().default(true).description('Escape-hatch tier (1 tool: script — run an arbitrary heredoc with page/browser/taskSpaces/fetch/cdp preloaded; verbatim:true reproduces the old bare-heredoc cli behaviour). Sealed until browser activity like every other non-core tier: call bcdp_status first, then it appears. Off = sealed.').volatile(),
   toolJudge: z.boolean().default(true).description('Judgement tier (5 bcdp_jev_* tools). On still requires a JEV or Laya key: without one they can only answer "not configured", so they stay sealed anyway.').volatile(),
-  sessionScopedPulse: z.boolean().default(true).description('Per-session unlock: when on, calling bcdp_status in session A only unlocks tools for session A — other sessions stay at their own depth. When off, any session\'s unlock is process-wide (historical behaviour). Falls back to off when the host does not expose agent-scoped tool restriction.').volatile(),
+  sessionScopedPulse: z.boolean().default(true).description('DEPRECATED — per-session unlock is now the only behaviour (src/entryGate.ts): calling bcdp_help in session A unlocks the tiers for session A only. Kept for old YAML: false degrades to process-wide sharing as an escape hatch.').volatile(),
+  // ── 入口门控（见 src/entryGate.ts）────────────────────────────────────
+  entryGateOff: z.boolean().default(false).description('Escape valve for the entry gate. Off (default): 37 bcdp_* tools stay registered but are hidden per session/subagent, and only bcdp_help is resident in a cold root session. On: pure pass-through — every allowed tool is visible to every agent, exactly like before the gate (no per-session or per-subagent filtering).').volatile(),
+  subagentAllow: z.array(z.string()).default([]).description('Subagent allow list: surface name (browser), full tool name (bcdp_click) or bare name (click). Empty (default) = subagents see ZERO bcdp_* tools, including bcdp_help — a subagent must not be able to pull the whole tool face back into its context.').volatile(),
+  guideSection: z.boolean().default(true).description('Inject the tiny "how to enter browser-cdp" system-prompt section in root sessions (never in subagents). Off = no section at all; the resident bcdp_help tool still documents the entry.').volatile(),
   // Issue #22 M-B: the schema default must resolve to the SAME predicate as
   // `resolveConfig`'s fallback (below), otherwise the settings panel paints one
   // value while the launcher uses another — the exact drift this file's L539-541
@@ -486,6 +490,13 @@ export function judgeSettingsOf(config: ResolvedConfig): JudgeSettings {
 const tierOpenByDefault = (value: unknown): boolean =>
   !(value === false || value === 'false' || value === 0)
 
+/** 显式真值（手改 YAML 可能写出字符串 `'true'`）；只认这两种，其余一律假。 */
+const explicitTrue = (value: unknown): boolean => value === true || value === 'true'
+
+/** 显式假值（同 `tierOpenByDefault` 接住手改形状）。 */
+const explicitFalse = (value: unknown): boolean =>
+  value === false || value === 'false' || value === 0
+
 /**
  * Issue #22 M-B: is a headless launch the only sane default here?
  *
@@ -605,6 +616,14 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     toolEscape: tierOpenByDefault(config.toolEscape),
     toolJudge: tierOpenByDefault(config.toolJudge),
     sessionScopedPulse: tierOpenByDefault(config.sessionScopedPulse),
+    // 入口门控的默认极性：只有显式真值才关（`!== true` 的写法与
+    // tierOpenByDefault 相反，因为这里的默认是 false）。
+    entryGateOff: explicitTrue(config.entryGateOff as unknown),
+    subagentAllow: Array.isArray(config.subagentAllow)
+      ? config.subagentAllow.map((raw) => String(raw ?? '').trim()).filter((raw) => raw !== '')
+      : [],
+    // 引导段的默认极性同 tierOpenByDefault：只有显式假值才关。
+    guideSection: config.guideSection === undefined ? true : !explicitFalse(config.guideSection as unknown),
     // Issue #22 M-B: no DISPLAY/WAYLAND_DISPLAY on linux -> headless. An explicit
     // value (including `false`) is never overridden — only `undefined` is a
     // "user never touched it" signal. Must stay the same predicate as the schema

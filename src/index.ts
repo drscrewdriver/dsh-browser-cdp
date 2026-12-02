@@ -49,7 +49,23 @@ import { EGO_HELP_INDEX } from './help.ts'
 import { HUMAN_CHECK_PROBE } from './captcha.ts'
 import { Config as ConfigSchema, resolveConfig, judgeSettingsOf, EGO_CLI_BLOCKED, CHROME_BLOCKED, filterArgs, DEFAULT_SPACE, AUTO_SPACE_SENTINEL } from './config.ts'
 import { installSettingsAuto, registerSettingsBridge } from './settings.ts'
-import { BATCH_ORDER, createTierInjector, judgeConfigured, TIER_MEMBERS, toolAllowed, unknownTieredTools, type TierInjector, type TierPolicy } from './toolTiers.ts'
+import { BATCH_ORDER, createTierInjector, judgeConfigured, tierOfTool, toolAllowed, unknownTieredTools, type TierGate, type TierInjector, type TierPolicy } from './toolTiers.ts'
+import {
+  BROWSER_SURFACE,
+  allowListed,
+  allowed,
+  clearGrants,
+  createEntryState,
+  depthOfAssembleContext,
+  grant as grantEntry,
+  hasGrant,
+  isChild,
+  sealSession as sealEntry,
+  sessionKeyOf,
+  type AgentLike,
+  type EntryPolicy,
+  type EntryState,
+} from './entryGate.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
 import { FAILURE_PROPS, normalizeFailure } from './errors.ts'
@@ -762,12 +778,12 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   if (env.EGO_LINUX_CHROME === undefined && (platform === 'win32' || platform === 'darwin') && chrome) {
     env.EGO_LINUX_CHROME = chrome
   }
-  // Headless servers (no DISPLAY) must run the backing browser headless — AND an
+  // Headless servers (no DISPLAY) must run the backing browser headless - AND an
   // explicit settings request must reach this path too. `localHeadless` was only
-  // honoured by the chrome-direct launcher (`launchLocalBrowser` -> `--headless=new`);
-  // the ego runtime reads nothing but this env var, so on Windows/macOS the setting
-  // silently did nothing (issue #23). Detection OR an explicit request; still fill
-  // the gap only, so a user-set env var wins.
+  // honoured by the chrome-direct launcher (`launchLocalBrowser` ->
+  // `--headless=new`); the ego runtime reads nothing but this env var, so on
+  // Windows/macOS the setting silently did nothing (issue #23). Detection OR an
+  // explicit request; still fill the gap only, so a user-set env var wins.
   const wantsHeadless = isHeadlessDetected(platform, env) || cfg?.localHeadless === true
   if (env.EGO_LINUX_HEADLESS === undefined && wantsHeadless) {
     env.EGO_LINUX_HEADLESS = '1'
@@ -1453,7 +1469,12 @@ interface EgoRuntimeConfig {
   readonly toolExtended: boolean
   readonly toolEscape: boolean
   readonly toolJudge: boolean
+  /** DEPRECATED — 解锁已按会话隔离；`false` 退化为跨会话共享（逃生）。 */
   readonly sessionScopedPulse: boolean
+  // ── 入口门控（src/entryGate.ts）──────────────────────────────────────
+  readonly entryGateOff: boolean
+  readonly subagentAllow: ResolvedConfig['subagentAllow']
+  readonly guideSection: boolean
   // ── R1/R7: connection sequence + activation ─────────────────────────────
   readonly links: BrowserLink[]
   /** R7 — extra `ego-cli` rows that sanitize dropped (local-only singleton). */
@@ -1516,10 +1537,30 @@ interface ExecLike {
 }
 
 /** 常驻级工具看到的工具分级视图（活动脉—+ 活动—+ 当前注入面）—*/
+/** 入口门控矩阵的一行：某会话此刻看得见多少工具（doctor 自检用，R5）。 */
+interface GateSessionView {
+  session: string
+  depth: number
+  unlocked: boolean
+  live: number
+  sealed: number
+}
+
+/** 入口门控矩阵：模式 + 每会话一行；冷面（无会话解锁）时给聚合数字。 */
+interface GateView {
+  mode: string
+  subagentAllow: string[]
+  sessions: GateSessionView[]
+  cold: { live: number; sealed: number } | null
+}
+
 interface TierView {
   pulse: (sessionId?: string) => void
   active: () => boolean
-  surface: () => { live: string[]; sealed: string[] }
+  /** `sessionKey` 缺省 = 进程级聚合视图（TUI/命令面）；传入 = 该会话自己的面。 */
+  surface: (sessionKey?: string) => { live: string[]; sealed: string[] }
+  /** 入口门控矩阵（`bcdp_doctor` 的 R5 自检）。缺席 = 宿主太老，doctor 跳过该段。 */
+  gate?: (sessionKey?: string) => GateView
 }
 
 /**
@@ -2865,6 +2906,36 @@ function scopeProbeLine(): string {
     (scopeProbe.error !== '' ? ` error=${scopeProbe.error}` : '')
 }
 
+/**
+ * 宿主是否支持 `ctx.tools.register(definition, { when })`。
+ *
+ * `when` 是 0.2.2 线引入的（0.2.2-rc.5 / 0.2.3-alpha.2 的 `ToolRegistrationOptions`
+ * 里才有 `when`；0.2.1-rc.5 的 `register` 只有一个参数）。本包 devDeps 钉在
+ * 0.2.1 线，所以类型层面看不到它——运行期按宿主**这一代新增的公开方法**判定，
+ * 而不是猜版本号：
+ *   - 0.2.2+：`definitions` / `resolve` / `executable` / `setExecutor` / `checkGuards`
+ *   - 0.2.1-：只有 `prepare` / `dispatch` / `finalize` / `finish` / `presentAs`
+ * 探测失败一律当「不支持」：退化为旧的反注册封印，最坏等于改造前的行为。
+ */
+function hostHonoursWhen(ctx: EgoContext): boolean {
+  try {
+    const tools = (ctx as unknown as { tools?: Record<string, unknown> }).tools
+    return typeof tools?.definitions === 'function' || typeof tools?.resolve === 'function'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 入口门控的最小引导段（≤3 行，与省下的 ~25K 字符 schema 相比是零头）。
+ * 子代理恒不注入；`toolInjection: 'always'` 时也不注入（工具本来就在面里）。
+ */
+const GUIDE_SECTION = [
+  'A visible agent browser is available through the bcdp_* tools.',
+  'Only bcdp_help is resident at first: call it to unlock the per-session tool batches (act → observe → wait).',
+  'Load the `bcdp-browser` skill before non-trivial browser work, and treat the user\'s browser, tabs and logins as their own.',
+].join(' ')
+
 // ── plugin entry ────────────────────────────────────────────────────────────
 export function apply(ctx: EgoContext, config: RawConfig = {}): void {
   installScopeProbe(ctx)
@@ -2951,6 +3022,9 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get toolEscape() { return resolveConfig(bridge.source() as RawConfig).toolEscape },
     get toolJudge() { return resolveConfig(bridge.source() as RawConfig).toolJudge },
     get sessionScopedPulse() { return resolveConfig(bridge.source() as RawConfig).sessionScopedPulse },
+    get entryGateOff() { return resolveConfig(bridge.source() as RawConfig).entryGateOff },
+    get subagentAllow() { return resolveConfig(bridge.source() as RawConfig).subagentAllow },
+    get guideSection() { return resolveConfig(bridge.source() as RawConfig).guideSection },
     // ── R1: CDP sequence + activation ────────────────────────────────────
     get links() { return resolveConfig(bridge.source() as RawConfig).links },
     // Read from the RAW source on purpose: the drop count only exists before
@@ -3007,31 +3081,95 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get jevStepBudget() { return judgeSettingsOf(resolveConfig(bridge.source() as RawConfig)).stepBudget },
     get jevWallMs() { return judgeSettingsOf(resolveConfig(bridge.source() as RawConfig)).wallMs },
   }
-  // ── 工具分级注入 ──────────────────────────────────────────────────────
-  // 以前挂载时一次性把 41 — bcdp_* 工具注册进宿主工具表，每个会话每一轮都—  // schema 成本（实— desc+params — 25.6K 字符），而不碰浏览器的会话一个也用不上—  // 现在把「谁能出现在模型面前」交— src/toolTiers.ts 的策略，注册时机由这—  // 控制器执行：封印 = 反注册（从工具列表消失），不是执行期拒绝——与
-  // prime-memory 的工具组封印同式—
-  let browserActive = false
-  // ── Per-session depth tracking ──────────────────────────────────────────
-  // When sessionScopedPulse is ON: each session's pulse advances only its own
-  // depth; the global browseBatchDepth (which drives tierAllowed/registration)
-  // is the MAX across all sessions. Visibility isolation requires host-level
-  // restrict; without it, registration stays process-wide but per-session
-  // idle sealing still works correctly.
+  // ── 工具分级注入 + 入口门控（src/entryGate.ts）────────────────────────
+  // 注册面与可见性分离：
+  //  · 宿主支持 `when`（0.2.2+）且未开逃生阀 → 37 个工具挂载即全部注册一次，
+  //    可见性交给宿主逐 step 判定（false = 从**声明与派发**两者移除，零 schema
+  //    成本）。注册面固定后，`ctx.tools.restrict()` / preset `toolFilter` 的静态
+  //    名单才可用——反注册模式下这些名字会因「未知名」抛错。
+  //  · 宿主不支持 `when`（0.1.x / 0.2.0 / 0.2.1）或 `entryGateOff: true` →
+  //    旧的反注册封印（兼容路径，行为与改造前逐字一致）。
+  const staticGate = !cfg.entryGateOff && hostHonoursWhen(ctx)
+  /** 会话级解锁记忆：sessionId → 已解锁的面。 */
+  const entryState: EntryState = createEntryState()
+  /** 解锁过的会话（lazy 下）；判定只读本会话，绝不跨会话取最大。 */
+  const activeSessions = new Set<string>()
+  /** 每会话的批次数深度（0–3）。 */
   const sessionDepth = new Map<string, number>()
-  let browseBatchDepth = 0
+  /** 无会话调用方 / `sessionScopedPulse: false` 的进程级槽（deprecated 逃生）。 */
+  let sharedActive = false
+  let sharedDepth = 0
 
-  /** Compute max depth from all tracked sessions, or 0 if none. */
-  const maxSessionDepth = (): number => {
-    let m = 0
-    for (const d of sessionDepth.values()) if (d > m) m = d
-    return m
+  /** 配置级事实（eager / 子代理白名单 / 进程级共享槽），每次判定重读活引用。 */
+  const entryPolicy = (): EntryPolicy => ({
+    eager: () => cfg.toolInjection === 'always',
+    subagentAllow: () => cfg.subagentAllow ?? [],
+    // deprecated 逃生阀：`sessionScopedPulse: false` 时根会话按进程级共享槽放行，
+    // 与 `tierPolicyFor` 读同一开关（退化而非失效）。
+    shared: () => cfg.sessionScopedPulse === false && (sharedActive || activeSessions.size > 0),
+  })
+
+  /** 一份策略快照。`fullFace` = 子代理被白名单显式放行时拿完整面（开关组照旧）。 */
+  const buildPolicy = (
+    active: boolean,
+    batchDepth: number,
+    sessionId: string,
+    fullFace: boolean,
+  ): TierPolicy => ({
+    injection: fullFace ? 'always' : cfg.toolInjection,
+    toolBrowse: cfg.toolBrowse,
+    toolExtended: cfg.toolExtended,
+    toolEscape: cfg.toolEscape,
+    toolJudge: cfg.toolJudge,
+    judgeConfigured: judgeConfigured({ jevKey: cfg.jevKey, layaKey: cfg.layaKey }),
+    active,
+    batchDepth,
+    sessionId,
+    // kind 闸：链路类型是设置里的静态值（volatile），冷启动即可收窄；
+    // 未知 kind 走 'cdp'（全开），宁可多给不可误封。
+    backendKind: backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind),
+  })
+
+  /** 某会话自己的策略快照（R3：只读本会话）。 */
+  const tierPolicyFor = (sessionKey: string, fullFace = false): TierPolicy => {
+    const scoped = cfg.sessionScopedPulse
+    const active = fullFace || (scoped ? activeSessions.has(sessionKey) : sharedActive)
+    const depth = fullFace
+      ? BATCH_ORDER.length
+      : scoped
+        ? (sessionDepth.get(sessionKey) ?? 0)
+        : sharedDepth
+    return buildPolicy(active, depth, sessionKey, fullFace)
+  }
+
+  /** 进程级聚合快照（doctor / 全局装配 / `/bcdp` 命令）：任一会话解锁即视为活动。 */
+  const aggregatePolicy = (): TierPolicy => {
+    const active = sharedActive || activeSessions.size > 0
+    let depth = sharedDepth
+    for (const d of sessionDepth.values()) if (d > depth) depth = d
+    return buildPolicy(active, depth, '', false)
+  }
+
+  /**
+   * 某个工具名的 when 谓词：入口闸（session / 子代理）叠分级闸（tier / batch /
+   * kind）。两层都必须是同步纯判定——谓词抛错会让**整个 step 准备失败**。
+   */
+  const gateFor = (name: string): TierGate => {
+    const core = tierOfTool(name) === 'core'
+    return ({ agent }): boolean => {
+      const a = agent as AgentLike | undefined
+      if (!allowed(a, name, BROWSER_SURFACE, core, entryState, entryPolicy())) return false
+      // 白名单显式放行的子代理：拿完整面（四个开关照旧生效）。
+      if (isChild(a)) return toolAllowed(name, tierPolicyFor(sessionKeyOf(a), true))
+      return toolAllowed(name, tierPolicyFor(sessionKeyOf(a)))
+    }
   }
 
   const tiers: TierInjector = createTierInjector({
-    register: (tool) => {
+    register: (tool, when) => {
       // Failure contract (src/errors.ts): every failed result leaves this
       // wrapper with code / retry / actionSent / hint. One place covers all
-      // 35 tools (and the legacy ego_* aliases, which reuse this execute).
+      // 37 tools (and the legacy ego_* aliases, which reuse this execute).
       // Success values and already-classified failures pass through untouched.
       const original = (tool as { execute?: unknown }).execute
       const registered =
@@ -3045,84 +3183,41 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
                 ),
             }
           : tool
-      const dispose = ctx.tools.register(registered as typeof tool) as unknown as () => void
+      // 结构型调用：本包 devDeps 仍钉在 0.2.1 线的类型上（那里 `register`
+      // 只有 definition 一个参数），而 0.2.2+ 的第二参数才是 `when`。按能力
+      // 探测后再传，老宿主忽略多余实参 = fail-open（全部可见）。
+      const hostRegister = ctx.tools.register as unknown as (
+        tool: unknown,
+        options?: { when?: TierGate },
+      ) => () => void
+      const dispose = (when ? hostRegister(registered, { when }) : hostRegister(registered)) as unknown as () => void
       // Cordis lifecycle: unregister the tool when the plugin unmounts.
       ctx.effect?.(() => dispose)
       return dispose
     },
-    policy: () => ({
-      injection: cfg.toolInjection,
-      toolBrowse: cfg.toolBrowse,
-      toolExtended: cfg.toolExtended,
-      toolEscape: cfg.toolEscape,
-      toolJudge: cfg.toolJudge,
-      judgeConfigured: judgeConfigured({ jevKey: cfg.jevKey, layaKey: cfg.layaKey }),
-      active: browserActive,
-      batchDepth: browseBatchDepth,
-      // kind 闸：链路类型是设置里的静态值（volatile），冷启动即可收窄；
-      // 未知 kind 走 'cdp'（全开），宁可多给不可误封。
-      backendKind: backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind),
-    }),
+    // 只有静态模式才给 when：兼容路径必须保持「注册/反注册」的老行为。
+    when: staticGate ? (name) => gateFor(name) : undefined,
+    policy: (sessionKey) => (sessionKey === undefined ? aggregatePolicy() : tierPolicyFor(sessionKey)),
     logger: ctx.logger,
   })
 
   /**
-   * Apply per-session restrict to hide globally-registered tools that exceed
-   * the calling agent's own depth. Best-effort: silently no-ops when the host
-   * does not expose agent-scoped restriction (plugin fiber is not an agent scope).
-   */
-  const tryRestrictSession = (sessionId: string | undefined): void => {
-    if (!cfg.sessionScopedPulse || !sessionId) return
-    // Attempt via ctx.tools.restrict (host API).
-    try {
-      const depth = sessionDepth.get(sessionId) ?? 0
-      const allowed = new Set<string>()
-      // core always visible
-      for (const n of TIER_MEMBERS.core) allowed.add(n)
-      // Build a session-local policy: this session's own depth/active
-      const pol: TierPolicy = {
-        injection: cfg.toolInjection,
-        toolBrowse: cfg.toolBrowse,
-        toolExtended: cfg.toolExtended,
-        toolEscape: cfg.toolEscape,
-        toolJudge: cfg.toolJudge,
-        judgeConfigured: judgeConfigured({ jevKey: cfg.jevKey, layaKey: cfg.layaKey }),
-        active: depth > 0,
-        batchDepth: depth,
-        backendKind: backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind),
-      }
-      // Only restrict among tools that are ALREADY globally registered;
-      // the filter hides those this session hasn't earned.
-      for (const name of tiers.surface().live) {
-        if (toolAllowed(name, pol)) allowed.add(name)
-      }
-      const restrictFn = (ctx.tools as unknown as Record<string, unknown>).restrict
-      if (typeof restrictFn === 'function') {
-        (restrictFn as (f: { allow: string[] }) => void)({ allow: [...allowed] })
-      }
-    } catch {
-      // Restrict unavailable from plugin fiber scope; degrade silently.
-    }
-  }
-
-  /**
-   * Activity pulse: advance browse batch depth. When sessionScopedPulse is ON
-   * and a sessionId is given, only that session's depth advances; the global
-   * depth = max across sessions drives tier registration. Without restrict
-   * support the effect is still beneficial for per-session sealAfterReap.
+   * 活动脉冲：推进**本会话**的批次深度并写入 grant。
+   *
+   * 无会话调用方（`/bcdp` 命令、CLI）与 `sessionScopedPulse: false` 的 deprecated
+   * 退化解走进程级共享槽——与改造前一致，不是第二套语义。
    */
   const pulseActivity = (sessionId?: string): void => {
-    const before = browseBatchDepth
-    browserActive = true
-    if (cfg.sessionScopedPulse && sessionId) {
-      const cur = Math.min(BATCH_ORDER.length, (sessionDepth.get(sessionId) ?? 0) + 1)
-      sessionDepth.set(sessionId, cur)
-      browseBatchDepth = Math.max(browseBatchDepth, maxSessionDepth())
+    const key = sessionId ?? ''
+    if (cfg.sessionScopedPulse && key !== '') {
+      activeSessions.add(key)
+      sessionDepth.set(key, Math.min(BATCH_ORDER.length, (sessionDepth.get(key) ?? 0) + 1))
+      grantEntry(entryState, key, BROWSER_SURFACE)
     } else {
-      browseBatchDepth = Math.min(BATCH_ORDER.length, browseBatchDepth + 1)
+      sharedActive = true
+      sharedDepth = Math.min(BATCH_ORDER.length, sharedDepth + 1)
     }
-    if (before !== browseBatchDepth) tiers.reapply()
-    if (cfg.sessionScopedPulse && sessionId) tryRestrictSession(sessionId)
+    if (!staticGate) tiers.reapply()
   }
   // markEgoToolCall fires the activity listener with sessionId
   {
@@ -3130,27 +3225,141 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     ctx.effect?.(() => offActivity)
   }
   /**
-   * Seal: idle reaper resets depths. With sessionScopedPulse, only sessions
-   * whose last activity exceeded the timeout are sealed; when ALL are idle the
-   * global depth drops to 0 (same observable behaviour as before).
+   * Seal: idle reaper resets the surface. The browser is stopped at this point,
+   * so every session's unlock is stale — clear them together.
    */
   const sealAfterReap = (): void => {
-    if (cfg.toolInjection !== 'lazy' || !browserActive) return
-    if (cfg.sessionScopedPulse && sessionDepth.size > 0) {
-      // All sessions idle → reset global; individual session reset handled by
-      // per-session timestamps in the reaper (simplified: bulk reset here).
-      sessionDepth.clear()
-      browseBatchDepth = 0
-    } else {
-      browseBatchDepth = 0
+    if (cfg.toolInjection !== 'lazy') return
+    if (!sharedActive && activeSessions.size === 0) return
+    activeSessions.clear()
+    sessionDepth.clear()
+    clearGrants(entryState)
+    sharedActive = false
+    sharedDepth = 0
+    if (!staticGate) tiers.reapply()
+  }
+  /** 会话结束：只收回该会话的解锁，别的会话面不变（R3）。 */
+  const sealSessionActivity = (sessionId: string | undefined): void => {
+    if (!sessionId) return
+    activeSessions.delete(sessionId)
+    sessionDepth.delete(sessionId)
+    sealEntry(entryState, sessionId)
+    if (!staticGate) tiers.reapply()
+  }
+
+  /**
+   * 子代理兜底（R2）：`agent/created` 时若 depth > 0，用**子代理自己的 scope**
+   * 调 `restrict({ deny })`。作用是兜住没走 `when` 的旁路调用（PTC 内层、第三方
+   * 插件直接派发），不接管 `when` 的语义。deny 只取「已注册名 ∩ 当前可见名」，
+   * 规避宿主对未知名抛错；白名单放行的名字不 deny。
+   */
+  const installSubagentGuard = (agent: unknown): void => {
+    const a = agent as
+      | (AgentLike & {
+          ctx?: {
+            tools?: {
+              restrict?: (filter: { deny: string[] }) => unknown
+              schemas?: (ag: unknown) => ReadonlyArray<{ name?: unknown }>
+            }
+          }
+        })
+      | undefined
+    if (!isChild(a)) return
+    try {
+      const scoped = a?.ctx?.tools
+      if (typeof scoped?.restrict !== 'function') return
+      const visible = typeof scoped.schemas === 'function'
+        ? (scoped.schemas(a) ?? []).map((schema) => String(schema?.name ?? '')).filter((n) => n !== '')
+        : []
+      const own = new Set(tiers.names())
+      const allow = cfg.subagentAllow ?? []
+      const deny = visible.filter((n) => own.has(n) && !allowListed(allow, n, BROWSER_SURFACE))
+      if (deny.length === 0) return
+      scoped.restrict({ deny })
+    } catch (error) {
+      // 老宿主 / 非 scoped ctx：降级为 warn，绝不让 agent 创建失败。
+      ctx.logger?.warn?.(`dsh-browser-cdp: subagent tool guard skipped: ${(error as Error).message}`)
     }
-    browserActive = false
-    tiers.reapply()
+  }
+  {
+    const on = ctx.on
+    if (typeof on === 'function') {
+      const offCreated = on('agent/created', (payload: unknown) => {
+        const p = payload as { agent?: unknown } | undefined
+        installSubagentGuard(p?.agent ?? payload)
+      })
+      const offDisposed = on('agent/disposed', (payload: unknown) => {
+        const p = payload as { agent?: AgentLike } | undefined
+        sealSessionActivity(p?.agent?.session?.id)
+      })
+      ctx.effect?.(() => {
+        if (typeof offCreated === 'function') offCreated()
+        if (typeof offDisposed === 'function') offDisposed()
+      })
+    }
+  }
+
+  // ── 入口门控的最小引导段（子代理恒不注入）─────────────────────────────
+  // 只写三行：入口 + 解锁时机 + 安全底线。段长必须小于它省下的 schema，否则
+  // 冷启动 token 反而变大（findings R-3）。
+  {
+    const inject = ctx.inject
+    if (typeof inject === 'function') {
+      inject(['systemPrompt'], (promptCtx) => {
+        const prompt = (promptCtx as unknown as {
+          systemPrompt?: {
+            section(section: {
+              name: string
+              order: number
+              text: string | ((context: unknown) => string)
+            }): void
+          }
+        }).systemPrompt
+        if (typeof prompt?.section !== 'function') return
+        prompt.section({
+          name: 'bcdp-browser',
+          order: 150,
+          text: (context: unknown) => {
+            // 子代理：零 bcdp_* 可见，写下「你可以用」只会让它反复撞墙（R-2）。
+            if (!cfg.guideSection || depthOfAssembleContext(context) > 0) return ''
+            // 配置级 eager（always）时工具本来就在面里，不需要「如何进入」。
+            if (cfg.toolInjection === 'always') return ''
+            return GUIDE_SECTION
+          },
+        })
+      })
+    }
+  }
+  /** 每会话的入口门控矩阵（doctor 用）：与 surface() 同源，不自欺。 */
+  const gateMatrix = (sessionKey?: string): GateView => {
+    const sessions = new Set<string>(activeSessions)
+    for (const key of sessionDepth.keys()) sessions.add(key)
+    if (sessionKey !== undefined && sessionKey !== '') sessions.add(sessionKey)
+    const rows: GateSessionView[] = [...sessions].map((key) => {
+      const pol = tierPolicyFor(key)
+      const face = tiers.surface(key)
+      return {
+        session: key,
+        depth: pol.batchDepth ?? 0,
+        unlocked: hasGrant(entryState, key, BROWSER_SURFACE),
+        live: face.live.length,
+        sealed: face.sealed.length,
+      }
+    })
+    const mode = cfg.entryGateOff ? 'off (escape valve)' : staticGate ? 'when (per step)' : 'legacy re-register (host has no when)'
+    const coldFace = rows.length === 0 ? tiers.surface() : null
+    return {
+      mode,
+      subagentAllow: [...(cfg.subagentAllow ?? [])],
+      sessions: rows,
+      cold: coldFace === null ? null : { live: coldFace.live.length, sealed: coldFace.sealed.length },
+    }
   }
   const tierView: TierView = {
     pulse: pulseActivity,
-    active: () => browserActive,
-    surface: () => tiers.surface(),
+    active: () => sharedActive || activeSessions.size > 0,
+    surface: (sessionKey) => tiers.surface(sessionKey),
+    gate: gateMatrix,
   }
   // 已注册工具的句柄表：`/bcdp tabs|shot` 复用同一实现（同一 buildScript / ego 锁），
   // 不另写探测脚本，也不经过模型工具面。
@@ -4585,7 +4794,8 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           cachedAttach.status === 'ready' || cachedAttach.status === 'unreachable' ||
           cachedAttach.status === 'no-active' || cachedAttach.status === 'local'
         if (!wantsRefresh && cachedTerminal) {
-          const face = tiers.surface()
+          // 本会话自己的注入面（R3）：别的会话解锁多少与本会话无关。
+          const face = tiers.surface(callingSessionId(exec))
           const kind = backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind)
           // on-demand 下「还没起」是一个终态，不是「探测没通」。合成 not-started
           // 让模型知道该直接调页面工具（会自动起），而不是去排查连接。
@@ -4627,7 +4837,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
         return withEgoLock(async () => {
           // 注入面与通道类型先算一次：两个返回分支都要带上—— probe 失败时模型
           // 同样需要知道「工具不在列表」是 kind 收窄，不是插件坏了。
-          const face = tiers.surface()
+          const face = tiers.surface(callingSessionId(exec))
           const kind = backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind)
           const faceFields = {
             backendKind: kind,
@@ -6010,7 +6220,8 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         // 常驻入口：调用即 pulse，推进解锁批次（幂等）；help 本身零副作用。
         tiers.pulse(callingSessionId(exec))
         // 运行态：模型第一步就要知道“在哪条通道 / 哪个空间 / 工具面铺开到哪”。
-        const surface = tiers.surface()
+        // 工具面按**本会话**报（刚 pulse 过，所以这里是解锁后的面）。
+        const surface = tiers.surface(callingSessionId(exec))
         const backend = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.kind ?? 'none'
         const space = cfg.activeSpace
         const injection = `mode=${cfg.toolInjection} live=${surface.live.length} sealed=${surface.sealed.length}`
@@ -6054,9 +6265,9 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         // leave the frame poller observing the global/null slot.
         cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? '')
         const lines: string[] = []
-        // 工具注入面：每个开关的当前状态与实际注册了多少工具，一行说完—
+        // 工具注入面：每个开关的当前状态与实际可见的工具数，一行说完。
         {
-          const s = tiers.surface()
+          const s = tiers.surface(callingSessionId(exec))
           const key = judgeConfigured({ jevKey: cfg.jevKey, layaKey: cfg.layaKey })
           lines.push(
             `tool injection: mode=${cfg.toolInjection}` +
@@ -6065,6 +6276,23 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             ` judge=${cfg.toolJudge ? 'open' : 'sealed'} judgeKey=${key ? 'set' : 'none'}` +
             ` active=${tiers.active() ? 'yes' : 'no'} — live ${s.live.length} / sealed ${s.sealed.length}`,
           )
+        }
+        // 入口门控矩阵（R5）：{session, depth, unlocked, live, sealed} 逐会话报，
+        // 与 schemas 同源（surface 在静态模式下就是 when 谓词的推导结果），
+        // 不靠读日志猜，也不自欺。
+        {
+          const gate = tiers.gate?.(callingSessionId(exec))
+          if (gate) {
+            lines.push(`entry gate: mode=${gate.mode} subagentAllow=${gate.subagentAllow.join(',') || '(none)'}`)
+            for (const row of gate.sessions) {
+              lines.push(
+                `  session ${row.session.slice(0, 8)} depth=${row.depth}` +
+                ` unlocked=${row.unlocked ? 'yes' : 'no'}` +
+                ` live=${row.live} sealed=${row.sealed}`,
+              )
+            }
+            if (gate.cold) lines.push(`  (cold: no session unlocked) live=${gate.cold.live} sealed=${gate.cold.sealed}`)
+          }
         }
         // Automatic sources: the panel's failure mode is "nothing happens and
         // nobody can say why", so the doctor quotes the counters and names the

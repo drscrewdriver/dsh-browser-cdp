@@ -762,8 +762,14 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   if (env.EGO_LINUX_CHROME === undefined && (platform === 'win32' || platform === 'darwin') && chrome) {
     env.EGO_LINUX_CHROME = chrome
   }
-  // Headless servers (no DISPLAY) must run the backing browser headless.
-  if (env.EGO_LINUX_HEADLESS === undefined && isHeadlessDetected(platform, env)) {
+  // Headless servers (no DISPLAY) must run the backing browser headless — AND an
+  // explicit settings request must reach this path too. `localHeadless` was only
+  // honoured by the chrome-direct launcher (`launchLocalBrowser` -> `--headless=new`);
+  // the ego runtime reads nothing but this env var, so on Windows/macOS the setting
+  // silently did nothing (issue #23). Detection OR an explicit request; still fill
+  // the gap only, so a user-set env var wins.
+  const wantsHeadless = isHeadlessDetected(platform, env) || cfg?.localHeadless === true
+  if (env.EGO_LINUX_HEADLESS === undefined && wantsHeadless) {
     env.EGO_LINUX_HEADLESS = '1'
   }
   // User-configured extra Chrome args (settings field `chromeArgs`). Bridge to

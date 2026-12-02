@@ -1,3 +1,19 @@
+## 1.21.6-rc.1 (2026-12-02)
+
+**修复 #23：`localHeadless` 在 ego runtime 路径上从未生效——设置开关空转，Windows 上永远有窗口。顺带补上 `.volatile()` 与平台代价说明。**
+
+- 根因（报告人定位，与源码一致）：真实本地启动走 `ego-browser nodejs`（vendored ego runtime），
+  它只从进程环境读 `EGO_LINUX_HEADLESS`；`resolveEgoEnv()` 只用 `isHeadlessDetected()`
+  （非 win32/darwin 且无 DISPLAY）推导该变量，**从不读 `cfg.localHeadless`**；而 CLI 的 `--headless`
+  又被 `EGO_CLI_BLOCKED` 明确挡住。于是字段只对 chrome 直启路径 `launchLocalBrowser` 生效，
+  ego 路径完全没接线。
+- 改动：`resolveEgoEnv()` 判定改为 `isHeadlessDetected(platform, env) || cfg?.localHeadless === true`，
+  仍只在 `EGO_LINUX_HEADLESS === undefined` 时填 —— 用户显式设的环境变量优先，不覆盖。
+- 附带：`localHeadless` / `localUserDataDir` 补 `.volatile()`，设置卡改值不再需要重载（#3 遗留项）。
+- 文案：设置卡与 config 描述同步写明「仅作用于本插件自己拉起的浏览器（ego 运行时或 chrome 直启）；
+  Windows 上退回软件渲染，观察窗约 1 fps，截图/读页面/点击不受影响；要完全静默请改用 obscura / lightpanda 连接行」。
+- 门禁：`tsc` 干净、`vitest run` 全绿（含新增 `tests/resolve-ego-env-headless.test.ts`）。
+
 ## 1.21.5 (2026-12-02)
 
 **纯加法：两段 `provide` 的结局落盘成 `<egoStateDir>/activation.json`，让「服务有没有 provide 出去」可离线核对。**

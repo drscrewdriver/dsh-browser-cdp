@@ -229,7 +229,7 @@ export const Config = z.object({
   // `resolveConfig`'s fallback (below), otherwise the settings panel paints one
   // value while the launcher uses another — the exact drift this file's L539-541
   // comment warns about.
-  localHeadless: z.boolean().default(defaultLocalHeadless()).description('Run the locally launched browser headless. Defaults to headless on Linux when neither DISPLAY nor WAYLAND_DISPLAY is set (no desktop to draw on).'),
+  localHeadless: z.boolean().default(defaultLocalHeadless()).description('Run the locally launched browser headless. Defaults to headless on Linux when neither DISPLAY nor WAYLAND_DISPLAY is set (no desktop to draw on). On Windows the browser falls back to software rendering, so the watch panel drops to roughly 1 fps while screenshots / read / click stay unaffected; for a fully silent browser prefer an obscura / lightpanda target.').volatile(),
   // 启动时机（与 localHeadless 正交，别合并成一个三态下拉）：on-demand 下
   // DSH 启动不再弹受管浏览器窗口，推迟到首个真正碰页面的 bcdp_* 调用。
   // issue #14：`allowProbeColdStart` 只闸住了 ego-cli 探针，local 走的是另一条
@@ -251,7 +251,7 @@ export const Config = z.object({
   // 供观察窗填充画面区。默认开（本地开销低）；关 = 即使激活行是 ego-cli 也不
   // 轮询，观察窗显示占位提示。热生效，无需重载插件。
   cliFramePollEnabled: z.boolean().default(true).description('Degraded watch-panel frame source for the local ego-cli link: with no CDP screencast available, capture one viewport screenshot every 3s through the CLI channel and serve it to the panel. On (default): the poller runs while an ego-cli link owns routing. Off: the panel keeps its placeholder and no screenshot subprocess is spawned. Hot-applies without reloading the plugin.').volatile(),
-  localUserDataDir: z.string().description('Profile dir for the locally launched browser. Empty = managed dir; never point at your daily Chrome profile.'),
+  localUserDataDir: z.string().description('Profile dir for the locally launched browser. Empty = managed dir; never point at your daily Chrome profile.').volatile(),
   // ── Lightpanda backend: managed-serve knob (the row carries its own path) ──
   lightpandaArgs: z.string().description('Extra args appended to a managed `lightpanda serve` argv. --host/--port are managed and cannot be overridden.').volatile(),
   obscuraArgs: z.string().description('Extra args appended to a managed `obscura serve` argv. --host/--port/--workers/--ready-file are managed and cannot be overridden.').volatile(),

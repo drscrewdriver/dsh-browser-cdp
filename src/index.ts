@@ -1217,6 +1217,70 @@ export function effectiveLocalHeadless(
   return headlessRuntimeOverride ?? cfg.localHeadless === true
 }
 
+export type HumanStepReason = 'wait_for_human' | 'handoff'
+
+/**
+ * R2 decision (pure, so the "auto promotes exactly once" contract is testable
+ * without a browser): promote on a human step only when
+ *   - the CONFIGURED mode is `auto` (an explicit headless/headed pin is never
+ *     overridden — the user said what they want),
+ *   - `autoHeadedOnHuman` is on,
+ *   - the instance is currently headless, and
+ *   - a display exists to draw the window on.
+ *
+ * "Exactly once" falls out of the state, not a flag: the promotion sets the
+ * runtime override to headed, after which `effectiveLocalHeadless` is false and
+ * the next human step answers `promote: false`.
+ */
+export function shouldPromoteOnHumanStep(
+  cfg: Pick<EgoRuntimeConfig, 'headlessMode' | 'localHeadless' | 'autoHeadedOnHuman'>,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (cfg.autoHeadedOnHuman !== true) return false
+  if (cfg.headlessMode !== 'auto') return false
+  if (isHeadlessDetected(platform, env)) return false
+  return effectiveLocalHeadless(cfg, platform, env) === true
+}
+
+/**
+ * R2 — promote the managed instance to a visible window before a human step.
+ *
+ * Never throws and never blocks the human step on a failure: a browser that is
+ * ALREADY headless-and-unpromotable means the user simply cannot see the page,
+ * which is worth a log line and a `promoted:false` in the result, not a failed
+ * handoff. `openWindow` is injectable so the "called exactly once" contract can
+ * be unit-tested without spawning anything.
+ */
+export async function maybeUpgradeToHeaded(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  reason: HumanStepReason,
+  openWindow: (ctx: EgoContext, cfg: EgoRuntimeConfig) => Promise<{ ok: boolean; error?: string }> = openAgentWindow,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ promoted: boolean; skipped?: string; error?: string }> {
+  if (!shouldPromoteOnHumanStep(cfg, platform, env)) {
+    const skipped = cfg.autoHeadedOnHuman !== true
+      ? 'autoHeadedOnHuman is off'
+      : cfg.headlessMode !== 'auto'
+        ? `headlessMode is ${cfg.headlessMode}`
+        : isHeadlessDetected(platform, env)
+          ? 'no display to draw a window on'
+          : 'already headed'
+    return { promoted: false, skipped }
+  }
+  const opened = await openWindow(ctx, cfg)
+  if (!opened.ok) {
+    ctx.logger?.info?.(`dsh-browser-cdp: ${reason}: could not promote to headed: ${opened.error ?? 'unknown error'}`)
+    return { promoted: false, error: opened.error ?? 'could not open a window' }
+  }
+  setHeadlessRuntimeOverride(false)
+  ctx.logger?.info?.(`dsh-browser-cdp: ${reason}: promoted the managed browser to a visible window (auto + autoHeadedOnHuman)`)
+  return { promoted: true }
+}
+
+/** Anything that is not a real page. Restoring one of these is pointless. */
 const isBlankPageUrl = (url: string): boolean =>
   url === '' || /^(about:|chrome:|chrome-extension:|edge:|devtools:|data:)/.test(url)
 
@@ -5420,6 +5484,13 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           { signal: (exec as { signal?: AbortSignal } | undefined)?.signal },
         )
       },
+      beforeExecute: async (args) => {
+        // R2 — handoff is one of the two human-step entry points: in auto mode
+        // the instance is promoted to a visible window BEFORE control is handed
+        // over, otherwise the human inherits a browser they cannot see.
+        if (str(args.op, '').trim() !== 'handoff') return
+        await maybeUpgradeToHeaded(ctx, cfg, 'handoff')
+      },
       buildScript: (args) => {
         const send = (expr: string): string =>
           `console.log('${SENTINEL}' + JSON.stringify(${expr}))\n`
@@ -6464,7 +6535,8 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       // blocking poll, otherwise the human is asked to solve a captcha in a
       // browser that has no window at all.
       beforeExecute: async () => {
-        },
+        await maybeUpgradeToHeaded(ctx, cfg, 'wait_for_human')
+      },
       execute: async (args: Record<string, unknown>, exec: ToolExec) =>
         withEgoLock(async () => {
           cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_wait_for_human')

@@ -52,9 +52,14 @@ describe('proxy panel copy', () => {
 
   it('says https:// is not usable, in both languages', () => {
     expect(PROXY_COPY.zh.errScheme).toContain('https://')
-    expect(PROXY_COPY.zh.errScheme).toContain('HTTP CONNECT')
+    // 1.22.0: the copy now points at the two supported protocols instead of
+    // claiming "HTTP CONNECT only" — SOCKS5 is supported too.
+    expect(PROXY_COPY.zh.errScheme).toContain('socks5://')
     expect(PROXY_COPY.en.errScheme).toContain('https://')
-    expect(PROXY_COPY.en.errScheme).toContain('HTTP CONNECT')
+    expect(PROXY_COPY.en.errScheme).toContain('socks5://')
+    // SOCKS4 has its own key so the message can say "only SOCKS5 is implemented".
+    expect(PROXY_COPY.zh.errSocks4).toContain('SOCKS5')
+    expect(PROXY_COPY.en.errSocks4).toContain('SOCKS5')
   })
 })
 
@@ -67,9 +72,18 @@ describe('normalizeProxyEntry (client mirror of the host parseProxy)', () => {
     expect(normalizeProxyEntry('  http://127.0.0.1:7890  ')).toEqual({ ok: true, proxy: 'http://127.0.0.1:7890' })
   })
 
-  it('rejects https:// as an explicit scheme error — these are CONNECT tunnels', () => {
+  it('rejects https:// as an explicit scheme error — these are CONNECT/SOCKS5 proxies', () => {
     expect(normalizeProxyEntry('https://127.0.0.1:30987')).toEqual({ ok: false, error: 'scheme' })
-    expect(normalizeProxyEntry('socks5://1.2.3.4:1080')).toEqual({ ok: false, error: 'scheme' })
+  })
+
+  it('accepts the SOCKS family (1.22.0) and normalises every alias to socks5', () => {
+    expect(normalizeProxyEntry('socks5://1.2.3.4:1080')).toEqual({ ok: true, proxy: 'socks5://1.2.3.4:1080' })
+    expect(normalizeProxyEntry('socks://1.2.3.4:1080')).toEqual({ ok: true, proxy: 'socks5://1.2.3.4:1080' })
+    expect(normalizeProxyEntry('socks5h://1.2.3.4:1080')).toEqual({ ok: true, proxy: 'socks5h://1.2.3.4:1080' })
+  })
+
+  it('gives SOCKS4 its own error code (only SOCKS5 is implemented)', () => {
+    expect(normalizeProxyEntry('socks4://1.2.3.4:1080')).toEqual({ ok: false, error: 'socks4' })
   })
 
   it('rejects a missing port', () => {
@@ -85,6 +99,7 @@ describe('normalizeProxyEntry (client mirror of the host parseProxy)', () => {
 
   it('maps each error to a dictionary key, never an inline sentence', () => {
     expect(proxyEntryErrorKey('scheme')).toBe('errScheme')
+    expect(proxyEntryErrorKey('socks4')).toBe('errSocks4')
     expect(proxyEntryErrorKey('host-port')).toBe('errHostPort')
     expect(proxyEntryErrorKey('format')).toBe('errFormat')
     expect(proxyEntryErrorKey('empty')).toBe('errFormat')

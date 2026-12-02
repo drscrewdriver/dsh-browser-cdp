@@ -21,14 +21,17 @@ export const PROXY_COPY: { zh: Record<string, string>; en: Record<string, string
     modeAuto: 'auto（能选就选，选不到降级直连并警告）',
     modeProxy: 'proxy（必须有可用代理，否则失败）',
     modeDirect: 'direct（永不挂代理）',
-    groupLabel: '代理组（逐条添加，按顺序探测）',
-    groupHintInput: '例：127.0.0.1:30987 或 http://host:port —— 只支持 HTTP CONNECT，写 https:// 会明确报错。',
+    groupLabel: '代理组（逐条添加，第一行是首选，失败往下一行回落）',
+    groupHintInput: '例：127.0.0.1:30987、http://host:port、socks5://host:port —— 支持 HTTP CONNECT 与 SOCKS5；写 https:// 或 socks4:// 会明确报错。',
+    firstRowHint: '第一行 = 浏览器档（union-search 的 *_browser 引擎）实际使用的出口；改顺序会改变它走哪条。',
+    credHint: '带账号密码的 socks5 只能过探针：Chromium 的 --proxy-server 不支持认证，浏览器实际会连不上。',
     emptyList: '还没有代理项；空列表 = 按「代理模式」直接降级。',
     addPlaceholder: '输入一条，回车加入',
     addButton: '添加',
     removeLabel: '删除这一条',
     itemCount: '{n} 项',
-    errScheme: '只支持 HTTP CONNECT：https:// 用不了，改成 http://host:port',
+    errScheme: 'https:// 不是代理协议：用 http://host:port 或 socks5://host:port',
+    errSocks4: '只支持 SOCKS5：socks4:// 用不了，改成 socks5://host:port',
     errHostPort: '缺端口：写成 host:port，例如 127.0.0.1:30987',
     errFormat: '不是合法地址：用 host:port 或 http://host:port',
     errDuplicate: '已经加过这一条了',
@@ -46,14 +49,17 @@ export const PROXY_COPY: { zh: Record<string, string>; en: Record<string, string
     modeAuto: 'auto (use one when it works, else degrade to direct with a warning)',
     modeProxy: 'proxy (a working proxy is mandatory, otherwise fail)',
     modeDirect: 'direct (never use a proxy)',
-    groupLabel: 'Proxy group (add one by one, probed in order)',
-    groupHintInput: 'e.g. 127.0.0.1:30987 or http://host:port — HTTP CONNECT only; an https:// prefix is an explicit error.',
+    groupLabel: 'Proxy group (add one by one; the first row is preferred, later rows are the fallback chain)',
+    groupHintInput: 'e.g. 127.0.0.1:30987, http://host:port, socks5://host:port — HTTP CONNECT and SOCKS5 are supported; https:// and socks4:// are explicit errors.',
+    firstRowHint: 'The first row is the egress the browser tier (union-search *_browser engines) actually uses; reordering changes it.',
+    credHint: 'A socks5 proxy with credentials only passes the probe: Chromium ignores userinfo in --proxy-server, so the browser itself will not connect.',
     emptyList: 'No proxy yet; an empty list degrades straight away, per the proxy mode.',
     addPlaceholder: 'Type one entry, press Enter',
     addButton: 'Add',
     removeLabel: 'Remove this entry',
     itemCount: '{n} items',
-    errScheme: 'HTTP CONNECT only: https:// cannot be used — write http://host:port',
+    errScheme: 'https:// is not a proxy protocol — use http://host:port or socks5://host:port',
+    errSocks4: 'SOCKS5 only: socks4:// is not implemented — use socks5://host:port',
     errHostPort: 'Missing port: write host:port, e.g. 127.0.0.1:30987',
     errFormat: 'Not a valid address: use host:port or http://host:port',
     errDuplicate: 'That entry is already in the list',
@@ -69,16 +75,37 @@ export const PROXY_COPY: { zh: Record<string, string>; en: Record<string, string
 export const PROXY_GROUP_MAX = 16
 
 /** Why an entry was rejected. Codes, not sentences: the copy lives in PROXY_COPY. */
-export type ProxyEntryError = 'empty' | 'scheme' | 'host-port' | 'format'
+export type ProxyEntryError = 'empty' | 'scheme' | 'socks4' | 'host-port' | 'format'
+
+/**
+ * Scheme table — a deliberate mirror of the host's `PROXY_SCHEMES`
+ * (src/proxy-group.ts). Two hand-written parsers is the pre-existing design
+ * (the client bundle cannot import node:net/node:tls); the mitigation is
+ * `tests/proxy-scheme.test.ts`, which drives BOTH implementations with the same
+ * inputs and fails if they disagree. Change one side, change the other.
+ */
+const PROXY_SCHEMES: Record<string, string> = {
+  'http:': 'http',
+  'socks:': 'socks5',
+  'sock:': 'socks5',
+  'socks5:': 'socks5',
+  'sock5:': 'socks5',
+  'socks5h:': 'socks5h',
+  'socksh:': 'socks5h',
+}
 
 /**
  * Client-side mirror of the host's `parseProxy` (src/proxy-group.ts).
  *
  * Same shape on purpose: `host:port` and `http://host:port` normalise to
- * `http://host:port`; any other scheme is an explicit `scheme` error (these
- * proxies are CONNECT tunnels, so `https://` is a real mistake, not a typo);
- * a missing port is `host-port`. Anything the URL parser cannot read is
- * `format`. The authority on "is this usable" stays with the host.
+ * `http://host:port`; 1.22.0 widened the accepted set to the SOCKS family, with
+ * every alias collapsing onto `socks5://` (only `socks5h` keeps its own
+ * spelling). `https://` is still an explicit `scheme` error (these proxies are
+ * CONNECT tunnels or SOCKS5, so `https://` is a real mistake); SOCKS4 is its own
+ * `socks4` code because "only SOCKS5 is implemented" is actionable while
+ * "unsupported scheme" is not. A missing port is `host-port`. Anything the URL
+ * parser cannot read is `format`. The authority on "is this usable" stays with
+ * the host.
  */
 export function normalizeProxyEntry(raw: unknown): { ok: true; proxy: string } | { ok: false; error: ProxyEntryError } {
   const text = String(raw ?? '').trim()
@@ -90,9 +117,12 @@ export function normalizeProxyEntry(raw: unknown): { ok: true; proxy: string } |
   } catch {
     return { ok: false, error: 'format' }
   }
-  if (url.protocol !== 'http:') return { ok: false, error: 'scheme' }
+  if (url.protocol === 'socks4:' || url.protocol === 'socks4a:') return { ok: false, error: 'socks4' }
+  const scheme = PROXY_SCHEMES[url.protocol]
+  if (scheme === undefined) return { ok: false, error: 'scheme' }
   if (url.hostname === '' || url.port === '') return { ok: false, error: 'host-port' }
-  return { ok: true, proxy: `http://${url.hostname}:${url.port}` }
+  const canonical = scheme === 'socks5h' ? 'socks5h' : scheme
+  return { ok: true, proxy: `${canonical}://${url.hostname}:${url.port}` }
 }
 
 /**
@@ -109,6 +139,7 @@ export function sameProxyEntry(a: unknown, b: unknown): boolean {
 /** Copy key for a rejected entry — the panel never builds a sentence itself. */
 export function proxyEntryErrorKey(code: string): string {
   if (code === 'scheme') return 'errScheme'
+  if (code === 'socks4') return 'errSocks4'
   if (code === 'host-port') return 'errHostPort'
   return 'errFormat'
 }
@@ -127,7 +158,7 @@ export function proxyRowsOf(raw: unknown): string[] {
 }
 
 /**
- * `['a','b']` → `'a, b'` — the comma text the *old* panel showed.
+ * `['a','b','c']` → `'a, b, c'` — the comma text the *old* panel showed.
  *
  * Kept because the host half and older call sites still speak comma strings;
  * the settings panel no longer uses either converter (it edits rows).

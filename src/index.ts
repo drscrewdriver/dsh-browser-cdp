@@ -111,7 +111,7 @@ import {
 } from './cdp/tabbit-cli-link.ts'
 import { TABBIT_CLI_SUPPORTED, backendKindOf } from './toolKinds.ts'
 import { listDomains } from './cookie-vault.ts'
-import { peekProxyProbeCache } from './proxy-group.ts'
+import { peekProxyProbeCache, proxySchemeOf } from './proxy-group.ts'
 import { runProxyOp } from './proxy-tool.ts'
 import { runVaultOp } from './vault-tool.ts'
 import { setObscuraExecutor } from './runtime/obscura-runtime.ts'
@@ -903,7 +903,16 @@ export function describeBrowserProxy(cfg: { browserProxy?: string }, env: NodeJS
     : fromCfg !== undefined && fromCfg !== fromEnv
       ? `user env EGO_LINUX_PROXY, OVERRIDES settings ${fromCfg}`
       : 'user env EGO_LINUX_PROXY'
-  return `browser proxy: ${effective} (source: ${source}) → --proxy-server + loopback/private bypass on the next browser cold start`
+  // 1.22.0: --proxy-server accepts socks5:// natively, so a socks entry is a
+  // supported configuration rather than a typo. Say WHICH protocol is in play,
+  // because the failure modes differ (a socks5 proxy with credentials passes our
+  // probe but cannot authenticate through Chromium).
+  const scheme = proxySchemeOf(effective)
+  const protocol = scheme === 'socks5h' ? 'SOCKS5 (remote DNS)' : scheme === 'socks5' ? 'SOCKS5' : scheme.toUpperCase()
+  const credentialNote = /@/.test(effective) && scheme !== 'http'
+    ? ' — WARNING: Chromium ignores userinfo in --proxy-server, so the credentials will NOT be sent and the browser cannot authenticate'
+    : ''
+  return `browser proxy: ${effective} (source: ${source}) → --proxy-server (${protocol}) + loopback/private bypass on the next browser cold start${credentialNote}`
 }
 
 /**

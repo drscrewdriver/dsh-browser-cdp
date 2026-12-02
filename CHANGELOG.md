@@ -1,3 +1,26 @@
+## 1.22.1-rc.1 (2026-12-02)
+
+**运行期切换无头形态（版本拆分第 2/6 块）**
+
+**版本拆分第 2/6 块。** 无头三态现在能**运行期切换**：不用重启插件，不用改配置再等着冷启动。
+
+- 新增 `switchBrowserMode(ctx, cfg, { headed, space })`：关掉当前托管实例 → 按目标形态重新拉起 →
+  把之前那个 space 的 URL 重新打开。返回里有 `changed`（本来就是这个形态就不动手）、
+  `previousHeadless`、`reopenedUrl`、`affectsOtherSessions`、`framesMayLag`。
+- 新增 `bcdp_space op='window'` + `headed` 参数，让 agent 能直接把浏览器切成可见/无头。
+  `headed` **必须是布尔**——字符串 `'false'` 会被明确拒绝，而不是被 JS 真值规则当成「开」。
+- `local-launch.ts`：`op='window'` 加进 `NON_PAGE_OPS`，因为它不产出页面帧。
+- `readSpaceUrl` / `reopenSpaceUrl` / `stopManagedBrowser` 三个辅助：
+  - `space` 参数是 `string | number`——`cfg.activeSpace` 两种都可能，写死 `string` 会 TS2345。
+  - 关实例走 launcher 的 pid 与 ego `--stop` 两条路，只认自己拉起来的那个。
+- 面板文案（`headless-locale.ts`）带三态说明；文案放在文件名含 `locale` 的模块里，
+  这样 locale-guard 的 AST 扫描会跳过它，A-pair 基线不会被抬高。
+
+**本版不含** auto 模式在人工介入时自动升级到可见窗口（那是 1.22.2），也不含 socks 与排序。
+
+测试：`tests/switch-browser-mode.test.ts`（9 例，含「本来就是这个形态则 changed=false」与
+「关实例 + 重开 + URL 恢复」两条主路径）。
+
 ## 1.22.0 (2026-12-02)
 
 **正式版 = 1.22.0-rc.2 同一构建**（版本拆分第 1/6 块的稳定版；后续 1.22.1-1.22.5 分别叠加运行期切换、auto 升级、快查形态、SOCKS、排序对账）。

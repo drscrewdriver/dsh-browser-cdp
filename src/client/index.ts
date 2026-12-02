@@ -22,7 +22,7 @@ import { addRow, applyProbe, buildCdpRow, buildCliRow, buildLpRow, buildObscuraR
 import { OBSCURA_COPY_EN, OBSCURA_COPY_ZH } from './obscura-locale'
 import { fromRatio, normalizeStored, toRatio, type RatioPos, type Viewport } from './fab-pos'
 import { commitField } from './fam-write'
-import { PROXY_COPY, PROXY_GROUP_MAX, normalizeProxyEntry, proxyDict, proxyEntryErrorKey, proxyRowsOf, sameProxyEntry } from './proxy-locale'
+import { PROXY_COPY, PROXY_GROUP_MAX, normalizeProxyEntry, proxyDict, proxyEntryErrorKey, proxyRowsOf, reorderProxyRows, sameProxyEntry } from './proxy-locale'
 import { HEADLESS_COPY } from './headless-locale'
 import { shouldShowGen1SettingsGear } from './gen1-gate'
 import { GuidePanel, GuideRestartButton, guideSteps, isGuideSkipped } from './guide'
@@ -1332,6 +1332,11 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			var entry = draftState[0], setEntry = draftState[1]
 			var errState = React.useState('')
 			var errKey = errState[0], setErrKey = errState[1]
+			// 拖动中的源索引（null = 没在拖）。用 state 而不是 ref：拖着时要给源行
+			// 降透明度，那是渲染结果。客户端这半边 React 是无类型的（bundle 里不引 @types），
+			// 所以不能写 `useState<number | null>` —— 类型参数在这条链上会直接编译失败。
+			var dragState = React.useState(null)
+			var dragFrom = dragState[0], setDragFrom = dragState[1]
 			var rows = proxyRowsOf(value.proxyGroup)
 			var headStyle = { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' }
 			var chevronStyle = { fontSize: '10px', lineHeight: '16px', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))' }
@@ -1378,6 +1383,27 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setErrKey('')
 				writeGroup(rows.filter(function (_row: any, i: number) { return i !== idx }))
 			}
+			// 1.22.0 — 顺序即优先级（第一行 = union-search 浏览器档实际用的出口），
+			// 所以 ↑↓ 与拖动必须走**同一个**写口。两个写口是这类列表最经典的 bug 源
+			// （dsh-union-search 的 priority-drag 测试就是为它存在的）。
+			function moveRow(from: number, to: number, before: boolean) {
+				if (!writable) return
+				if (to < 0 || to >= rows.length) return
+				const next = reorderProxyRows(rows, from, to, before)
+				if (next.length === rows.length && next.every(function (r: string, i: number) { return r === rows[i] })) return
+				setErrKey('')
+				writeGroup(next)
+			}
+			// 拖动落点用**行中线**判定：行上半 → 插到该行之前，下半 → 之后。
+			// 只做"相邻交换"的话，拖到列表另一头要拖 N 次 —— 这里一次到位。
+			function dropAt(idx: number, e: any) {
+				const rect = e && e.currentTarget && typeof e.currentTarget.getBoundingClientRect === 'function'
+					? e.currentTarget.getBoundingClientRect()
+					: null
+				const before = rect === null ? true : (e.clientY - rect.top) < rect.height / 2
+				if (dragFrom === null) return
+				moveRow(dragFrom, idx, before)
+			}
 			return h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))', paddingTop: '6px' } },
 				h('button', { type: 'button', onClick: toggle, 'aria-expanded': open, 'aria-label': t('groupTitle'),
 					style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%',
@@ -1408,8 +1434,42 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 								? h('div', { style: descStyle }, t('emptyList'))
 								: h('div', { style: { display: 'grid', gap: '4px' } },
 									rows.map(function (row: any, idx: number) {
-										return h('div', { key: row + '#' + String(idx), style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+										var sortable = writable && rows.length > 1
+										var dragging = dragFrom === idx
+										return h('div', {
+											// key 用值本身：列表已去重，值唯一；带 idx 的话拖动后整行会被重建，
+											// 拖动过程中丢掉高亮/把手状态（风险 R-E）。
+											key: row,
+											draggable: sortable,
+											onDragStart: function (e: any) {
+												if (!sortable) return
+												setDragFrom(idx)
+												try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)) } catch (_) {}
+											},
+											onDragEnd: function () { setDragFrom(null) },
+											onDragOver: function (e: any) { if (sortable && dragFrom !== null) { e.preventDefault(); try { e.dataTransfer.dropEffect = 'move' } catch (_) {} } },
+											onDrop: function (e: any) { if (!sortable) return; e.preventDefault(); dropAt(idx, e); setDragFrom(null) },
+											style: {
+												display: 'flex', alignItems: 'center', gap: '8px',
+												cursor: sortable ? 'grab' : 'default',
+												opacity: dragging ? 0.4 : 1,
+												borderTop: dragging ? '2px solid var(--dsw-alias-label-primary, #0a84ff)' : '2px solid transparent',
+											},
+										},
+											sortable
+												? h('span', { title: t('dragLabel'), 'aria-hidden': 'true', style: { flex: '0 0 auto', fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', userSelect: 'none' } }, '\u2261')
+												: null,
 											h('span', { style: rowValueStyle, title: row }, row),
+											sortable
+												? h('button', { type: 'button', disabled: idx === 0, title: t('moveUpLabel'), 'aria-label': t('moveUpLabel'),
+													style: Object.assign({}, btnStyle, { opacity: idx === 0 ? 0.35 : 1 }),
+													onClick: function () { moveRow(idx, idx - 1, true) } }, '\u2191')
+												: null,
+											sortable
+												? h('button', { type: 'button', disabled: idx === rows.length - 1, title: t('moveDownLabel'), 'aria-label': t('moveDownLabel'),
+													style: Object.assign({}, btnStyle, { opacity: idx === rows.length - 1 ? 0.35 : 1 }),
+													onClick: function () { moveRow(idx, idx + 1, false) } }, '\u2193')
+												: null,
 											h('button', { type: 'button', disabled: !writable, title: t('removeLabel'),
 												'aria-label': t('removeLabel'), style: btnStyle,
 												onClick: function () { removeAt(idx) } }, '\u00d7'))

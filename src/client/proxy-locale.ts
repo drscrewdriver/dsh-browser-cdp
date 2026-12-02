@@ -29,6 +29,9 @@ export const PROXY_COPY: { zh: Record<string, string>; en: Record<string, string
     addPlaceholder: '输入一条，回车加入',
     addButton: '添加',
     removeLabel: '删除这一条',
+    dragLabel: '拖动调整顺序',
+    moveUpLabel: '上移一位',
+    moveDownLabel: '下移一位',
     itemCount: '{n} 项',
     errScheme: 'https:// 不是代理协议：用 http://host:port 或 socks5://host:port',
     errSocks4: '只支持 SOCKS5：socks4:// 用不了，改成 socks5://host:port',
@@ -57,6 +60,9 @@ export const PROXY_COPY: { zh: Record<string, string>; en: Record<string, string
     addPlaceholder: 'Type one entry, press Enter',
     addButton: 'Add',
     removeLabel: 'Remove this entry',
+    dragLabel: 'Drag to reorder',
+    moveUpLabel: 'Move up one place',
+    moveDownLabel: 'Move down one place',
     itemCount: '{n} items',
     errScheme: 'https:// is not a proxy protocol — use http://host:port or socks5://host:port',
     errSocks4: 'SOCKS5 only: socks4:// is not implemented — use socks5://host:port',
@@ -155,6 +161,37 @@ export function proxyRowsOf(raw: unknown): string[] {
     out.push(text)
   }
   return out
+}
+
+/**
+ * Move one row to a new position. `before` says whether the dragged row lands
+ * above or below the row currently at `to`.
+ *
+ * Pure index arithmetic on purpose: it never re-creates or re-formats an entry,
+ * so it can neither invent a duplicate nor lose one. That matters because
+ * `proxyRowsOf` de-duplicates on read — a reorder that fabricated a duplicate
+ * would silently swallow a row on the next render.
+ *
+ * Out-of-range indexes and `from === to` return a COPY of the input: the caller
+ * can always write the result, and an accidental no-op drag never mutates state
+ * in place.
+ */
+export function reorderProxyRows(rows: readonly string[], from: number, to: number, before: boolean): string[] {
+  const list = rows.slice()
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return list
+  if (from < 0 || from >= list.length) return list
+  if (to < 0 || to >= list.length) return list
+  if (from === to) return list
+  const [moved] = list.splice(from, 1)
+  if (moved === undefined) return rows.slice()
+  // After the removal, an insertion point BELOW the old index shifts up by one.
+  let target = to
+  if (from < to) target -= 1
+  target += before ? 0 : 1
+  if (target < 0) target = 0
+  if (target > list.length) target = list.length
+  list.splice(target, 0, moved)
+  return list
 }
 
 /**

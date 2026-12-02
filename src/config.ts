@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cosmokit'
-import type { JudgeSettings, LinkBase, RawConfig, ResolvedConfig } from './types.ts'
+import type { HeadlessMode, JudgeSettings, LinkBase, RawConfig, ResolvedConfig } from './types.ts'
 import { sanitizeLinks } from './cdp-targets.ts'
 
 // ── 跨代际 volatile 能力守卫（0.1.0-rc.2 → 0.2.x）────────────────────────
@@ -229,11 +229,35 @@ export const Config = z.object({
   entryGateOff: z.boolean().default(false).description('Escape valve for the entry gate. Off (default): 37 bcdp_* tools stay registered but are hidden per session/subagent, and only bcdp_help is resident in a cold root session. On: pure pass-through — every allowed tool is visible to every agent, exactly like before the gate (no per-session or per-subagent filtering).').volatile(),
   subagentAllow: z.array(z.string()).default([]).description('Subagent allow list: surface name (browser), full tool name (bcdp_click) or bare name (click). Empty (default) = subagents see ZERO bcdp_* tools, including bcdp_help — a subagent must not be able to pull the whole tool face back into its context.').volatile(),
   guideSection: z.boolean().default(true).description('Inject the tiny "how to enter browser-cdp" system-prompt section in root sessions (never in subagents). Off = no section at all; the resident bcdp_help tool still documents the entry.').volatile(),
-  // Issue #22 M-B: the schema default must resolve to the SAME predicate as
-  // `resolveConfig`'s fallback (below), otherwise the settings panel paints one
-  // value while the launcher uses another — the exact drift this file's L539-541
-  // comment warns about.
-  localHeadless: z.boolean().default(defaultLocalHeadless()).description('Run the locally launched browser headless. Defaults to headless on Linux when neither DISPLAY nor WAYLAND_DISPLAY is set (no desktop to draw on). On Windows the browser falls back to software rendering, so the watch panel drops to roughly 1 fps while screenshots / read / click stay unaffected; for a fully silent browser prefer an obscura / lightpanda target.').volatile(),
+  // Issue #22 M-B + 1.22.0 F1: three-state switch. `auto` follows the platform
+  // probe below (linux without a desktop → headless, win32/darwin → headed) and
+  // may still be promoted to a visible window on a human step
+  // (`autoHeadedOnHuman`). `headless`/`headed` pin the shape.
+  //
+  // Legacy boolean YAML stays readable: normalizeHeadlessMode() maps
+  // `true` → headless and `false` → headed before anything else looks at it.
+  // The schema default must resolve to the SAME predicate as `resolveConfig`'s
+  // fallback (below), otherwise the settings panel paints one value while the
+  // launcher uses another — the exact drift this file's L539-541 comment warns
+  // about.
+  localHeadless: z
+    .union([z.const('auto'), z.const('headless'), z.const('headed'), z.boolean()])
+    .default('auto')
+    .description(
+      'Launch shape of the locally launched browser. auto (default) = follow the platform: headed on Windows/macOS, headless on Linux without DISPLAY/WAYLAND_DISPLAY; on a human step (bcdp_wait_for_human / bcdp_space op=handoff) auto can promote the window when autoHeadedOnHuman is on. headless = always headless. headed = always visible. Windows headless falls back to software rendering, so the watch panel drops to roughly 1 fps while screenshots / read / click stay unaffected; for a fully silent browser prefer an obscura / lightpanda target.',
+    )
+    .volatile(),
+  // 1.22.0 F1/R2 — auto only. Default ON: a human step exists because somebody
+  // must SEE the window, which a headless instance cannot offer them. The
+  // opposite polarity (`undefined` = on) matches guideSection: only an explicit
+  // false disables it, so a hand-edited YAML with `'false'` still turns it off.
+  autoHeadedOnHuman: z
+    .boolean()
+    .default(true)
+    .description(
+      'auto mode only: when a human step is requested (bcdp_wait_for_human or bcdp_space op=handoff), promote the managed browser to a visible window first. On (default) = the window appears exactly when someone has to look at it; off = auto never changes the launch shape on its own. No effect when localHeadless is headless/headed.',
+    )
+    .volatile(),
   // 启动时机（与 localHeadless 正交，别合并成一个三态下拉）：on-demand 下
   // DSH 启动不再弹受管浏览器窗口，推迟到首个真正碰页面的 bcdp_* 调用。
   // issue #14：`allowProbeColdStart` 只闸住了 ego-cli 探针，local 走的是另一条
@@ -521,6 +545,39 @@ export function defaultLocalHeadless(
   return !hasDisplay && !hasWayland
 }
 
+/**
+ * 1.22.0 F1 — normalize the raw `localHeadless` value to the three-state shape.
+ *
+ * Accepts the legacy boolean (`true` → `'headless'`, `false` → `'headed'`) and
+ * the hand-edited YAML string spellings (`'true'`/`'false'`), because the
+ * schema's legacy read-compat path and a hand-written profile patch both reach
+ * here. Anything unrecognized (including `undefined`) is `'auto'`: the field
+ * never had a value, so the platform probe decides — that is exactly the
+ * pre-1.22 semantics for a missing field.
+ */
+export function normalizeHeadlessMode(value: unknown): HeadlessMode {
+  if (value === true || value === 'true' || value === 1 || value === '1') return 'headless'
+  if (value === false || value === 'false' || value === 0 || value === '0') return 'headed'
+  if (value === 'headless' || value === 'headed' || value === 'auto') return value
+  return 'auto'
+}
+
+/**
+ * Fold the three-state switch to the boolean every launch path already speaks.
+ * `auto` is the ONLY value that depends on the platform probe; an explicit
+ * `headless`/`headed` never does (a user who asked for a window on a display-less
+ * Linux box gets Chrome's own "Missing X server" error, which is honest).
+ */
+export function headlessModeToBoolean(
+  mode: HeadlessMode,
+  platform: string = process.platform,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (mode === 'headless') return true
+  if (mode === 'headed') return false
+  return defaultLocalHeadless(platform, env)
+}
+
 export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
   // 0.1.7: volatile fields arrive as live refs in the composition entry —
   // deref them once here so the whole resolution below sees plain data.
@@ -529,6 +586,8 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     ? (config.castFpsCap === 0 ? 20 : Math.max(5, Math.min(30, config.castFpsCap)))
     : 20
   const selectedProfile = oneOf(config.streamProfile, ['low', 'balanced', 'high'], 'balanced')
+  // 1.22.0 F1 — normalize BEFORE the object literal below reads it twice.
+  const headlessMode = normalizeHeadlessMode(config.localHeadless)
   const profileDefaults = selectedProfile === 'low'
     ? { fps: 15, width: 960, bitrateKbps: 2000 }
     : selectedProfile === 'high'
@@ -624,11 +683,19 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
       : [],
     // 引导段的默认极性同 tierOpenByDefault：只有显式假值才关。
     guideSection: config.guideSection === undefined ? true : !explicitFalse(config.guideSection as unknown),
-    // Issue #22 M-B: no DISPLAY/WAYLAND_DISPLAY on linux -> headless. An explicit
-    // value (including `false`) is never overridden — only `undefined` is a
-    // "user never touched it" signal. Must stay the same predicate as the schema
-    // default below (the volatile-form lesson at this file's L539-541).
-    localHeadless: config.localHeadless === undefined ? defaultLocalHeadless() : Boolean(config.localHeadless),
+    // Issue #22 M-B / 1.22.0 F1: three-state in, ONE effective boolean out.
+    // `auto` (or a missing field) is folded through the same platform predicate
+    // the schema default uses; legacy booleans are normalized to a pinned mode
+    // first. `headlessMode` keeps the raw decision for the settings card and
+    // the runtime switch so neither has to re-derive it from the boolean.
+    headlessMode,
+    localHeadless: headlessModeToBoolean(headlessMode),
+    // R2 — auto-only human-step promotion. Default-on polarity (like
+    // guideSection): only an explicit false / 'false' turns it off.
+    autoHeadedOnHuman:
+      config.autoHeadedOnHuman === undefined
+        ? true
+        : !explicitFalse(config.autoHeadedOnHuman as unknown),
     // 与 schema 的 .default() 必须同值：只写一处就会出现「面板显示 A、运行时
     // 用 B」（见本文件上方 volatile 字段默认值的同款教训）。回退到 1.12.2 的
     // 行为只需把这里与 schema 两处都改成 'eager'。

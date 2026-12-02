@@ -1496,6 +1496,15 @@ interface EgoRuntimeConfig {
   readonly allowLocalFallback: boolean
   readonly legacyEgoToolNames: boolean
   readonly localHeadless: boolean
+  /**
+   * 1.22.0 F1 — raw three-state value. `EgoRuntimeConfig` hand-mirrors
+   * `ResolvedConfig` (several consumers still take a `ResolvedConfig`), so a new
+   * resolved field must be mirrored here too or those call sites stop compiling.
+   * This is the pre-existing cost of the duplication, documented at the type's
+   * own comment; the field is unused by the runtime paths in this release.
+   */
+  readonly headlessMode: ResolvedConfig['headlessMode']
+  readonly autoHeadedOnHuman: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   readonly localLaunchPolicy: LocalLaunchPolicy
   readonly remoteEnabled: boolean
@@ -3055,6 +3064,9 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get allowLocalFallback() { return resolveConfig(bridge.source() as RawConfig).allowLocalFallback },
     get legacyEgoToolNames() { return resolveConfig(bridge.source() as RawConfig).legacyEgoToolNames },
     get localHeadless() { return resolveConfig(bridge.source() as RawConfig).localHeadless },
+    // 1.22.0 F1 — mirrors of the new resolved fields (see EgoRuntimeConfig).
+    get headlessMode() { return resolveConfig(bridge.source() as RawConfig).headlessMode },
+    get autoHeadedOnHuman() { return resolveConfig(bridge.source() as RawConfig).autoHeadedOnHuman },
     get localLaunchPolicy() { return resolveConfig(bridge.source() as RawConfig).localLaunchPolicy },
     get remoteEnabled() { return resolveConfig(bridge.source() as RawConfig).remoteEnabled },
     get localUserDataDir() { return resolveConfig(bridge.source() as RawConfig).localUserDataDir },

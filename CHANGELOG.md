@@ -1,3 +1,25 @@
+## 1.22.0-rc.2 (2026-12-02)
+
+**无头三态解析（版本拆分第 1/6 块）**
+
+`localHeadless` 从一个布尔值变成三态：`auto` / `headless` / `headed`。这是 1.22.0 线拆成六个可独立发布版本的第一块。
+
+- `config.ts`：schema 改成 `z.union([z.const('auto'), z.const('headless'), z.const('headed'), z.boolean()])`，
+  默认 `'auto'`。加的是 `z.union` 而不是 `.or()` —— schemastery 没有 `.or`。旧的布尔值仍然读得懂
+  （`true` → headless，`false` → headed），所以老 profile 不需要迁移。
+- 新增 `normalizeHeadlessMode(value)` 与 `headlessModeToBoolean(mode, platform, env)` 两个导出：
+  前者把「脏值/旧布尔/字符串」归一到三态，后者把三态按平台折回布尔。分成两个函数是因为
+  「用户选了什么」和「这台机器上应该开不开窗口」是两件事——linux 无 display 时 `auto` 必须是 headless，
+  而用户选的还是 `auto`。
+- `types.ts`：新增 `HeadlessMode`；`ResolvedConfig` 增加 `headlessMode` 与 `autoHeadedOnHuman`；
+  `RawConfig` 用 `extends Omit<Partial<ResolvedConfig>, 'localHeadless'>` 重声明 `localHeadless`
+  （直接覆盖会撞 TS2430）。
+- `gateway.ts`：`ALLOWED_KEYS` 放行 `autoHeadedOnHuman`。
+- `EgoRuntimeConfig` 补上两个镜像 getter。它是 `ResolvedConfig` 的手写副本，不补则
+  `initCastServer(cfg)` 一类的调用点直接编译失败——这是既有重复定义的成本，写在注释里。
+
+测试：`tests/config.test.ts` 的 `resolveConfig` 期望值跟上新增的两个字段。
+
 ## 1.22.0-rc.1 (2026-12-02)
 
 **工具入口门控：37 个 `bcdp_*` 的可见性改为按 session / 子代理逐 step 判定（宿主 `when`），子代理默认零 `bcdp_*`（含 `bcdp_help`），同实例多会话不再串味。**

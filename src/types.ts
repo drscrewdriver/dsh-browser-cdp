@@ -230,6 +230,21 @@ export type LocalBrowserPower = _LocalBrowserPower
 export type LocalLaunchPolicy = _LocalLaunchPolicy
 
 /**
+ * 无头/有头三态（1.22.0）。
+ *
+ * - `auto`（默认）= 取值时刻按平台探测：win32/darwin 恒有头，linux 无
+ *   DISPLAY/WAYLAND_DISPLAY 无头；`auto` 还会在人工介入时按
+ *   `autoHeadedOnHuman` 升级为有头。
+ * - `headless` = 强制无头（受管浏览器不弹窗）。
+ * - `headed` = 强制有头（受管浏览器弹窗）。
+ *
+ * 运行期仍归约为布尔：launcher / runtime / gateway 拿到的
+ * `ResolvedConfig.localHeadless` 是**有效布尔**，三态只多一个 `headlessMode`
+ * 字段供 UI 与切换逻辑读取，避免全链路多值分支。
+ */
+export type HeadlessMode = 'auto' | 'headless' | 'headed'
+
+/**
  * The judge-facing subset of the resolved config (阶段 10).
  *
  * Extracted as its own type rather than passed as the whole `ResolvedConfig`
@@ -360,7 +375,26 @@ export interface ResolvedConfig {
   cursorName: string
   // ── M0.9 local launcher (optional; see design-cdp-local-launch.md) ──────
   allowLocalFallback: boolean
+  /**
+   * **Effective** boolean: `headlessMode === 'auto'` is folded through the
+   * platform probe, so launcher/runtime/gateway keep their single-shaped
+   * contract. The raw three-state value lives in `headlessMode`.
+   */
   localHeadless: boolean
+  /**
+   * F1 (1.22.0) — the raw three-state value (`auto` | `headless` | `headed`)
+   * AFTER legacy-boolean normalization. `localHeadless` above is this value
+   * folded to a boolean, so a caller that only cares about the launch shape
+   * never has to know about `auto`.
+   */
+  headlessMode: HeadlessMode
+  /**
+   * F1 (1.22.0) — `headlessMode === 'auto'` only: promote the managed browser
+   * to a visible window the moment a human step is requested
+   * (`bcdp_wait_for_human` / `bcdp_space(op:'handoff')`). Default TRUE: the
+   * whole point of a human step is that somebody has to see the window.
+   */
+  autoHeadedOnHuman: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   localLaunchPolicy: LocalLaunchPolicy
   localUserDataDir: string
@@ -438,7 +472,15 @@ export interface ActedOn {
 }
 
 /** Raw composition-layer config (may contain legacy / extra keys). */
-export interface RawConfig extends Partial<ResolvedConfig> {
+export interface RawConfig extends Omit<Partial<ResolvedConfig>, 'localHeadless'> {
+  /**
+   * 1.22.0 widened this from `boolean` to the three-state union; the legacy
+   * boolean shapes stay readable one line back (`true` → headless,
+   * `false` → headed). `headlessMode` (the resolved field) is never read from
+   * the raw source — resolveConfig derives it, which is why the Omit above
+   * keeps this key's shape from conflicting with `ResolvedConfig.localHeadless`.
+   */
+  localHeadless?: HeadlessMode | boolean | string
   /** R1 key, superseded by `links` in R7 (read one version back). */
   cdpTargets?: unknown
   castFpsCap?: number

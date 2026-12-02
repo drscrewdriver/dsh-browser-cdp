@@ -133,7 +133,7 @@ import { buildRound, serializeLaya } from './jev/pipe.ts'
 import { chaptersOf } from './jev/frame.ts'
 import type { IntentSpec } from './jev/prompt.ts'
 import type { Frame } from './jev/frame.ts'
-import type { EgoContext, JudgeSettings, RawConfig, ResolvedConfig, SubprocessService, ToolExec, WebServerLike, BrowserLink, CdpMode, LightpandaLink, LocalBrowserPower, LocalLaunchPolicy } from './types.ts'
+import type { EgoContext, HeadlessMode, JudgeSettings, RawConfig, ResolvedConfig, SubprocessService, ToolExec, WebServerLike, BrowserLink, CdpMode, LightpandaLink, LocalBrowserPower, LocalLaunchPolicy } from './types.ts'
 import { notStartedMessage, shouldLaunchOnCall, shouldLaunchOnMount } from './local-launch.ts'
 
 export const name = 'dsh-browser-cdp'
@@ -784,7 +784,13 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   // `--headless=new`); the ego runtime reads nothing but this env var, so on
   // Windows/macOS the setting silently did nothing (issue #23). Detection OR an
   // explicit request; still fill the gap only, so a user-set env var wins.
-  const wantsHeadless = isHeadlessDetected(platform, env) || cfg?.localHeadless === true
+  //
+  // 1.22.0 F2: priority is user env > runtime override (a shape switch made
+  // from `bcdp_space op=window` this session) > config. `cfg` here is a
+  // Partial<ResolvedConfig>, which no longer carries `headlessMode` (that is a
+  // HOST-side field), so `effectiveLocalHeadless` reads the override directly.
+  const wantsHeadless = isHeadlessDetected(platform, env) ||
+    (headlessRuntimeOverride ?? cfg?.localHeadless === true)
   if (env.EGO_LINUX_HEADLESS === undefined && wantsHeadless) {
     env.EGO_LINUX_HEADLESS = '1'
   }
@@ -1166,6 +1172,248 @@ async function openAgentWindow(ctx: EgoContext, cfg: EgoRuntimeConfig): Promise<
   }
 }
 
+// ── 1.22.0 F2/F3: runtime launch-shape switch ──────────────────────────────
+/**
+ * Runtime override of the launch shape (1.22.0).
+ *
+ * Why an in-process variable instead of writing the config: a shape switch is a
+ * SESSION-level intent ("I want to look at this page now"), not a preference.
+ * Persisting it would silently rewrite the user's setting on every handoff and
+ * survive a restart the user never asked to change. Reset on unmount, so a hot
+ * reload or a restart returns to whatever `localHeadless` says.
+ *
+ * One value, not one per session: the managed Chromium is a singleton, so there
+ * is exactly one launch shape to describe. When spaces are not isolated, a
+ * switch therefore affects every session watching that browser — which is why
+ * every switch result carries `affectsOtherSessions`.
+ */
+let headlessRuntimeOverride: boolean | undefined
+
+/** @internal exported for tests */
+export function setHeadlessRuntimeOverride(value: boolean | undefined): void {
+  headlessRuntimeOverride = value
+}
+/** @internal exported for tests */
+export function getHeadlessRuntimeOverride(): boolean | undefined {
+  return headlessRuntimeOverride
+}
+/** Back to the configured value (mount / unmount); never writes the config file. */
+export function resetHeadlessRuntimeOverride(): void {
+  headlessRuntimeOverride = undefined
+}
+
+/**
+ * The launch shape the NEXT spawn will use, in priority order:
+ *   1. no display server → headless, always (there is nowhere to draw a window);
+ *   2. the runtime override → the shape the model switched to in this session;
+ *   3. the resolved config → `localHeadless` (headlessMode folded to a boolean).
+ */
+export function effectiveLocalHeadless(
+  cfg: Pick<EgoRuntimeConfig, 'localHeadless'>,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (isHeadlessDetected(platform, env)) return true
+  return headlessRuntimeOverride ?? cfg.localHeadless === true
+}
+
+const isBlankPageUrl = (url: string): boolean =>
+  url === '' || /^(about:|chrome:|chrome-extension:|edge:|devtools:|data:)/.test(url)
+
+/** The URL the given space currently shows, or '' when there is no live page. */
+async function readSpaceUrl(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  space: string | number,
+  exec: ExecLike = {},
+): Promise<string> {
+  const script =
+    `${useSpace(space)}` +
+    `let __u = ''\n` +
+    `try { const __i = await page.info(); __u = String(__i?.url ?? '') } catch {}\n` +
+    `console.log('${SENTINEL}' + JSON.stringify({ ok: true, url: __u }))\n`
+  const result = await runEgoScript(ctx.subprocess, script, exec, cfg, 20_000)
+  if (!result.ok) return ''
+  const payload = parseSentinel(mergeCliOutput({ stdout: result.stdout, stderr: result.stderr }))
+  return typeof payload?.url === 'string' ? payload.url : ''
+}
+
+/** Reopen `url` in the given space; returns whether a live page reported back. */
+async function reopenSpaceUrl(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  space: string | number,
+  url: string,
+  exec: ExecLike = {},
+): Promise<boolean> {
+  const script =
+    `${useSpace(space)}${ensureRealTab()}` +
+    `await page.goto(${j(url)}, { wait: true, timeout: 20000 })\n` +
+    `const __i = await page.info()\n` +
+    `console.log('${SENTINEL}' + JSON.stringify({ ok: true, url: String(__i?.url ?? '') }))\n`
+  const result = await runEgoScript(ctx.subprocess, script, exec, cfg, 30_000)
+  if (!result.ok) return false
+  const payload = parseSentinel(mergeCliOutput({ stdout: result.stdout, stderr: result.stderr }))
+  return payload?.ok === true
+}
+
+/** Graceful `--stop` of the managed instance (the same paths the idle reaper uses). */
+async function stopManagedBrowser(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+): Promise<{ ok: boolean; error?: string }> {
+  // Two managed shapes exist and they are stopped differently: a chrome-DIRECT
+  // launch (cdpMode=local, launcher.json) is ours by pid, while the ego runtime
+  // is asked to close itself. The reaper already has this exact pairing; reuse
+  // it instead of inventing a third stop path.
+  let stoppedSomething = false
+  try {
+    const { localBrowserInfo, stopLocalBrowser } = await import('./cdp/launcher.ts')
+    if (localBrowserInfo()) {
+      await stopLocalBrowser()
+      stoppedSomething = true
+    }
+  } catch { /* launcher stop is best-effort — fall through to the runtime --stop */ }
+  try {
+    const handle = ctx.subprocess.spawn({
+      argv: [process.execPath, cfg.egoBin, '--stop'],
+      cwd: process.cwd(),
+      env: resolveEgoEnv(cfg),
+      stdio: {
+        stdin: { data: '' },
+        stdout: { maxBytes: 2048 },
+        stderr: { maxBytes: 2048 },
+      },
+      graceMs: 20_000,
+    })
+    const outcome = await handle.done
+    if (outcome.exitCode === 0) return { ok: true }
+    const stderr = readAll(handle.collected.stderr).trim()
+    // A non-zero --stop with nothing to stop (no state file) is not a failure:
+    // the requested shape is already the effective one.
+    if (!stoppedSomething && /no (?:running )?browser|not running|ENOENT/i.test(stderr)) {
+      return { ok: true }
+    }
+    return { ok: false, error: stderr || `ego-browser --stop exited with code ${outcome.exitCode}` }
+  } catch (err) {
+    if (stoppedSomething) return { ok: true }
+    return { ok: false, error: describeSpawnFailure(err) }
+  }
+}
+
+export interface SwitchBrowserModeOptions {
+  /** true = visible window, false = headless. */
+  headed: boolean
+  /** Task space whose current URL is restored after the switch (default: active). */
+  space?: string | number
+}
+
+export interface SwitchBrowserModeResult {
+  ok: boolean
+  headed: boolean
+  /** false when the instance already had the requested shape. */
+  changed: boolean
+  /** Effective headless flag BEFORE the switch. */
+  previousHeadless: boolean
+  /** true when the pre-switch URL is live again (either restored or kept). */
+  reopen: boolean
+  reopenedUrl: string
+  /** Managed instance is shared unless isolateSpaces is on. */
+  affectsOtherSessions: boolean
+  /** Headless means software rendering: the watch panel may still show old frames. */
+  framesMayLag: boolean
+  skipped?: string
+  error?: string
+  hint?: string
+}
+
+/**
+ * F3 — switch the managed browser between headless and headed AT RUNTIME.
+ *
+ * headed direction reuses the runtime's own `--open`, which replaces a headless
+ * instance with a headed one on the same profile (the panic path #51 already
+ * relies on). headless direction has no such subcommand: the instance is
+ * stopped and the override makes the next attach relaunch it headless. In both
+ * directions the page the space was showing is put back, because a shape switch
+ * that loses the page is a switch nobody would use twice.
+ */
+export async function switchBrowserMode(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  opts: SwitchBrowserModeOptions,
+  exec: ExecLike = {},
+): Promise<SwitchBrowserModeResult> {
+  const headed = opts.headed === true
+  const space = opts.space !== undefined && opts.space !== '' ? opts.space : cfg.activeSpace
+  const result: SwitchBrowserModeResult = {
+    ok: true,
+    headed,
+    changed: false,
+    previousHeadless: effectiveLocalHeadless(cfg),
+    reopen: false,
+    reopenedUrl: '',
+    affectsOtherSessions: cfg.isolateSpaces !== true,
+    framesMayLag: !headed,
+  }
+  // A channel that drives a browser we did not launch (ego-cli, tabbit, an
+  // obscura serve) owns its own launch shape; there is nothing here to switch.
+  const link = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link
+  const runtime = runtimeOfLink(link)
+  if (runtime?.channel.egoRuntime === false) {
+    return {
+      ...result,
+      skipped: `${link?.kind ?? 'this'} channel drives a browser we do not launch — its launch shape is not ours to change`,
+      framesMayLag: false,
+    }
+  }
+  if (result.previousHeadless === !headed) {
+    return { ...result, hint: `already ${headed ? 'headed' : 'headless'}` }
+  }
+  if (headed && isHeadlessDetected()) {
+    return {
+      ...result,
+      ok: false,
+      error: 'no DISPLAY / WAYLAND_DISPLAY on this host: there is no desktop to draw a visible window on',
+    }
+  }
+  const beforeUrl = await readSpaceUrl(ctx, cfg, space, exec)
+  if (headed) {
+    const opened = await openAgentWindow(ctx, cfg)
+    if (!opened.ok) return { ...result, ok: false, error: opened.error ?? 'could not open a window' }
+    setHeadlessRuntimeOverride(false)
+  } else {
+    const stopped = await stopManagedBrowser(ctx, cfg)
+    // Apply the override even on a failed stop: the browser may survive this
+    // attempt but the next relaunch must still be headless.
+    setHeadlessRuntimeOverride(true)
+    if (!stopped.ok) {
+      return {
+        ...result,
+        ok: false,
+        changed: false,
+        error: stopped.error ?? 'could not stop the headed instance',
+        hint: 'the switch is recorded — the next browser relaunch will be headless',
+      }
+    }
+  }
+  result.changed = true
+  // Restore the page. The read itself cold-starts the browser in the headless
+  // direction, so this is also what makes the new shape take effect NOW rather
+  // than on the next unrelated tool call.
+  if (!isBlankPageUrl(beforeUrl)) {
+    const afterUrl = await readSpaceUrl(ctx, cfg, space, exec)
+    if (afterUrl === beforeUrl) {
+      result.reopen = true
+      result.reopenedUrl = afterUrl
+    } else {
+      const reopened = await reopenSpaceUrl(ctx, cfg, space, beforeUrl, exec)
+      result.reopen = reopened
+      result.reopenedUrl = reopened ? beforeUrl : ''
+    }
+  }
+  return result
+}
+
 /** @internal exported for tests */
 export async function runWithStaleSpaceRetry(  ctx: EgoContext,
   cfg: EgoRuntimeConfig,
@@ -1496,14 +1744,9 @@ interface EgoRuntimeConfig {
   readonly allowLocalFallback: boolean
   readonly legacyEgoToolNames: boolean
   readonly localHeadless: boolean
-  /**
-   * 1.22.0 F1 — raw three-state value. `EgoRuntimeConfig` hand-mirrors
-   * `ResolvedConfig` (several consumers still take a `ResolvedConfig`), so a new
-   * resolved field must be mirrored here too or those call sites stop compiling.
-   * This is the pre-existing cost of the duplication, documented at the type's
-   * own comment; the field is unused by the runtime paths in this release.
-   */
-  readonly headlessMode: ResolvedConfig['headlessMode']
+  /** 1.22.0 F1 — raw three-state value (auto/headless/headed); `localHeadless` is its fold. */
+  readonly headlessMode: HeadlessMode
+  /** 1.22.0 R2 — auto mode only: promote to a visible window on a human step. */
   readonly autoHeadedOnHuman: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   readonly localLaunchPolicy: LocalLaunchPolicy
@@ -2105,6 +2348,22 @@ interface EgoToolOptions {
   description: string
   parameters: Record<string, unknown>
   buildScript: (args: Record<string, unknown>) => string
+  /**
+   * Host-side op: answered entirely on the plugin side, BEFORE any page-touch
+   * gate, managed-browser launch or runtime heredoc. Returning a value means
+   * "this call is handled" and that value is the tool result; returning
+   * undefined falls through to the normal script path.
+   *
+   * Used by `bcdp_space(op:'window')` (1.22.0): a launch-shape switch must not
+   * be treated as a page action (that would cold-start the very browser it is
+   * about to stop) and it has no JS-scriptvable representation at all.
+   */
+  hostExecute?: (
+    args: Record<string, unknown>,
+    exec: ToolExec,
+  ) => Promise<unknown | undefined>
+  /** Hook run after the gates and before the heredoc (1.22.0 R2 human-step hook). */
+  beforeExecute?: (args: Record<string, unknown>, exec: ToolExec) => Promise<void>
   afterExecute?: (args: Record<string, unknown>, value: unknown) => void
   /** F: wrap this tool's run in the tab-revive watchdog and tag recoveredFrom. */
   tabRevive?: boolean
@@ -2790,6 +3049,16 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
           const blocked = opts.gate(args)
           if (blocked !== null && blocked !== '') return { ok: false, text: blocked }
         }
+        // Host-side ops (1.22.0 F3): answered before the launch/page gates, so a
+        // shape switch is never mistaken for a page action. A returned value IS
+        // the tool result; undefined falls through to the runtime script.
+        if (typeof opts.hostExecute === 'function') {
+          const handled = await opts.hostExecute(args, exec)
+          if (handled !== undefined) return handled
+        }
+        // R2 — a human step may promote the instance to a visible window before
+        // the blocking script runs (auto + autoHeadedOnHuman only).
+        if (typeof opts.beforeExecute === 'function') await opts.beforeExecute(args, exec)
         // on-demand 启动闸门（issue #14）：只有真碰页面的调用才允许拉起受管
         // 浏览器。这是**执行期**判定 —— 注册期的分级信号（tiers.pulse /
         // markEgoToolCall）回答的是「工具要不要注入给模型」，不是「这次调用
@@ -3064,7 +3333,8 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get allowLocalFallback() { return resolveConfig(bridge.source() as RawConfig).allowLocalFallback },
     get legacyEgoToolNames() { return resolveConfig(bridge.source() as RawConfig).legacyEgoToolNames },
     get localHeadless() { return resolveConfig(bridge.source() as RawConfig).localHeadless },
-    // 1.22.0 F1 — mirrors of the new resolved fields (see EgoRuntimeConfig).
+    // 1.22.0 F1 — the raw three-state value. Read live off the bridge like every
+    // other volatile field, so a settings edit takes effect on the next spawn.
     get headlessMode() { return resolveConfig(bridge.source() as RawConfig).headlessMode },
     get autoHeadedOnHuman() { return resolveConfig(bridge.source() as RawConfig).autoHeadedOnHuman },
     get localLaunchPolicy() { return resolveConfig(bridge.source() as RawConfig).localLaunchPolicy },
@@ -4194,6 +4464,11 @@ bridge.onChange(() => tiers.reapply())
     // 运行期开关随挂载生命周期走：热重载/重挂后必须回到 `auto`，否则一次
     // `/bcdp browser off` 会跨重载残留成「插件坏了」（它刻意不落盘）。
     localBrowserPower = 'auto'
+    // 1.22.0 F2 — the launch-shape override is session state of THIS mount, not
+    // a preference: dropping it on unmount is what makes a restart (or a hot
+    // reload) return to the configured `localHeadless` instead of silently
+    // staying headless because a switch happened once.
+    resetHeadlessRuntimeOverride()
     // The executor closes over THIS mount's ctx/cfg; leaving it registered would
     // let a later dispatch run against a disposed context.
     setTabbitExecutor(null)
@@ -5107,22 +5382,43 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_space',
       description:
-        "Task space: op=open (or reuse) | close | list | handoff | takeover. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>), so concurrent sessions never share or hijack each other's browsing context — this is the default and needs no setup. To reuse ONE shared slot across sessions, pass `space: 'default'` (or op=open with name='default') deliberately; do NOT create numbered spaces like #4/#5. The browser profile (logins) persists on disk across restarts unless isolateSpaces is on; if a page needs login, prompt the user to log in manually. handoff yields control to the human (stop driving until they hand back); takeover resumes agent control.",
+        "Task space: op=open (or reuse) | close | list | handoff | takeover | window. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>), so concurrent sessions never share a browsing context — the default, no setup. Pass `space: 'default'` only to deliberately reuse ONE shared slot; never create numbered spaces like #4/#5. The profile (logins) persists across restarts unless isolateSpaces is on; if a page needs login, ask the user to log in. handoff yields control to the human (stop driving until they hand back); takeover resumes agent control. op=window with headed:true|false switches the managed browser between a visible window and headless at runtime: it restarts the browser and reopens the space's URL, losing unsaved form input and console state.",
       parameters: {
         op: {
           type: 'string',
           required: true,
-          description: '"open" | "close" | "list" | "handoff" | "takeover".',
+          description: '"open" | "close" | "list" | "handoff" | "takeover" | "window".',
+        },
+        headed: {
+          type: 'boolean',
+          description: 'op=window: true = show a real window, false = go headless. Required (a missing value is refused, not guessed).',
         },
         name: {
           type: 'string',
-          description: "op=open/close: task-space name. Omit to use this session's own space (dsh-agent-<sessionId8>); pass 'default' only when you deliberately want the ONE shared slot. op=handoff/takeover: default = this session's space.",
+          description: "op=open/close: task-space name. Omit for this session's own space; pass 'default' only for the ONE shared slot. op=handoff/takeover: default = this session's space.",
         },
         keep: {
           type: 'boolean',
           description: 'op=close: keep the live page open (default false: close it).',
         },
         space: spaceParam,
+      },
+      hostExecute: async (args, exec) => {
+        if (str(args.op, '').trim() !== 'window') return undefined
+        const headed = args.headed
+        if (typeof headed !== 'boolean') {
+          return {
+            ok: false,
+            op: 'window',
+            error: 'bcdp_space op=window requires headed:true (show the window) or headed:false (go headless); nothing was changed',
+          }
+        }
+        return switchBrowserMode(
+          ctx,
+          cfg,
+          { headed, space: str(args.space, '') },
+          { signal: (exec as { signal?: AbortSignal } | undefined)?.signal },
+        )
       },
       buildScript: (args) => {
         const send = (expr: string): string =>
@@ -6163,6 +6459,12 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       // Larger than the max wait so the poll itself is not cut off by the tool timeout.
       timeoutMs: 320_000,
+      // R2 (1.22.0) — this is the other human-step entry point: in auto mode the
+      // instance is promoted to a visible window BEFORE the (possibly 5-minute)
+      // blocking poll, otherwise the human is asked to solve a captcha in a
+      // browser that has no window at all.
+      beforeExecute: async () => {
+        },
       execute: async (args: Record<string, unknown>, exec: ToolExec) =>
         withEgoLock(async () => {
           cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_wait_for_human')

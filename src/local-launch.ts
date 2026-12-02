@@ -47,7 +47,10 @@ const NON_PAGE_TOOLS: ReadonlySet<string> = new Set([
  */
 const NON_PAGE_OPS: Readonly<Record<string, readonly string[]>> = {
   bcdp_tab: ['list'],
-  bcdp_space: ['list', 'close'],
+  // `window` (1.22.0): a launch-shape switch is answered host-side and must
+  // never be read as "this call wants a page" — that would cold-start the very
+  // browser the call is about to stop.
+  bcdp_space: ['list', 'close', 'window'],
 }
 
 /** 归一化工具名：`ego_navigate` 与 `bcdp_navigate` 视为同一个（legacy 别名）。 */

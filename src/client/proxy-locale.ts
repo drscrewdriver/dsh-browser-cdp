@@ -151,10 +151,61 @@ export function proxyEntryErrorKey(code: string): string {
 }
 
 /** Stored value → display rows: trim, drop blanks, de-duplicate, keep order. */
+/**
+ * Unwrap a 0.1.7+ volatile ref.
+ *
+ * The panel's `value` comes from the HOST (`configForms.get(ns)`), not from this
+ * plugin's `resolveConfig`, so a `.volatile()` field arrives as `{ get() }`
+ * rather than as its contents. `Array.isArray({get(){}})` is false, which is why
+ * the group editor rendered an empty list next to a profile that clearly HAD a
+ * `proxyGroup` on disk — and why the write appeared to be "rejected": it was
+ * committing against `[]` built from a failed read.
+ *
+ * The client half cannot import `config.ts` (tsconfig.client.json only includes
+ * `src/client`), so the same tiny capability test is duplicated here — the same
+ * trade-off `config.ts` makes for schemastery's `.volatile()`.
+ */
+export function derefVolatile<T = unknown>(raw: unknown): T | unknown {
+  if (raw !== null && typeof raw === 'object' && typeof (raw as { get?: unknown }).get === 'function') {
+    try {
+      return (raw as { get: () => unknown }).get()
+    } catch {
+      // A ref that throws on read is treated as absent; the row list then shows
+      // its empty state instead of crashing the whole settings card.
+      return undefined
+    }
+  }
+  return raw
+}
+
+/**
+ * Unwrap EVERY volatile ref in a config record, once, at the settings-card entry.
+ *
+ * 0.1.7+ delivers a `.volatile()` field as a live `{ get() }` ref so that a
+ * volatile-only edit does not remount the plugin. The card renders those fields
+ * directly, so a ref reaching a row is rendered as "empty": `Array.isArray(ref)`
+ * is false (the proxy list looked empty while the profile on disk held a row),
+ * and any object is truthy (switches read as on regardless of the value).
+ *
+ * Deliberately shallow-and-per-field rather than a deep walk: the card only ever
+ * reads top-level keys, and a deep deref would silently rebuild nested objects
+ * that the host may be mutating through the same refs.
+ */
+export function derefConfigRecord(record: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(record)) {
+    out[key] = derefVolatile(record[key])
+  }
+  return out
+}
+
 export function proxyRowsOf(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
+  // A volatile ref must be unwrapped FIRST: `Array.isArray(ref)` is false, so a
+  // stored group would render as an empty list.
+  const list = derefVolatile<unknown>(raw)
+  if (!Array.isArray(list)) return []
   const out: string[] = []
-  for (const item of raw) {
+  for (const item of list) {
     const text = String(item ?? '').trim()
     if (text === '') continue
     if (out.some((row) => sameProxyEntry(row, text))) continue

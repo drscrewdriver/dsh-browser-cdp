@@ -22,7 +22,7 @@ import { addRow, applyProbe, buildCdpRow, buildCliRow, buildLpRow, buildObscuraR
 import { OBSCURA_COPY_EN, OBSCURA_COPY_ZH } from './obscura-locale'
 import { fromRatio, normalizeStored, toRatio, type RatioPos, type Viewport } from './fab-pos'
 import { commitField } from './fam-write'
-import { PROXY_COPY, PROXY_GROUP_MAX, normalizeProxyEntry, proxyDict, proxyEntryErrorKey, proxyRowsOf, reorderProxyRows, sameProxyEntry } from './proxy-locale'
+import { PROXY_COPY, PROXY_GROUP_MAX, derefConfigRecord, normalizeProxyEntry, proxyDict, proxyEntryErrorKey, proxyRowsOf, reorderProxyRows, sameProxyEntry } from './proxy-locale'
 import { HEADLESS_COPY } from './headless-locale'
 import { shouldShowGen1SettingsGear } from './gen1-gate'
 import { GuidePanel, GuideRestartButton, guideSteps, isGuideSkipped } from './guide'
@@ -1499,7 +1499,23 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				function (listener: any) { return scope.subscribe(listener) },
 				function () { return scope.getSnapshot() }
 			)
-			var value = snapshot.value || {}
+			// 1.22.6 — unwrap volatile refs HERE, once, for every field.
+			//
+			// On the native track (`configForms.get(ns)`) a `.volatile()` field
+			// arrives as a live ref `{ get() }`, not as its contents: that is how
+			// 0.1.7+ delivers volatile-only edits without a plugin remount. This
+			// card renders those fields directly, so without this pass EVERY
+			// volatile row shows its empty state — `Array.isArray({get})` is
+			// false (proxy list appeared empty while the profile on disk had
+			// `proxyGroup: [http://127.0.0.1:30987]`), and a boolean ref is
+			// truthy regardless of what it holds (switches read as "on").
+			// Committing from a half-read value is also why the group editor
+			// reported "宿主拒绝了这次修改": it was writing `[]` over real data.
+			//
+			// The bridge track already reshapes its descriptor
+			// (`bridgeDescriptorPlainValue`); this is the native-track
+			// counterpart and must stay equivalent.
+			var value = derefConfigRecord(snapshot.value || {})
 			var writable = snapshot.writable === true
 			var h = React.createElement
 			// 首次使用引导：本地标记持久化（`dsh.guide.browser-cdp.skipped`），懒初始化只读一次存储。

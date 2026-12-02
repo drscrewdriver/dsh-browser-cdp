@@ -1,3 +1,14 @@
+## 1.22.9-rc.1 (2026-12-03)
+
+**entryGate 逃生阀覆盖子代理 deny 路径 + volatile 必填缺省对齐**
+
+两条修复，都是最小面：
+
+- **`entryGateOff: true` 现在真正做到 no per-subagent filtering。** 之前这个逃生阀只关掉 `staticGate`（即 `when` 谓词那条路），而 `installSubagentGuard`（`agent/created` 钩子）仍然无条件对每个子代理 deny 全部 `bcdp_*`——翻了开关毫无可观测变化，且与 `config.ts` 对 `entryGateOff` 的字段描述「no per-session or per-subagent filtering」直接矛盾。现在该 guard 开头读同一个活开关，`entryGateOff: true` 时直接跳过，不再对子代理下 deny。默认极性不变（仍默认开闸、子代理零工具），−91% schema 常驻收益保留。仅老宿主（无 `when`）上该 guard 是子代理隔离的唯一实现，因此只跟随 `entryGateOff`、**不**跟随 `staticGate`。
+- **`localUserDataDir` 补 `.default('')`。** 它是 1.22.x 区间唯一「新变 `.volatile()` 却无 `.default()`」的字段，而 `resolveConfig` 早已回退为 `''`。补默认值让 schema 缺省与运行时回退同串，兑现 `config.ts` 自己写下的不变式（面板与启动器不得各显示一个值）。**运行时行为零变化**。定性探针（用户真实 profile 段喂宿主 `volatileForm`/`projectForm` 回喂解码）结果为 `DECODE: OK`，即「volatile+必填+存储缺席」并不会让整张设置卡读失败——故本项为卫生修复，不是「配置读不了」的主因。
+
+新增两道回归守卫钉住这次改动：`tests/volatile-default-invariant.test.ts`（新的 volatile 字段必须带 default/optional，46 个存量字段登记为不增长的豁免基线，`localUserDataDir` 不在其中）、`tests/config-legacy-compat.test.ts`（≤1.21.6 时代写的配置在 1.22.9 上读得懂、不抛、值正确）。`entry-gate-host.test.ts` 追加一条锁死逃生阀覆盖子代理路径。
+
 ## 1.22.8 (2026-12-03)
 
 **版本号三处对齐（面板不再显示 v1.21.5）+ 版本漂移守卫**

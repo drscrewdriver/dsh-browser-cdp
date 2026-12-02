@@ -32,7 +32,7 @@ import { defaultLauncherStatePath } from './cdp/launcher.ts'
 import { resolveEgoStateDir } from './login-import.ts'
 import { CdpClient } from './worker/cdp-client.ts'
 import { HUMAN_CHECK_PROBE } from './captcha.ts'
-import { ensureQuickSearchChrome, escalateQuickSearchChromeToHeaded, noteQuickSearchSuccess, type ChromeSlotKey } from './search-chrome.ts'
+import { ensureQuickSearchChrome, escalateQuickSearchChromeToHeaded, noteQuickSearchSuccess, normalizeQuickSearchWindowMode, quickSearchStartsWithHeadless, type ChromeSlotKey, type QuickSearchWindowMode } from './search-chrome.ts'
 
 // ── contract ─────────────────────────────────────────────────────────────────
 
@@ -94,7 +94,17 @@ export interface FetchRenderedRequest {
   quickSearchOptions?: {
     chromePath?: string
     chromeArgs?: string
-    headless?: boolean
+    /**
+     * 窗口形态，**可选，缺省 `auto`**（1.22.0）。
+     *
+     * - `'auto'` / 不传 = 无头起步，撞上人机验证才升级成可见窗口（1.20.0 起的既有行为）；
+     * - `'headless'` = 钉死无头，撞墙直接报 `bot-wall`，绝不弹窗（无人值守/批量场景）；
+     * - `'headed'` = 一上来就有头（外网档的既有做法，现在可以直说）。
+     *
+     * legacy 布尔照读：`true` → `headless`、`false` → `headed`。注意 `false` 的语义
+     * 一直是「一上来就有头」，不是「绝不弹窗」——要后者请用 `'headless'`。
+     */
+    headless?: QuickSearchWindowMode | boolean
     keepAliveMs?: number
     /** 池键（`'direct'` / `'proxy'` / `` `engine:${string}` ``）；缺省 `'direct'`。 */
     slotKey?: ChromeSlotKey
@@ -103,6 +113,9 @@ export interface FetchRenderedRequest {
     /**
      * 撞人机验证时是否允许升级成有头窗口重试。**默认 true**。
      * 设 false = 只返回 `bot-wall` 错误，绝不弹窗（无人值守/批量场景用）。
+     *
+     * 与 `headless: 'headless'` 的区别：这个只关「撞墙后的升级」，`'headless'` 连
+     * 一上来就有头这条路也关掉；两者同时给出时 `'headless'` 更严。
      */
     allowHeadedTakeover?: boolean
   }
@@ -488,10 +501,18 @@ export function createBrowserFetchService(deps: BrowserFetchDeps = {}): BrowserF
         if (last.ok === true) {
           // 1.20.0（rc.10）：默认无头起步；撞上人机验证就**换有头窗口重来一次**。
           // 无头是根本过不去验证码的——不是重试能解决的事，必须换个可见窗口让人点。
+          //
+          // 1.22.0：升级与否由形态决定（三态）——
+          //   `'headless'` = 钉死无头，**连升级都不允许**（无人值守场景要的就是这个）；
+          //   `'auto'`     = 允许升级（既有行为，默认）；
+          //   `'headed'`   = 本来就有头，没有可升级的。
+          // `allowHeadedTakeover:false` 仍然是否决升级的另一个口径（老调用方在用）。
           const wallKind = last.humanCheck?.detected === true ? (last.humanCheck.kind ?? 'captcha') : null
           if (wallKind !== null && req.quickSearch === true) {
             const qsOpts = req.quickSearchOptions ?? {}
-            const allowTakeover = qsOpts.allowHeadedTakeover !== false
+            const windowMode = normalizeQuickSearchWindowMode(qsOpts.headless)
+            const pinnedHeadless = windowMode === 'headless'
+            const allowTakeover = qsOpts.allowHeadedTakeover !== false && !pinnedHeadless
             if (attempt === 0 && allowTakeover && quickEndpoint !== null) {
               const escalated = await escalateQuickSearchChromeToHeaded(deps.stateDir, qsOpts.slotKey, {
                 ...(qsOpts.keepAliveMs !== undefined ? { keepAliveMs: qsOpts.keepAliveMs } : {}),
@@ -510,7 +531,7 @@ export function createBrowserFetchService(deps: BrowserFetchDeps = {}): BrowserF
                 continue
               }
             }
-            return finish(err('bot-wall', botWallMessage(req.url, wallKind, allowTakeover, tookOver)))
+            return finish(err('bot-wall', botWallMessage(req.url, wallKind, allowTakeover, tookOver, windowMode)))
           }
           return finish(last)
         }
@@ -631,8 +652,14 @@ async function appendTrace(line: Record<string, unknown>): Promise<void> {
  * 必须带三样：命中的 URL（用户要知道是哪个引擎/页面卡住）、验证类型（决定是拖滑块还是点复选框）、
  * 以及**下一步该做什么**。这条文案会原样进 union-search 的引擎失败原因，是用户唯一能看到的东西。
  */
-function botWallMessage(url: string, kind: string, takeoverAllowed: boolean, tookOver: boolean): string {
+function botWallMessage(url: string, kind: string, takeoverAllowed: boolean, tookOver: boolean, windowMode: QuickSearchWindowMode = 'auto'): string {
   const where = String(url).slice(0, 120)
+  if (windowMode === 'headless') {
+    // 1.22.0：形态是**钉死无头**，不是「开关没开」。文案要说清这是刻意配置，
+    // 否则用户会去翻 allowHeadedTakeover 找一个根本没被读的开关。
+    return `人机验证（${kind}）拦住了 ${where}：本次窗口形态是 headless（钉死无头），不会弹出可见窗口。`
+      + '想让人工过验证码就把 quickSearchOptions.headless 改成 "auto"（撞墙才升级）或 "headed"（一上来就有头），然后重试。'
+  }
   if (!takeoverAllowed) {
     return `人机验证（${kind}）拦住了 ${where}：allowHeadedTakeover=false，未切换到可见窗口。`
       + '想让人工过验证码就把该开关打开（默认开），或在本机浏览器里访问该页面后再重试。'

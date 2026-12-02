@@ -43,6 +43,41 @@ import { selectEgressProxy, type ProbeDeps } from './proxy-group.ts'
  */
 export type ChromeSlotKey = 'direct' | 'proxy' | `engine:${string}`
 
+/**
+ * 1.22.0 — quick-search 通道的窗口形态，三态且可选。
+ *
+ * 为什么不再是一个布尔：1.22.0 把受管浏览器的形态放宽成 `auto | headless | headed`
+ * （`localHeadless` 三态 + `autoHeadedOnHuman`），「无头」不再只有「是/否」两种答案——
+ * 对 quick-search 来说真正的三个问题是：
+ *   - `auto`（默认）= 无头起步，撞上人机验证才升级成可见窗口（1.20.0 起的既有行为）；
+ *   - `headless` = **钉死**无头：连升级都不要，撞墙就如实报 `bot-wall`；
+ *   - `headed` = 一上来就有头（外网档的既有做法，只是现在能直说而不是靠 `headless:false`）。
+ *
+ * 缺省 `auto` 保证老调用方零变化：不传 = 现在这个行为。
+ */
+export type QuickSearchWindowMode = 'auto' | 'headless' | 'headed'
+
+/**
+ * 归一化调用方给的形态值。
+ *
+ * 兼容 legacy 布尔（`true` → headless，`false` → headed，含手写 `'true'`/`'false'`）：
+ * browser-fetch 的 `quickSearchOptions.headless` 在 1.22.0 以前就是布尔，且是对外服务面，
+ * 不可能一夜之间要求所有调用方改签名。
+ */
+export function normalizeQuickSearchWindowMode(value: unknown): QuickSearchWindowMode {
+  if (value === false || value === 'false' || value === 'headed') return 'headed'
+  if (value === true || value === 'true' || value === 'headless') return 'headless'
+  return 'auto'
+}
+
+/**
+ * 该形态是否以**无头**起进程。`auto` 与 `headless` 都是无头起步——
+ * 两者的差别不在启动参数，而在「撞墙后允不允许升级成可见窗口」（由 browser-fetch 判定）。
+ */
+export function quickSearchStartsWithHeadless(mode: QuickSearchWindowMode): boolean {
+  return mode !== 'headed'
+}
+
 export interface QuickSearchOptions {
   /** 池键。缺省 `'direct'`（= 1.18.0 的单例行为，零回归）。 */
   slotKey?: ChromeSlotKey
@@ -60,11 +95,14 @@ export interface QuickSearchOptions {
   /** 额外 Chrome 参数（走 buildLaunchArgs 的 blocked 过滤）。 */
   chromeArgs?: string
   /**
-   * 无头模式。**默认 true**（1.20.0 起）：无头省资源、不弹窗，撞上人机验证再由
-   * 接管通道换成可见窗口（见 `escalateQuickSearchChromeToHeaded`）。
-   * 传 `false` = 一上来就有头（1.18.0 的老行为）。
+   * 窗口形态。**可选，缺省 `auto`**（= 1.20.0 起的既有行为：无头起步，撞墙才升级）。
+   *
+   * 1.22.0：从布尔放宽成三态（见 `QuickSearchWindowMode`）。legacy 布尔照读：
+   * `false` → `headed`（1.18.0 老行为），`true` → `headless`。
+   * 要「钉死无头、撞墙也不弹窗」用 `'headless'`——`false` 的语义一直是「一上来就有头」，
+   * 不是「绝不弹窗」，两者不能混为一谈。
    */
-  headless?: boolean
+  headless?: boolean | QuickSearchWindowMode
   /**
    * 撞人机验证时是否允许升级成有头窗口。**默认 true**。
    *
@@ -335,8 +373,11 @@ export async function ensureQuickSearchChrome(options: QuickSearchOptions = {}):
     ...(resolved.degraded ? { degradedReason: resolved.reason } : {}),
   })
   // 1.20.0（rc.10）起默认**无头**：启动快、不弹窗；人机验证交给接管通道。
-  // 想一上来就有头（1.18.0 老行为）显式传 `headless: false`。
-  const headless = options.headless !== false
+  // 想一上来就有头（1.18.0 老行为）显式传 `headless: false` / `'headed'`（1.22.0）。
+  // 1.22.0：三态先归一化——`'auto'` 与 `'headless'` 都以无头起，「撞墙能不能升级」
+  // 由 browser-fetch 读同一个形态值判定，不在这里分叉。
+  const mode = normalizeQuickSearchWindowMode(options.headless)
+  const headless = quickSearchStartsWithHeadless(mode)
   const file = statePathFor(stateDir, key)
   const reuse = options.reuse !== false
 

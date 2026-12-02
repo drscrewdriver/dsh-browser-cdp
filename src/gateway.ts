@@ -79,6 +79,14 @@ const ALLOWED_KEYS = new Set<string>([
   // egress Phase 4: the managed-browser proxy is a settings field, so the panel's
   // `set` endpoint must accept it (unknown keys are dropped silently otherwise).
   'browserProxy',
+  // 1.22.6 — the proxy GROUP block. Three keys, one bug: the group editor has
+  // shipped with every one of them missing here since the list was introduced,
+  // so on bridge-track hosts the panel reported "宿主拒绝了这次修改" for any
+  // valid row (reported with http://127.0.0.1:30987). The allow-list is the only
+  // gate on that path, and it drops unknown keys silently — hence a settings row
+  // that rendered fine but could never be saved. tests/gateway-allowlist.test.ts
+  // now asserts every panel-writable field is on this list.
+  'proxyGroup', 'proxyMode', 'proxyProbeTimeoutMs',
   // ── R1/R7: connection sequence + activation ─────────────────────────────
   // `links` is canonical; `cdpTargets` stays writable for one version so an
   // older cached panel cannot be locked out of saving the sequence.
@@ -390,7 +398,7 @@ export function registerEgoBrowserGateway(
  * JSON. Unknown keys are dropped (the settings service is non-strict and
  * would otherwise store them). String keys (chromePath) are accepted.
  */
-function extractPatch(body: unknown): Record<string, unknown> {
+export function extractPatch(body: unknown): Record<string, unknown> {
   if (!isObject(body)) return {}
   const raw = Reflect.get(body as object, 'patch')
   if (!isObject(raw)) return {}

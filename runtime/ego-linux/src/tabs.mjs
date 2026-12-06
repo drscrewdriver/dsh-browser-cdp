@@ -12,6 +12,15 @@
  * also tracks tabs the user switches to by hand.
  */
 
+/**
+ * How far up an opener chain to walk before giving up.
+ *
+ * A popup is one hop; a popup that opened its own popup is two. Eight leaves
+ * room for a site's paywall/consent nesting while keeping the walk finite on a
+ * cycle (a window opening itself is rare but legal).
+ */
+const MAX_OPENER_HOPS = 8;
+
 export function createTabsApi(cdp, { port, getScope }) {
   async function mruOrder() {
     if (!port) return null;
@@ -48,13 +57,33 @@ export function createTabsApi(cdp, { port, getScope }) {
       //
       // Spaces without a context — the fallback path, and spaces re-adopted
       // after a restart — fall back to the tracked target ids, which are exact
-      // for tabs the shim opened.
+      // for tabs the shim opened. That leaves one hole: a tab the space's own
+      // page opened (target=_blank, window.open, an OAuth popup) was never
+      // created by the shim, so it is absent from targetIds and vanished from
+      // this list while the browser kept showing it. CDP reports the opener
+      // chain, and a popup always lives in its opener's browser context, so
+      // "descends from a tracked tab" is a fact too — not an inference about
+      // which window something landed in.
+      //
+      // See runtime/PATCHES.md (page-opened tabs).
       const scope = getScope ? await getScope() : null;
       if (scope) {
+        const byId = new Map(pages.map((target) => [target.targetId, target]));
+        const tracked = new Set(scope.targetIds || []);
+        const openedByTracked = (target) => {
+          let current = target;
+          for (let hops = 0; current && hops < MAX_OPENER_HOPS; hops += 1) {
+            const openerId = current.openerId;
+            if (!openerId) return false;
+            if (tracked.has(openerId)) return true;
+            current = byId.get(openerId);
+          }
+          return false;
+        };
         const scoped = pages.filter((target) =>
           scope.browserContextId
             ? target.browserContextId === scope.browserContextId
-            : scope.targetIds.has(target.targetId),
+            : tracked.has(target.targetId) || openedByTracked(target),
         );
         // Never hand back an empty list: a space mid-navigation, or one whose
         // only tab the user just closed, must not look like a browser with no

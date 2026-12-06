@@ -46,6 +46,15 @@ const REMEMBERED_CLOSURES = 20;
 const ORPHAN_GRACE_MS = 120000;
 
 /**
+ * How far up an opener chain the orphan sweep will follow a page.
+ *
+ * Matches MAX_OPENER_HOPS in tabs.mjs: the sweep and the tab list must agree on
+ * what belongs to a space, or a tab is listed while being reaped (or hidden
+ * while living on).
+ */
+const MAX_OPENER_HOPS = 8;
+
+/**
  * Which live page targets belong to no space.
  *
  * [local patch, see runtime/PATCHES.md] Issue #67 (reconcile half).
@@ -69,10 +78,27 @@ export function selectOrphans(live, spaces, seenAt, now, graceMs) {
   for (const space of spaces) {
     for (const id of space.targetIds || []) claimed.add(id);
   }
+  // A page a claimed tab opened (target=_blank, window.open, an OAuth popup) is
+  // that tab's own work, not litter. Without this the sweep closed the agent's
+  // brand-new tab two minutes in — the popup is never in targetIds, so it read
+  // as an orphan the moment the agent stopped touching it.
+  //
+  // See runtime/PATCHES.md (page-opened tabs).
+  const openedByClaimed = (target) => {
+    let current = target;
+    for (let hops = 0; current && hops < MAX_OPENER_HOPS; hops += 1) {
+      const openerId = current.openerId;
+      if (!openerId) return false;
+      if (claimed.has(openerId)) return true;
+      current = live.get(openerId);
+    }
+    return false;
+  };
   const orphans = [];
   const next = {};
   for (const [targetId, target] of live) {
     if (claimed.has(targetId)) continue;
+    if (openedByClaimed(target)) continue;
     const url = target && typeof target.url === "string" ? target.url : "";
     if (url === "" || url === "about:blank") continue;
     if (url.startsWith("chrome://") || url.startsWith("devtools://")) continue;

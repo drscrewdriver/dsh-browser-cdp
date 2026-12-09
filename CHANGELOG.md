@@ -1,3 +1,13 @@
+## Unreleased
+
+**修复 issue #33 的命中检测把「点击点在视口外」误判成遮挡（#34 合并后的实机补漏）。**
+
+- 现象：一个高度超过视口的元素（如 3000px 容器）被点击时，明明没有任何浮层，却抛 `OCCLUDED_TARGET`，文案还指着 "another element covers the click point (625,1500)" —— 点名的遮挡者根本不存在。
+- 根因：命中检测取元素自身矩形的中心点做 `document.elementsFromPoint`。中心点落在视口外时该 API 返回空数组，而探针把「空栈」也写成 `reachable:false`，于是被 `classifyHitTest` 归到 `occluded`。这与 `occlusion-policy.mjs` 自己声明的不变量直接冲突：`unknown` 才是「这处看不出来」，空栈只说明该点无从观测，不是遮挡证据。
+- 修法：`probePointerTarget()` 在 `stack.length === 0` 时返回 `reachable:null`，交给策略层判 `unknown`（不拦），其余情形（目标自身 / 其子孙 / 其祖先）照旧判可达。同时把 vendored `dist/out/index.js` 的 mode 从 100644 恢复为 vendoring 时的 100755。
+- 测试：`tests/occlusion-policy.test.ts` 增至 19 例——新增 `reachable:null` 归 `unknown` 一条，以及一条 wiring 断言（空栈必须产出 `null` 而非 `false`；改回 `!!top && …` 即红）。全量 1988 通过 / 20 跳过。
+- 实机：同一页面里 `#tall`（中心 y=1500、视口 917）由「误报遮挡」变「正常派发」，而带浮层的 `#covered` 仍然抛 `OCCLUDED_TARGET`、撤掉浮层后放行。
+
 ## 1.27.8 (2026-12-08)
 
 **修复 issue #31：obscura 的 `bcdp_screenshot` 没有短截止，`Page.captureScreenshot` 偶发不返回时要硬等 15s。**

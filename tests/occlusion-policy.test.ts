@@ -80,6 +80,12 @@ describe("classifyHitTest — three answers, not two", () => {
     expect(classifyHitTest({})).toBe("unknown");
     expect(classifyHitTest({ reachable: "false" })).toBe("unknown");
   });
+
+  it("unknown for an explicit null reachable (point outside the viewport)", () => {
+    expect(classifyHitTest({ reachable: null, point: { x: 625, y: 1500 }, top: null, stack: [] })).toBe(
+      "unknown",
+    );
+  });
 });
 
 describe("occluder description and failure text", () => {
@@ -143,5 +149,14 @@ describe("wiring: the harness actually refuses before dispatching", () => {
     expect(source).toContain("document.elementsFromPoint");
     expect(source).toContain('classifyHitTest(probe) === "occluded"');
     expect(source).toContain("buildOcclusionError(probeSelector, probe)");
+  });
+
+  it("does not blame an overlay when the hit-test stack is empty", () => {
+    // An element whose centre sits outside the viewport yields no stack; the
+    // probe must report null (unknown) so a real click is not refused for an
+    // overlay that was never observed.
+    expect(source).toContain(
+      "stack.length?(top===this||this.contains(top)||top.contains(this)):null",
+    );
   });
 });

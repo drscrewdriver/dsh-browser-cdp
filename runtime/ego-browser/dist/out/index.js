@@ -3112,11 +3112,16 @@ let currentMousePoint = { x: 0, y: 0, sessionId: undefined };
  * when the probe itself failed — an unreadable probe is not evidence of
  * occlusion, so the click proceeds.
  *
+ * The click point is the element's own centre. When that centre lies outside
+ * the viewport, `elementsFromPoint` returns an empty stack: nothing is known
+ * about the point, so `reachable` is null and the policy reports "unknown"
+ * rather than blaming an overlay that was never observed.
+ *
  * @param {string} selectorOrRef Selector or ref string for the intended target.
- * @returns {Promise<{reachable: boolean, point: {x: number, y: number}, top: object|null, stack: object[]}|null>}
+ * @returns {Promise<{reachable: boolean|null, point: {x: number, y: number}, top: object|null, stack: object[]}|null>}
  */
 async function probePointerTarget(selectorOrRef) {
-    const { result } = await resolveAndCall(selectorOrRef, "function(){const r=this.getBoundingClientRect();const x=Math.round(r.left+r.width/2);const y=Math.round(r.top+r.height/2);const stack=(document.elementsFromPoint(x,y)||[]).slice(0,4);const top=stack[0]||null;const describe=(e)=>e?{tag:String(e.tagName||'').toLowerCase(),id:e.id||null,cls:String(e.className||'').trim().split(' ').filter(Boolean).slice(0,3).join('.'),role:(e.getAttribute&&e.getAttribute('role'))||null,ariaModal:(e.getAttribute&&e.getAttribute('aria-modal'))||null}:null;const reachable=!!top&&(top===this||this.contains(top)||top.contains(this));return {reachable:reachable,point:{x:x,y:y},top:describe(top),stack:stack.map(describe)};}");
+    const { result } = await resolveAndCall(selectorOrRef, "function(){const r=this.getBoundingClientRect();const x=Math.round(r.left+r.width/2);const y=Math.round(r.top+r.height/2);const stack=(document.elementsFromPoint(x,y)||[]).slice(0,4);const top=stack[0]||null;const describe=(e)=>e?{tag:String(e.tagName||'').toLowerCase(),id:e.id||null,cls:String(e.className||'').trim().split(' ').filter(Boolean).slice(0,3).join('.'),role:(e.getAttribute&&e.getAttribute('role'))||null,ariaModal:(e.getAttribute&&e.getAttribute('aria-modal'))||null}:null;const reachable=stack.length?(top===this||this.contains(top)||top.contains(this)):null;return {reachable:reachable,point:{x:x,y:y},top:describe(top),stack:stack.map(describe)};}");
     return result.result?.value ?? null;
 }
 async function click(target, options = {}) {

@@ -10,6 +10,14 @@ import { captureScreenshotClip } from '../../screenshot-clip.mjs';
 // [local patch, see runtime/PATCHES.md] Issue #28: settle JS dialogs in the call
 // that triggered them. Pure decision module, unit-tested on its own.
 import { normalizePolicy, decideDialogAction, shapeDialogResult } from '../../dialog-policy.mjs';
+// [local patch, see runtime/PATCHES.md] Refuse to dispatch a click into an
+// overlay: Input.dispatchMouseEvent addresses the viewport, so a covered target
+// still reports success. Decision logic is pure and unit-tested on its own.
+import {
+    classifyHitTest,
+    occlusionProbeSelector,
+    buildOcclusionError,
+} from '../../occlusion-policy.mjs';
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SRC_DIR, "..");
@@ -3096,8 +3104,31 @@ let currentMousePoint = { x: 0, y: 0, sessionId: undefined };
  * @param {{button?: "left"|"middle"|"right", clickCount?: number, label?: string}} [options]
  * @returns {Promise<void>}
  */
+/**
+ * Hit-test the element's click point before any Input event is dispatched.
+ *
+ * The harness asks the page which element is topmost at the exact point it is
+ * about to click; `occlusion-policy.mjs` decides what that means. Returns null
+ * when the probe itself failed — an unreadable probe is not evidence of
+ * occlusion, so the click proceeds.
+ *
+ * @param {string} selectorOrRef Selector or ref string for the intended target.
+ * @returns {Promise<{reachable: boolean, point: {x: number, y: number}, top: object|null, stack: object[]}|null>}
+ */
+async function probePointerTarget(selectorOrRef) {
+    const { result } = await resolveAndCall(selectorOrRef, "function(){const r=this.getBoundingClientRect();const x=Math.round(r.left+r.width/2);const y=Math.round(r.top+r.height/2);const stack=(document.elementsFromPoint(x,y)||[]).slice(0,4);const top=stack[0]||null;const describe=(e)=>e?{tag:String(e.tagName||'').toLowerCase(),id:e.id||null,cls:String(e.className||'').trim().split(' ').filter(Boolean).slice(0,3).join('.'),role:(e.getAttribute&&e.getAttribute('role'))||null,ariaModal:(e.getAttribute&&e.getAttribute('aria-modal'))||null}:null;const reachable=!!top&&(top===this||this.contains(top)||top.contains(this));return {reachable:reachable,point:{x:x,y:y},top:describe(top),stack:stack.map(describe)};}");
+    return result.result?.value ?? null;
+}
 async function click(target, options = {}) {
     const point = await resolveMouseTarget(target, options.timeout);
+    // A click that lands on an overlay is worse than a failed one: it reports
+    // success while the page never saw it (see probePointerTarget).
+    const probeSelector = occlusionProbeSelector(target, options);
+    if (probeSelector) {
+        const probe = await probePointerTarget(probeSelector).catch(() => null);
+        if (classifyHitTest(probe) === "occluded")
+            throw buildOcclusionError(probeSelector, probe);
+    }
     rememberMousePoint(point);
     const button = options.button || "left";
     const buttons = pressedButtons(button);

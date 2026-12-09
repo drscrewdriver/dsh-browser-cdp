@@ -32,6 +32,7 @@
 | `runtime/ego-linux/src/cursor.mjs` | `#arrow` 规则去掉 `display:block`，可见性统一交给 `svg.shape{display:none}` / `.on{display:block}` | `#arrow` 是 ID 选择器，其 `display:block` 压过 `svg.shape` 的 `display:none`，切到 hand/beam 后箭头与手形重叠在同一点 |
 | `runtime/ego-browser/dist/out/index.js` `networkMatches()` | 字符串 matcher 含 `*` 时走 `globToRegExp`（与 `waitForURL` 同一个 helper），精确 URL 维持 `===` | 文档里的 glob 形式（`**/api/stories`）此前永不匹配：`===` 比字符串，于是 glob 等待全部超时，哪怕事件就在缓冲里 |
 | `runtime/ego-browser/dist/out/index.js` `waitForNetworkMatch()` + `enablePageEvents()` + `acquireNetworkEvents()` | 新增 `replayBufferedNetwork()` / `bufferedWindowStart()` / `describeBufferedMiss()`；`includeBuffered` 先在全局缓冲里回放（窗口从产生上次主框架导航的那个请求起算，因为文档自身的 request/response 早于 `Page.frameNavigated`）；attach 时即 `Network.enable`；等待结束后不再 `Network.disable`；超时且匹配请求由缓存提供时列出 URL 并提示 cache-busting | issue #31：`page.goto()` 之后的文档响应永远等不到（Network 域开启晚于请求发出，且 wait 只看未来事件）；缓存命中的超时又完全不可诊断，只能盲等 |
+| `runtime/ego-browser/occlusion-policy.mjs` + `runtime/ego-browser/dist/out/index.js` `click()` | 新增纯决策模块 `occlusionProbeSelector` / `classifyHitTest` / `describeOccluder` / `buildOcclusionMessage` / `buildOcclusionError`；`click()` 在派发 `Input.dispatchMouseEvent` 之前用 `document.elementsFromPoint` 命中检测点击点，被遮挡时抛 `OCCLUDED_TARGET` 并指名遮挡者；`force:true` 或 `BCDP_ALLOW_OCCLUDED_CLICK=1` 可放行；探针失败按 `unknown` 处理（不拦） | 点击契约缺陷：`Input.dispatchMouseEvent` 面向视口而非元素，固定浮层（登录弹窗/mask）盖住点击点时派发仍"成功"，事件被浮层接走，调用方拿到 ok 但页面毫无变化——比失败更贵，因为 agent 会基于错误前提继续推理。实测：B 站视频页自带 `.bili-mini-mask`，41 次点击全部无声失效 |
 | （其余 runtime 文件）| 与 vendoring 时一致 | 无后续本地改动 |
 
 ## 说明

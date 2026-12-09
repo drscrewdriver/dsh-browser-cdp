@@ -1,3 +1,9 @@
+## 1.28.0 (2026-12-09)
+
+**Issue #35: `bcdp_download` scarica direttamente risorse inline o autenticate e non inghiotte più gli errori di salvataggio.**
+- Le risorse inline (`Content-Disposition: inline`) non generano eventi di download: quella via aspettava solo il timeout. Ora `linkSelector` (legge l'href corrente di un link) o `url` prendono i byte via CDP con i cookie del profilo; `savePath` è obbligatorio, le cartelle padre vengono create e i file esistenti non vengono mai sovrascritti.
+- Gli errori di salvataggio sono espliciti (`download save-failed` / `download path-failed`) invece di `ok:true, path:null`; `.catch(()=>null)` sparisce dallo script generato. Un download fallito restituisce un codice (`http-status`, `html-response`, `empty-body`, `not-pdf`, `save-exists`, `engine-unsupported`, …).
+
 ## 1.27.8 (2026-12-08)
 
 Sintesi (dettagli in `CHANGELOG.md`): sul backend obscura `bcdp_screenshot` non aveva una scadenza breve — se `Page.captureScreenshot` non rispondeva (misurato: la stessa scheda risponde in ~130 ms oppure mai), il chiamante subiva i 15 s predefiniti della sessione (`src/obscura/session.ts:76`, inoltrati da `pageCall()` in `src/obscura/tools.ts:108`). Ora un valore condiviso `CAPTURE_DEADLINE_MS = 3500` (lo stesso che tabbit usa per il suo `Promise.race` nello snippet) viene applicato di default da `captureScreenshot`, così i tre punti di chiamata (strumento, shim `page.screenshot`, cattura di evidenziazione) ne beneficiano senza nominarlo. La scadenza non viene più mascherata da errore CDP: restituisce il codice dedicato `capture-timeout` e indica che la scheda è ancora viva e che conviene riprovare (i veri errori CDP restano `screenshot-failed`). Issue #31; sette test nuovi, revert-check eseguito.

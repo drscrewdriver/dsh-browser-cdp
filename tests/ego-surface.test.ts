@@ -67,7 +67,13 @@ describe("schema budget (the ≤+15% gate from the plan)", () => {
   // （≈ +0.15k）。这不是「顺手加一句」：默认策略 dismiss 与新参数必须让模型看得
   // 见，否则它会一直在「点了没反应」和「bcdp_dialog 说没有弹窗」之间打转。
   // 抬到「实测 + 约 0.6% 余量」，后续再加描述仍然会撞天花板。
-  const CEILING = 26_300;
+  // issue #35（bcdp_download 直取内嵌/登录态资源）**故意**再上调一次，差额同样有账：
+  // 26,185（1.27.9 基线实测）→ 26,707（+522）。差额 = 新增 2 个参数 linkSelector / url
+  // （≈ +355：名字 + 类型 + 描述 + JSON 开销）+ bcdp_download 描述改写说明两条通道
+  // （≈ +155）+ savePath 描述改为「直取必填」（≈ +13）。这不是「顺手加一句」：
+  // 模型看不到 linkSelector / url 就会继续用 triggerSelector 等一个永不发生的下载事件
+  // —— 正是 issue #35 的 100 步猜测。抬到「实测 + 约 0.35% 余量」。
+  const CEILING = 26_800;
   const schemaChars = (t: any) =>
     String(t?.description ?? "").length + JSON.stringify(t?.parameters ?? {}).length;
 

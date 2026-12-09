@@ -31,7 +31,19 @@ bcdp_tab {op:'close', target:'...'}     → 不会关闭最后一个标签
 ## 上传 / 下载
 
 - 上传：`bcdp_upload` 指定本地文件路径，不要用 `bcdp_js` 伪造 file input（伪造的往往被前端校验拦掉）。
-- 下载：`bcdp_download`。`tabbit-cli` 后端**收不到下载事件**，需要真下载就换后端。
+- 下载，先分两条路：
+  - **事件模式**（`triggerSelector` / `triggerScript`）：点击后浏览器真的开始下载才适用。`tabbit-cli` 后端**收不到下载事件**，需要真下载就换后端。
+  - **直取模式**（`linkSelector` / `url`）：内嵌资源（`Content-Disposition: inline` 的 PDF、图片、登录态文件）**不会产生下载事件**，等事件只会超时。用 `bcdp_download {linkSelector:'a#invoice', savePath:'/abs/inv.pdf'}` 读页面上那个锚点**当前**的 href 并直接取字节（带 profile 的 cookie，不导航、不点）；或 `{url:'https://…', savePath:'/abs/x.pdf'}`。
+  - 直取模式的失败码按语义处理，别对同一发反复重试：
+    | code | 含义 | 下一步 |
+    | --- | --- | --- |
+    | `http-status` | 非 2xx（常见 401/403 登录墙） | 让用户在浏览器里登录后再来一次 |
+    | `html-response` | 200 但回的是 HTML（登录墙/跳转页） | 同上；确认链接是否需要会话 |
+    | `empty-body` | 空响应 | 不要重试，换来源 |
+    | `not-pdf` | savePath 结尾 .pdf 但内容不是 PDF | 换来源或改扩展名 |
+    | `save-exists` | 目标文件已存在（不覆盖） | 换 savePath，或先自己删 |
+    | `no-match` / `multiple-match` | linkSelector 零/多匹配 | 先 `bcdp_snapshot` 看真实元素，别猜 URL |
+    | `engine-unsupported` | 当前通道没有 CDP 端点 | 切到 cdp 链接，或改用 `bcdp_script` 的 `page.fetch` |
 - 先确认触发动作（点击）与上传/下载的顺序，别把两者塞进同一次调用。
 
 ## iframe 内部

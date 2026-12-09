@@ -1,3 +1,9 @@
+## 1.28.0 (2026-12-09)
+
+**Issue #35: `bcdp_download` busca recursos embutidos ou autenticados diretamente e não engole mais falhas de gravação.**
+- Recursos inline (`Content-Disposition: inline`) não geram evento de download: esse caminho só esperava até o timeout. Agora `linkSelector` (lê o href atual de um link) ou `url` buscam os bytes via CDP com os cookies do perfil; `savePath` é obrigatório, as pastas pai são criadas e arquivos existentes nunca são sobrescritos.
+- Falhas de gravação são explícitas (`download save-failed` / `download path-failed`) em vez de `ok:true, path:null`; o `.catch(()=>null)` sai do script gerado. Uma busca que falha devolve um código (`http-status`, `html-response`, `empty-body`, `not-pdf`, `save-exists`, `engine-unsupported`, …).
+
 ## 1.27.8 (2026-12-08)
 
 Resumo (detalhes em `CHANGELOG.md`): no backend obscura, `bcdp_screenshot` não tinha prazo curto — quando `Page.captureScreenshot` não respondia (medido: a mesma aba responde em ~130 ms ou nunca), o chamador esperava os 15 s padrão da sessão (`src/obscura/session.ts:76`, repassados por `pageCall()` em `src/obscura/tools.ts:108`). Agora um valor compartilhado `CAPTURE_DEADLINE_MS = 3500` (o mesmo que o tabbit usa no seu `Promise.race` dentro do snippet) é aplicado por padrão por `captureScreenshot`, então os três pontos de chamada (ferramenta, shim `page.screenshot`, captura de destaque) herdam sem nomeá-lo. Estourar o prazo não é mais disfarçado de erro de CDP: devolve o código próprio `capture-timeout` e informa que a aba continua viva e que vale repetir a chamada (erros reais de CDP seguem `screenshot-failed`). Issue #31; sete testes novos, revert-check executado.

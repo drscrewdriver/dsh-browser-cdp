@@ -1,3 +1,14 @@
+## 1.28.0 (2026-12-09)
+
+**修复 issue #35：`bcdp_download` 支持登录态直取内嵌资源，且保存失败不再被吞成 `ok:true, path:null`。**
+
+- 现象：内嵌/登录态资源（典型 `Content-Type: application/pdf` + `Content-Disposition: inline`）不产生 download 事件，事件模式只会等到超时，调用方于是开始猜 URL、反复导航；同时 `saveAs(...).catch(()=>null)` / `path().catch(()=>null)` 把「父目录不存在（ENOENT）」变成静默成功。
+- 修法两半：① 事件脚本把保存失败变成**显式抛出**——`download save-failed`（点名路径、说明「文件已下载但没写盘」）与 `download path-failed`（`path()` 返回空也算失败），生成脚本里不再有 `.catch(()=>null)`；② 新增**直取模式**：`linkSelector`（读页面上单个锚点**当前**的 href，不猜、不导航、不点）或 `url`，由宿主侧 CDP 用 profile 的 cookie jar（`Network.loadNetworkResource{includeCredentials:true}`）取字节，后台 tab 用完即关；落盘前先校验（非 2xx / HTML 登录页 / 空体 / .pdf 非 PDF 头），拒绝覆盖已存在文件，自动建父目录，先写 `.part-*` 再 rename，失败不留半截文件。
+- 参数契约：`{linkSelector|url}` 与 `{triggerSelector|triggerScript}` 互斥（同给 = `bad-args`，`retry: never`）；直取模式必须给 `savePath`；只接受 http(s)（相对地址走 `linkSelector`，由页面 location 解析）。失败码：`bad-args | no-match | multiple-match | bad-href | probe-failed | non-http-url | http-status | html-response | empty-body | not-pdf | save-exists | save-failed | engine-unsupported | fetch-unsupported | fetch-failed | too-large | timeout`。obscura/tabbit/lightpanda/ego-cli 通道没有 CDP 端点 → `engine-unsupported`（事件模式的既有 gate 文案不变）。
+- 边界：不加重试、不改 CDP 下载事件协议、不改 `normalizeFailure` / 输出 Schema、不处理跨域 CORS（浏览器侧仍受约束时如实报错）。超过 64MB 报 `too-large`，不把整块字节读进内存。
+- 测试：新增 `tests/download-script.test.ts`（5 例，锁死「生成脚本里不得再出现 `.catch(()=>null)`」）、`tests/download-source.test.ts`（26 例：参数互斥与 URL 校验、href 探针零/多匹配、端点解析、落盘纪律与无 `.part-*` 残留）、`tests/download-fetch.test.ts`（11 例：假 CDP client 的 create→attach→load→IO.read→close 序列与异常路径仍然 close、500/HTML/空体、命令缺失时降级、双路皆无 → `fetch-unsupported`、无 CDP 端点的通道 → `engine-unsupported`）。
+- 文档：`src/help.ts` 的 download 一行改为双模式；`skills/bcdp-browser/references/recipes.md` 增内嵌/登录态资源配方与失败码表；修正 `runtime/skills/ego-browser/SKILL.md` 里「`saveAs()` 会建父目录」的错误承诺（运行时只 `copyFile`）。
+
 ## 1.27.9 (2026-12-09)
 
 **修复 issue #33 的命中检测把「点击点在视口外」误判成遮挡（#34 合并后的实机补漏）。**

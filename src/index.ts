@@ -56,6 +56,17 @@ import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
 import { FAILURE_PROPS, normalizeFailure, withFailureProps } from './errors.ts'
 import {
+  buildEventDownloadScript,
+  buildHrefProbeScript,
+  downloadError,
+  fetchUrlBytes,
+  parseFetchSource,
+  parseHrefProbe,
+  resolveDownloadEndpoint,
+  saveBytes,
+  type DownloadFetchError,
+} from './download-source.ts'
+import {
   EGO_LINUX_CDP_URL,
   decideAttach,
   defaultAttachCache,
@@ -6280,22 +6291,43 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         )} }))\n`,
     }),
   )
+  const failFetch = (error: DownloadFetchError): Record<string, unknown> => ({
+    ok: false,
+    error: error.message,
+    code: error.code,
+    retry: error.retry,
+  })
   reg(
     t({
       name: 'bcdp_download',
       description:
-        'Wait for a download triggered by the current action, then return its saved path. Trigger with triggerSelector or triggerScript; optionally copy to savePath.',
+        'Get a file to disk. EVENT: triggerSelector/triggerScript, then wait for the download event. FETCH: linkSelector (one anchor — its CURRENT href) or url — the only lane for inline resources (e.g. an inline PDF), which never fire a download event. Fetch needs savePath; creates parent directories; never overwrites.',
       parameters: {
-        triggerSelector: { type: 'string', description: 'CSS selector of the button/link whose click starts the download.' },
-        triggerScript: { type: 'string', description: 'JS snippet that triggers the download (runs before waiting).' },
-        savePath: { type: 'string', description: 'Absolute path to also copy the file to.' },
-        timeout: { type: 'number', description: 'Wait timeout in ms (default 30000).' },
+        triggerSelector: { type: 'string', description: 'EVENT lane: CSS selector of the button/link whose click starts the download.' },
+        triggerScript: { type: 'string', description: 'EVENT lane: JS snippet that triggers the download (runs before waiting).' },
+        linkSelector: {
+          type: 'string',
+          description: 'FETCH: one anchor on the page; fetch its current href (no click, no navigation). Exclusive with url/trigger*; savePath required.',
+        },
+        url: {
+          type: 'string',
+          description: 'FETCH: absolute http(s) URL fetched with the browser login state. Exclusive with linkSelector/trigger*; savePath required.',
+        },
+        savePath: {
+          type: 'string',
+          description: 'Absolute path to write. Required for the fetch lane; extra copy for the event lane.',
+        },
+        timeout: { type: 'number', description: 'Timeout in ms (default 30000).' },
         space: spaceParam,
       },
       // Lightpanda backend — the engine never fires Page.downloadWillBegin/
       // downloadProgress, so `page.waitForEvent('download')` would just hang
       // until the timeout. Fail fast with the engine-aware reason instead.
-      gate: () => {
+      // issue #35: only the EVENT lane is refused here — the fetch lane needs a
+      // CDP endpoint rather than a download event, so hostExecute answers for it
+      // with the channel's own wording.
+      gate: (args) => {
+        if (str(args.url, '') !== '' || str(args.linkSelector, '') !== '') return null
         const eng = defaultAttachCache.get().engine
         if (eng === 'lightpanda')
           return 'engine-unsupported: Lightpanda has no Page download events, bcdp_download cannot capture files. Use fetch() in-page instead.'
@@ -6303,32 +6335,67 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           return 'engine-unsupported: Tabbit CLI mode does not expose Playwright download events. Use page.fetch() in bcdp_script to download via browser network.'
         return null
       },
-      buildScript: (args) => {
-        const sel = str(args.triggerSelector, '')
-        const script = str(args.triggerScript, '')
-        const savePath = str(args.savePath, '')
-        const timeout = num(args.timeout, 30000)
-        const trigger =
-          sel !== ''
-            ? `await page.locator(${j(sel)}).click()\n`
-            : script !== ''
-              ? `await page.evaluate(() => { ${script} })\n`
-              : '/* no trigger given — the download may be started by an earlier navigation */\n'
-        const save =
-          savePath !== ''
-            ? `const __final = await __dl.saveAs(${j(savePath)}).catch(()=>null)\n`
-            : `const __final = await __dl.path().catch(()=>null)\n`
-        return (
-          `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-          `const __dlPromise = page.waitForEvent('download', { timeout: ${timeout} })\n` +
-          trigger +
-          `const __dl = await __dlPromise\n` +
-          `const __name = typeof __dl.suggestedFilename === 'function' ? __dl.suggestedFilename() : null\n` +
-          `const __url = typeof __dl.url === 'function' ? __dl.url() : null\n` +
-          save +
-          `console.log('${SENTINEL}' + JSON.stringify({ ok: true, path: __final, suggestedFilename: __name, url: __url }))\n`
-        )
+      // issue #35: an inline or login-gated resource has NO download event to
+      // wait for, so the event lane can only time out. This lane asks the
+      // browser for the bytes instead (profile cookie jar, background tab closed
+      // in finally). Returning undefined keeps the event lane on the heredoc.
+      hostExecute: async (args, exec) => {
+        const parsed = parseFetchSource(args)
+        if (parsed.ok === false) return failFetch(parsed)
+        if (parsed.enabled === false) return undefined
+        const endpoint = await resolveDownloadEndpoint(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link ?? null)
+        if (endpoint.ok === false) return failFetch(endpoint)
+        let targetUrl = parsed.mode === 'url' ? parsed.url : ''
+        if (parsed.mode === 'link') {
+          // Read the anchor's CURRENT href from the live page: the point of this
+          // lane is that the caller never guesses a URL. No click, no navigation.
+          const probe = await runWithStaleSpaceRetry(
+            ctx,
+            cfg,
+            { signal: (exec as { signal?: AbortSignal } | undefined)?.signal } as ToolExec,
+            () =>
+              buildHrefProbeScript({
+                pre: useSpace(str(args.space, cfg.activeSpace)) + ensureRealTab(),
+                selector: parsed.linkSelector,
+                sentinel: SENTINEL,
+              }),
+          )
+          if (!probe.ok) {
+            return failFetch(
+              downloadError(
+                'probe-failed',
+                'the href probe did not run (' + String(probe.error ?? 'no output') + '). Confirm a page is open with bcdp_page_info, then retry, or pass an absolute url.',
+              ),
+            )
+          }
+          const href = parseHrefProbe(parseSentinel(mergeCliOutput(probe)))
+          if (href.ok === false) return failFetch(href)
+          targetUrl = href.href
+        }
+        const fetched = await fetchUrlBytes({ wsUrl: endpoint.wsUrl, url: targetUrl, timeoutMs: num(args.timeout, 30000) })
+        if (fetched.ok === false) return failFetch(fetched)
+        const saved = await saveBytes({ savePath: parsed.savePath, bytes: fetched.bytes, contentType: fetched.contentType })
+        if (saved.ok === false) return failFetch(saved)
+        return {
+          ok: true,
+          mode: 'fetch',
+          path: saved.path,
+          url: fetched.finalUrl,
+          status: fetched.status,
+          contentType: fetched.contentType,
+          bytes: saved.bytes,
+          via: fetched.via,
+        }
       },
+      buildScript: (args) =>
+        buildEventDownloadScript({
+          pre: useSpace(str(args.space, cfg.activeSpace)) + ensureRealTab(),
+          sentinel: SENTINEL,
+          triggerSelector: str(args.triggerSelector, ''),
+          triggerScript: str(args.triggerScript, ''),
+          savePath: str(args.savePath, ''),
+          timeoutMs: num(args.timeout, 30000),
+        }),
     }),
   )
   reg(

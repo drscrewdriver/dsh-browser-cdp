@@ -1,3 +1,9 @@
+## 1.28.0 (2026-12-09)
+
+**Issue #35 : `bcdp_download` récupère directement les ressources intégrées ou protégées par session et n'avale plus les échecs d'écriture.**
+- Une ressource inline (`Content-Disposition: inline`) ne déclenche aucun événement de téléchargement : cette voie attendait jusqu'au timeout. Désormais `linkSelector` (lit le href actuel d'un lien) ou `url` récupèrent les octets via CDP avec les cookies du profil ; `savePath` est obligatoire, les dossiers parents sont créés, aucun fichier existant n'est écrasé.
+- Les échecs d'écriture sont explicites (`download save-failed` / `download path-failed`) au lieu de `ok:true, path:null` ; `.catch(()=>null)` disparaît du script généré. Un échec de récupération renvoie un code (`http-status`, `html-response`, `empty-body`, `not-pdf`, `save-exists`, `engine-unsupported`, …).
+
 ## 1.27.8 (2026-12-08)
 
 Résumé (détail dans `CHANGELOG.md`) : sur le backend obscura, `bcdp_screenshot` n'avait pas de délai court — si `Page.captureScreenshot` ne répondait pas (mesuré : le même onglet répond en ~130 ms ou jamais), l'appelant subissait les 15 s par défaut de la session (`src/obscura/session.ts:76`, relayé par `pageCall()` dans `src/obscura/tools.ts:108`). Désormais une valeur partagée `CAPTURE_DEADLINE_MS = 3500` (celle que tabbit utilise pour son `Promise.race` dans le snippet) est appliquée par défaut par `captureScreenshot`, si bien que les trois points d'appel (outil, shim `page.screenshot`, capture de surbrillance) en héritent sans la nommer. Un délai dépassé n'est plus déguisé en erreur CDP : il renvoie le code propre `capture-timeout` et précise que l'onglet est toujours vivant et qu'il faut réessayer (les vraies erreurs CDP restent `screenshot-failed`). Issue #31 ; sept tests ajoutés, revert-check exécuté.

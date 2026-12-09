@@ -459,8 +459,10 @@ console.log({
 await download.saveAs("/absolute/path/report.pdf");
 ```
 
-`download.saveAs()` waits for completion and creates missing parent
-directories. `download.path()` returns the round-local temporary file;
+`download.saveAs()` waits for completion but does **not** create missing parent
+directories (it only copies the round-local temp file), so an absent parent
+surfaces as ENOENT — create it first, or use the dsh-browser-cdp plugin's
+`bcdp_download` fetch lane, which creates it for you. `download.path()` returns the round-local temporary file;
 `failure()`, `cancel()`, and `delete()` manage its lifecycle. Temporary download
 files are removed when the SDK round is disposed, so call `saveAs()` before the
 script ends. Do not set a global download directory with raw CDP; each download

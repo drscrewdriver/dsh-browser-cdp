@@ -56,6 +56,7 @@ Otros plugins que conectan ego a DSH sacan de él solo **3 herramientas** — un
 | **Selección de un elemento en la ventana de observación → captura y referencia en el campo de entrada de la conversación** (bloque estructurado `[CDP-PICKS]`, señalización manual del objetivo) | ✅ Sí | ❌ No |
 | Guardia de instancia única del worker + autorreparación ante cuelgues/duplicados | ✅ Sí | ❌ No |
 | Captura de descargas `bcdp_download` / detección de captchas `bcdp_captcha`/`bcdp_page_info` | ✅ Sí | ❌ No |
+| Obtención directa de recursos incrustados/con sesión `bcdp_download {linkSelector\|url}` | ✅ Sí (href actual de la página o URL directa, cookies del perfil, crea carpetas, no sobrescribe) | ❌ No (sin endpoint CDP) |
 | Adaptación a plataformas (detección automática Linux/macOS/Windows + retrocesos root/headless/`--no-sandbox`) | ✅ Todas las plataformas | Solo host de vista previa Windows, configuración manual |
 | Persistencia en disco del estado de sesión `bcdp_auth_flush` | ✅ Sí | ⚠️ Solo mención a nivel de documentación |
 

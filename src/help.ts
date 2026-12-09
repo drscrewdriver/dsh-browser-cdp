@@ -26,7 +26,8 @@ export const EGO_HELP_INDEX: Record<string, string> = {
   wait: 'bcdp_wait 一个工具八个 op：duration(固定毫秒); selector(等元素出现/消失, 可带 state); url(等跳转); response(等网络响应, body=text|json 可读体); load(等加载状态); function(页内表达式变真); request(等请求); event(等下载)。',
   network:
     'bcdp_http: 发HTTP请求(默认浏览器上下文 fetch.browser, mode=server走Node fetch.server); bcdp_wait op=response: 等并读接口响应。',
-  download: 'bcdp_download: 等下载事件并落到指定路径(triggerSelector/triggerScript + 可选 savePath)。',
+  download:
+    'bcdp_download 两条路：① 等下载事件(triggerSelector 点击 / triggerScript 片段 + 可选 savePath)；② 直取(linkSelector 读当前页面某锚点的真实 href，或 url 直接给地址) —— 内嵌资源(如 Content-Disposition: inline 的 PDF)不产生下载事件，只有这条路能拿到；直取必须给 savePath，会建父目录、不覆盖已存在文件，且需要 cdp 端点(tabbit/obscura/lightpanda 会报 engine-unsupported)。',
   captcha: 'bcdp_captcha: 检测页面人机验证(CAPTCHA)并返回{detected,kind}; 检测到请让用户去 ego 浏览器完成; bcdp_page_info 也附带 humanCheck。',
   login: 'bcdp_auth_flush: 把登录cookie落盘到ego profile; 观察窗登录引导条+『已登录,保存』按钮触发同一动作。bcdp_login_import: 从系统浏览器(Chrome/Edge/Brave)按域名导入登录cookie(source/domains/dryRun; 先dryRun看可导入项; ego浏览器须已在运行)。',
   script: 'bcdp_script: 原样运行任意内置运行时 heredoc 脚本(page/browser/taskSpaces/site/fetch/cdp预载)。默认加 preamble(选区+激活真实 tab)并额外返回 duration/timedOut; verbatim:true 则完全原样、无 preamble(原 bcdp_cli 行为, 需自行 taskSpaces.useOrCreate)。',

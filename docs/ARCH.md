@@ -114,6 +114,32 @@ worker 与 lib/index.js 的探针逻辑（humanCheck）是两份相似实现—�
 
 ---
 
+## 5.1 bcdp_snapshot 的四条产出路径
+
+`bcdp_snapshot` 不是一条渲染管线，是**四条互不相同的路径**（findings F2）。给快照加一个字段
+不是一处改动 —— 这也是本仓不抽统一渲染层的原因：三条路径的输入形状分别是 DOMSnapshot、
+AX tree、自建 DOM 扫描，抽层是独立的大重构。
+
+| 通道 | 产出者 | 归属 | hint (R1) | depth/maxElements/interactive (R7) | delta (R3) | aria-modal (R4) |
+|---|---|---|---|---|---|---|
+| ego / ego-linux | `runtime/ego-linux/src/snapshot.mjs#renderDocument` | **vendored**（改必登 `runtime/PATCHES.md`） | ✅ | ✅ | ✅（host 侧比对） | ✅ |
+| ego-cli / tabbit 兜底 | `src/cast/fallback-tab-report.ts#COLLECT_FN_SOURCE` | 自有 | ✅（页内同款四段式） | ❌ | ✅（host 侧比对） | ❌ |
+| obscura / 纯 CDP | `src/cdp/marks.ts` + `src/tab-report.ts#numberReportNodes` | 自有 | ❌ | ✅（`maxElements` 形参早已存在） | ✅（host 侧比对） | ❌ |
+| tabbit 原生 | 运行时 `page.snapshotRaw`（Playwright） | **vendored** | ❌ | ❌ | ✅（host 侧比对） | ❌ |
+
+几条读这张表时必须知道的：
+
+- **R1 必须在 ego 侧改 `snapshot.mjs`**：宿主只收到 `content` 字符串与
+  `refs[{backendNodeId,role,name}]`，拿不到 DOM 属性，无法事后补 hint。这是唯一需要动
+  vendored 文件的读面改动，所以 `runtime/PATCHES.md` 有专门的台账行。
+- **R3/R2 的世代表在宿主侧**（`src/ref-generations.ts`），因此对四条路径一视同仁：`snapId` 由
+  `bcdp_snapshot` 的成功路径铸出，`refs` 的 backendNodeId 入表，`sinceSnapId` 的差集也在宿主侧算。
+  这也是为什么 R2 的前置是「快照脚本必须回传 refs」——在此之前 `s.refs` 被整体丢弃。
+- **R6 只有 obscura 启用**：ego 走 Playwright 的 actionability、tabbit 走
+  `page.locator().click()`，两者的运行时自带遮挡判定；重复加闸会拒掉它们已经放行的点击。
+- **R5 只有 obscura 可用**：它有常驻 CDP 会话，`Runtime.consoleAPICalled` 订阅能活过调用；
+  其余通道每次调用都是新子进程，订阅活不过本次调用，因此明确报 `BACKEND_UNSUPPORTED`。
+
 ## 6. 防冲突规范（最重要）
 1. **lib/ 是唯一权威**：别建 src/，别 tsc 覆盖。
 2. **改 lib/index.js 后记得同步已安装副本**（`~/.dsh/.external-plugins/ego-browser/lib/`）并

@@ -32,6 +32,13 @@ export interface Generation {
   anchors: Set<string>
   /** The raw ids too, so a caller can map an anchor back without rehashing. */
   backendNodeIds: Set<number>
+  /**
+   * The rendered line for each element, keyed by backendNodeId. R3 needs it to
+   * answer "did this element CHANGE" — the anchor set alone can only say
+   * added/removed, because a node that stayed in place keeps its id while its
+   * text, value or checked state moves on.
+   */
+  lines: Map<number, string>
 }
 
 /** Newest first. Exported for tests; production code goes through the helpers. */
@@ -50,7 +57,11 @@ export function mintSnapId(now: number = Date.now()): string {
 }
 
 /** Record a generation and drop the ones that fell out of the window. */
-export function remember(snapId: string, backendNodeIds: Iterable<number>): Generation {
+export function remember(
+  snapId: string,
+  backendNodeIds: Iterable<number>,
+  lines?: Map<number, string>,
+): Generation {
   const ids = new Set<number>()
   const anchors = new Set<string>()
   for (const id of backendNodeIds) {
@@ -58,7 +69,7 @@ export function remember(snapId: string, backendNodeIds: Iterable<number>): Gene
     ids.add(id)
     anchors.add(anchorFor(snapId, id))
   }
-  const generation: Generation = { snapId, anchors, backendNodeIds: ids }
+  const generation: Generation = { snapId, anchors, backendNodeIds: ids, lines: lines ?? new Map() }
   const existing = generations.findIndex((entry) => entry.snapId === snapId)
   if (existing !== -1) generations.splice(existing, 1)
   generations.unshift(generation)
@@ -87,6 +98,72 @@ export function anchorsFor(snapId: string): Set<string> | null {
 /** The previous generation, which is what `sinceSnapId` diffs against. */
 export function previousGeneration(): Generation | null {
   return generations[1] ?? null
+}
+
+/**
+ * R3 — what changed between a generation and the one that replaced it.
+ *
+ * Counting is by backendNodeId, and "changed" is a LINE comparison, not an id
+ * comparison: an element that keeps its node id but changes its text, value or
+ * checked state is exactly the thing a reader needs to see, and the anchor set
+ * by itself reports it as unchanged.
+ *
+ * `unchanged` is a count, not a list: the whole point is to stop re-sending a
+ * tree that did not move.
+ */
+export interface GenerationDelta {
+  sinceSnapId: string
+  snapId: string
+  added: { backendNodeId: number; line: string }[]
+  removed: { backendNodeId: number; line: string }[]
+  changed: { backendNodeId: number; before: string; after: string }[]
+  unchanged: number
+}
+
+export function deltaBetween(sinceSnapId: string, current: Generation): GenerationDelta | null {
+  const before = generations.find((entry) => entry.snapId === sinceSnapId)
+  if (!before) return null
+  const added: GenerationDelta["added"] = []
+  const removed: GenerationDelta["removed"] = []
+  const changed: GenerationDelta["changed"] = []
+  let unchanged = 0
+  for (const [id, line] of current.lines) {
+    if (!before.lines.has(id)) {
+      added.push({ backendNodeId: id, line })
+      continue
+    }
+    const previous = before.lines.get(id) ?? ""
+    if (previous === line) {
+      unchanged += 1
+    } else {
+      changed.push({ backendNodeId: id, before: previous, after: line })
+    }
+  }
+  for (const [id, line] of before.lines) {
+    if (!current.lines.has(id)) removed.push({ backendNodeId: id, line })
+  }
+  return { sinceSnapId, snapId: current.snapId, added, removed, changed, unchanged }
+}
+
+/**
+ * Render a delta as the text the model reads.
+ *
+ * Three lines maximum when nothing moved, and only the changed rows otherwise:
+ * the entire reason for this feature is that the previous tree was already paid
+ * for once and does not need paying for again.
+ */
+export function renderDelta(delta: GenerationDelta): string {
+  const head = `delta since ${delta.sinceSnapId} -> ${delta.snapId}: ` +
+    `+${delta.added.length} added, -${delta.removed.length} removed, ` +
+    `~${delta.changed.length} changed, ${delta.unchanged} unchanged`
+  if (delta.added.length === 0 && delta.removed.length === 0 && delta.changed.length === 0) {
+    return `${head}\nno changes since ${delta.sinceSnapId}`
+  }
+  const rows: string[] = [head]
+  for (const entry of delta.added) rows.push(`+ ${entry.line}`)
+  for (const entry of delta.removed) rows.push(`- ${entry.line}`)
+  for (const entry of delta.changed) rows.push(`~ ${entry.before}  =>  ${entry.after}`)
+  return rows.join("\n")
 }
 
 /** Test seam: forget everything. */

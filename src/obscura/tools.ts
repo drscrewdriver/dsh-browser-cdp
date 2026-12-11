@@ -23,6 +23,7 @@ import { boxModel, nodeAtPoint } from '../cdp/dom.ts'
 import { clickAt, fillText, insertText, wheel } from '../cdp/input.ts'
 import { captureScreenshot, type PageCall } from '../cdp/page.ts'
 import { OBSCURA_SUPPORTED } from '../toolKinds.ts'
+import { push as pushConsole, drain as drainConsole, snapshot as snapshotConsole, renderConsole } from '../console-buffer.ts'
 import { ObscuraSession, isStaleTargetError, type ObscuraTarget } from './session.ts'
 
 /** Tool names this channel answers (the single source of truth lives in toolKinds.ts). */
@@ -179,6 +180,82 @@ async function waitForLoad(session: ObscuraSession, sessionId: string, timeoutMs
     if (Date.now() >= deadline) return
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
+}
+
+/**
+ * R5 — subscribe the session to console/exception events, once.
+ *
+ * CDP pushes these events; there is no "read the past" call. So the
+ * subscription has to be made before the failure that will be read, and the
+ * tool therefore enables it on FIRST USE and never disables it. The alternative
+ * — enabling it only inside bcdp_console — would make every first call answer
+ * "nothing captured", which is the exact wrong answer.
+ *
+ * Returns whether the subscription is in place, so the reply can say so rather
+ * than implying a clean page.
+ */
+const consoleSubscribed = new WeakSet<object>()
+
+async function ensureConsoleSubscription(session: ObscuraSession, sessionId: string): Promise<boolean> {
+  if (consoleSubscribed.has(session as unknown as object)) return true
+  try {
+    const sink = session as unknown as {
+      on?: (event: string, handler: (payload: unknown) => void) => void
+      subscribe?: (event: string, handler: (payload: unknown) => void) => void
+    }
+    const subscribe = sink.on ?? sink.subscribe
+    if (typeof subscribe !== 'function') return false
+    subscribe.call(session, 'Runtime.consoleAPICalled', (payload) => {
+      const event = payload as { type?: unknown; args?: unknown[] }
+      const level = consoleLevelOf(event.type)
+      const text = (Array.isArray(event.args) ? event.args : [])
+        .map((arg) => consoleArgText(arg))
+        .filter((part) => part !== '')
+        .join(' ')
+      pushConsole(level, text)
+    })
+    subscribe.call(session, 'Runtime.exceptionThrown', (payload) => {
+      const event = payload as { exceptionDetails?: { exception?: { description?: unknown }; text?: unknown } }
+      const details = event.exceptionDetails ?? {}
+      const description = details.exception?.description ?? details.text ?? ''
+      pushConsole('exception', description)
+    })
+    await session.call('Runtime.enable', {}, sessionId)
+    consoleSubscribed.add(session as unknown as object)
+    return true
+  } catch {
+    // A session that cannot subscribe must not fail the tool: the honest answer
+    // is "not subscribed", which the caller can act on.
+    return false
+  }
+}
+
+/** CDP console types → our four-ish levels. */
+function consoleLevelOf(type: unknown): 'log' | 'info' | 'warn' | 'error' | 'debug' | 'exception' {
+  switch (String(type ?? '').toLowerCase()) {
+    case 'warning':
+    case 'warn':
+      return 'warn'
+    case 'error':
+    case 'assert':
+      return 'error'
+    case 'info':
+      return 'info'
+    case 'debug':
+      return 'debug'
+    default:
+      return 'log'
+  }
+}
+
+/** A RemoteObject's printable form: value first, description for objects/errors. */
+function consoleArgText(arg: unknown): string {
+  const remote = (arg ?? {}) as { value?: unknown; description?: unknown; unserializableValue?: unknown }
+  if (typeof remote.value === 'string') return remote.value
+  if (remote.value !== undefined && remote.value !== null) return String(remote.value)
+  if (typeof remote.unserializableValue === 'string') return remote.unserializableValue
+  if (typeof remote.description === 'string') return remote.description
+  return ''
 }
 
 async function navigate(session: ObscuraSession, url: string, timeoutMs: number): Promise<{ targetId: string; url: string; title: string }> {
@@ -592,6 +669,29 @@ async function dispatch(session: ObscuraSession, toolName: string, args: Record<
       if (!wheeled.ok) return { ok: false, text: `bcdp_scroll: ${wheeled.message}` }
       const after = await scrollOffset(session, sessionId)
       return { ok: true, from: scroll, to: after, backend: 'obscura' }
+    }
+    case 'bcdp_console': {
+      // R5 — the page's own voice.
+      //
+      // Runtime.consoleAPICalled / Runtime.exceptionThrown are pushed events, so
+      // the subscription has to exist BEFORE the failure we want to read. It is
+      // enabled on the first bcdp_console call and never disabled: a tool that
+      // only started listening when you asked it what happened would always
+      // answer "nothing". That is also why the ego path refuses honestly
+      // instead of pretending — see the host-side gate.
+      const { sessionId } = await session.ensureTarget()
+      const op = str(args.op, 'drain')
+      const subscribed = await ensureConsoleSubscription(session, sessionId)
+      const taken = op === 'peek' ? snapshotConsole() : drainConsole()
+      return {
+        ok: true,
+        op,
+        subscribed,
+        count: taken.entries.length,
+        truncated: taken.truncated,
+        ...(taken.dropped > 0 ? { dropped: taken.dropped } : {}),
+        text: renderConsole(taken.entries, taken.dropped),
+      }
     }
     case 'bcdp_screenshot': {
       const { sessionId } = await session.ensureTarget()

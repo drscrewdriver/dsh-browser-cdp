@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { OBSCURA_SUPPORTED as KIND_SUPPORTED } from '../src/toolKinds.ts'
 import { OBSCURA_SUPPORTED, OBSCURA_UNSUPPORTED_REASONS, executeObscuraTool, parseKeyCombo, coveredFailure } from '../src/obscura/tools.ts'
 import { CAPTURE_DEADLINE_MS } from '../src/cdp/page.ts'
+import { resetConsoleBuffer } from '../src/console-buffer.ts'
 import type { ObscuraSession } from '../src/obscura/session.ts'
 
 /**
@@ -59,6 +60,57 @@ describe('obscura refusals', () => {
     const out = await executeObscuraTool(deadSession, 'bcdp_unheard_of', {})
     expect(out.ok).toBe(false)
     expect(String(out.text)).toContain('not available on the obscura backend')
+  })
+})
+
+/**
+ * R5 — bcdp_console is wired into the obscura executor, and it is honest about
+ * whether it is actually subscribed.
+ *
+ * The subscription is the load-bearing part: Runtime events are pushed, so a
+ * tool that only started listening when asked what happened would always answer
+ * "nothing captured" — the exact wrong answer for a page that threw.
+ */
+describe('obscura console tool (R5)', () => {
+  const sessionStub = (events: Record<string, (payload: unknown) => void>) =>
+    ({
+      endpoint: 'http://127.0.0.1:1',
+      ensureTarget: async () => ({ targetId: 't1', sessionId: 's1' }),
+      call: async () => ({}),
+      on: (event: string, handler: (payload: unknown) => void) => {
+        events[event] = handler
+      },
+    }) as unknown as ObscuraSession
+
+  it('subscribes to console + exception events and reads them back', async () => {
+    resetConsoleBuffer()
+    const events: Record<string, (payload: unknown) => void> = {}
+    const session = sessionStub(events)
+    expect(OBSCURA_SUPPORTED).toContain('bcdp_console')
+    const out = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(out.ok).toBe(true)
+    // Subscribing is what makes the next page error visible at all.
+    expect(typeof events['Runtime.consoleAPICalled']).toBe('function')
+    expect(typeof events['Runtime.exceptionThrown']).toBe('function')
+    expect(out.subscribed).toBe(true)
+
+    events['Runtime.consoleAPICalled']!({ type: 'error', args: [{ value: 'boom' }] })
+    const read = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(String(read.text)).toContain('[error] boom')
+    expect(read.count).toBe(1)
+  })
+
+  it('reports NOT subscribed instead of pretending, when the session cannot subscribe', async () => {
+    resetConsoleBuffer()
+    const session = {
+      endpoint: 'http://127.0.0.1:1',
+      ensureTarget: async () => ({ targetId: 't1', sessionId: 's1' }),
+      call: async () => ({}),
+    } as unknown as ObscuraSession
+    const out = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(out.ok).toBe(true)
+    expect(out.subscribed).toBe(false)
+    expect(String(out.text)).toBe('no console output captured')
   })
 })
 

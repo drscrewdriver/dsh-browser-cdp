@@ -64,7 +64,7 @@ describe("the HTTP surface survives a broken tool gate", () => {
   it("a failing webServer inject is a warning, not a mount failure", () => {
     const h = mountWithWeb({ toolInjection: "lazy" }, { failInject: true });
     expect(h.warns.some((w) => w.includes("webServer inject unavailable"))).toBe(true);
-    expect(h.registered.length).toBe(37);
+    expect(h.registered.length).toBe(38);
   });
 });
 

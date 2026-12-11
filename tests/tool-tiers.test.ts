@@ -36,7 +36,8 @@ describe("tier table coverage", () => {
     const listed = Object.values(TIER_MEMBERS).flat();
     // 双向对齐：源码里注册的每个名字都在表上，表上每个名字都还在源码里。
     expect(names.slice().sort()).toEqual(listed.slice().sort());
-    expect(names.length).toBe(37);
+    // 37 -> 38: bcdp_console joins the observe batch (R5).
+    expect(names.length).toBe(38);
     expect(unknownTieredTools(names)).toEqual([]);
   });
 
@@ -68,6 +69,8 @@ describe("tier table coverage", () => {
       "bcdp_screenshot", "bcdp_page_info", "bcdp_read_element", "bcdp_js", "bcdp_snapshot",
       // 1.21.0: the manual proxy probe is a diagnostic read, not an action.
       "bcdp_proxy",
+      // R5: reading the page's console is observation, not action.
+      "bcdp_console",
     ]);
     expect(TIER_MEMBERS.wait).toEqual([
       "bcdp_wait",

@@ -57,6 +57,8 @@ export function renderDocument(
   refs: SnapshotRef[],
   depth: number,
   seenDocs: Set<number>,
+  /** Render only this node's subtree (R4 modal scoping); defaults to 0. */
+  rootIndex?: number,
 ): void;
 
 export function accessibleName(doc: DecodedDocument, node: DecodedNode, role: string): string;
@@ -69,3 +71,6 @@ export function stableLocator(
 ): string | null;
 
 export function decodeDocument(document: unknown, strings: string[]): DecodedDocument;
+
+/** The topmost visible aria-modal dialog, or null (R4). */
+export function topmostModal(doc: DecodedDocument): DecodedNode | null;

@@ -415,6 +415,40 @@ function stableLocator(doc, node, role, name) {
   return null;
 }
 
+/**
+ * [local patch, see runtime/PATCHES.md] R4 — the topmost visible aria-modal.
+ *
+ * When a dialog is modal, everything behind it is inert: the page cannot be
+ * clicked there, so a snapshot that keeps numbering the background hands the
+ * model refs that look actionable and are not. Nothing in this file read
+ * aria-modal at all (findings F7).
+ *
+ * "Topmost" is DOM order, last wins — not z-index and not nesting depth. Those
+ * two are guesses about how a page was styled; document order is the one thing
+ * assistive technology and the page itself both agree on, and a modal opened
+ * later is appended later.
+ *
+ * Visible means it has a non-empty layout box, the same test the walk uses for
+ * every other node. An aria-modal dialog that is display:none is not on screen
+ * and must not scope anything.
+ */
+function topmostModal(doc) {
+  let found = null;
+  for (const node of doc.nodes) {
+    if (node.nodeType !== 1) continue;
+    const attrs = node.attributes || {};
+    if (attrs["aria-modal"] !== "true") continue;
+    const tag = node.tag;
+    const role = attrs.role || "";
+    if (tag !== "dialog" && tag !== "alertdialog" && role !== "dialog" && role !== "alertdialog") continue;
+    if (attrs["aria-hidden"] === "true") continue;
+    const box = node.bounds;
+    if (!box || !(box[2] > 0) || !(box[3] > 0)) continue;
+    found = node;
+  }
+  return found;
+}
+
 function intersectsViewport(bounds, viewport) {
   if (!bounds || !viewport) return true;
   const [x, y, width, height] = bounds;
@@ -426,7 +460,7 @@ function intersectsViewport(bounds, viewport) {
   );
 }
 
-function renderDocument(doc, documents, options, out, refs, depth, seenDocs) {
+function renderDocument(doc, documents, options, out, refs, depth, seenDocs, rootIndex) {
   const { viewport, includeActionMarks, includeStableLocator } = options;
   // [local patch, see runtime/PATCHES.md] R7 trimming. `maxDepth` is a hard
   // ceiling on how deep the rendered tree goes; `interactiveOnly === false`
@@ -446,6 +480,9 @@ function renderDocument(doc, documents, options, out, refs, depth, seenDocs) {
   stats.total = stats.total || 0;
   stats.emitted = stats.emitted || 0;
   stats.elementsTruncated = stats.elementsTruncated || false;
+  // R3: the rendered line per element, so a later snapshot can answer "did this
+  // one change" instead of only "did it appear or disappear".
+  if (!stats.lines) stats.lines = new Map();
 
   const emit = (indent, line) => out.push(`${"  ".repeat(indent)}${line}`);
 
@@ -570,7 +607,9 @@ function renderDocument(doc, documents, options, out, refs, depth, seenDocs) {
       const heading = node.tag.match(/^h([1-6])$/);
       const label = heading ? `heading${heading[1]}` : role;
       const suffix = marks.length ? ` [${marks.join(", ")}]` : "";
-      emit(indent, `${label}${name ? ` "${name}"` : ""}${suffix}`);
+      const rendered = `${label}${name ? ` "${name}"` : ""}${suffix}`;
+      emit(indent, rendered);
+      if (node.backendNodeId !== undefined) stats.lines.set(node.backendNodeId, rendered);
 
       // A name-from-content node has already printed its whole subtree as its
       // name; recursing would repeat it. Containers must never take this path —
@@ -585,7 +624,9 @@ function renderDocument(doc, documents, options, out, refs, depth, seenDocs) {
     for (const child of doc.children.get(index) || []) walk(child, nextIndent);
   };
 
-  walk(0, depth);
+  // A modal scopes the render to its own subtree (R4); everything else starts at
+  // the document root as before.
+  walk(rootIndex ?? 0, depth);
 }
 
 // [local patch, see runtime/PATCHES.md] Test seam only: the renderer is a pure
@@ -593,7 +634,7 @@ function renderDocument(doc, documents, options, out, refs, depth, seenDocs) {
 // CDP-bound API was exported. Exporting it changes no behaviour and lets
 // tests/ego-linux-snapshot.test.ts drive renderDocument against fixtures
 // instead of a live browser.
-export { renderDocument, accessibleName, stableLocator, decodeDocument };
+export { renderDocument, accessibleName, stableLocator, decodeDocument, topmostModal };
 
 export function createSnapshotApi(cdp, { listTabs }) {
   // Snapshot whatever page the harness is actually driving: observation and
@@ -636,9 +677,14 @@ export function createSnapshotApi(cdp, { listTabs }) {
 
       const out = [];
       const refs = [];
+      // R4: a modal scopes the view to itself. An explicit scope (anything but
+      // the default full_page) or an explicit root is the caller saying what
+      // they want, and is never overridden.
+      const explicitScope = options.scope !== undefined && options.scope !== "full_page";
+      const modal = explicitScope || options.root !== undefined ? null : topmostModal(documents[0]);
       // [local patch, see runtime/PATCHES.md] R7 trimming reaches the renderer
       // through these two options; `stats` is how the cut gets reported back.
-      const stats = { depthTruncated: false, elementsTruncated: false, total: 0, emitted: 0 };
+      const stats = { depthTruncated: false, elementsTruncated: false, total: 0, emitted: 0, lines: new Map() };
       renderDocument(
         documents[0],
         documents,
@@ -655,6 +701,9 @@ export function createSnapshotApi(cdp, { listTabs }) {
         refs,
         0,
         new Set([0]),
+        // The modal's own subtree only: everything outside it is inert, so
+        // numbering it would hand back refs that cannot be acted on.
+        modal === null ? undefined : modal.index,
       );
 
       // `truncated` is reported, never implied: an empty tail with no reason is
@@ -667,6 +716,7 @@ export function createSnapshotApi(cdp, { listTabs }) {
       return {
         content: out.join("\n"),
         refs,
+        lines: stats.lines,
         ...(truncatedReason
           ? { truncated: true, truncatedReason, total: stats.total, emitted: stats.emitted }
           : { total: stats.total }),

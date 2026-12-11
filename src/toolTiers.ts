@@ -69,6 +69,8 @@ const OBSERVE = [
   'bcdp_js',
   'bcdp_snapshot',
   'bcdp_proxy',
+  // R5: reading the page's console is observation, not action.
+  'bcdp_console',
 ] as const
 const WAIT = [
   'bcdp_wait',

@@ -54,7 +54,7 @@ import { kindSupportsTool } from './toolKinds.ts'
 import { anyUnlocked, createGateState, describeGate, gateAllows, hostSupportsWhen, pruneSessions, pulseSession, type GateAgent, type GatePolicy } from './toolGate.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
-import { mintSnapId, remember as rememberGeneration, isKnown as isKnownSnapId, previousGeneration } from './ref-generations.ts'
+import { mintSnapId, remember as rememberGeneration, isKnown as isKnownSnapId, previousGeneration, deltaBetween, renderDelta } from './ref-generations.ts'
 import { FAILURE_PROPS, normalizeFailure, withFailureProps } from './errors.ts'
 import {
   buildEventDownloadScript,
@@ -2489,6 +2489,11 @@ const commonOutputSchema = {
     truncated: { type: 'boolean' },
     truncatedReason: { type: 'string' },
     total: { type: 'integer' },
+    // R3: present only when sinceSnapId was passed. additionalProperties must be
+    // explicit — the host rejects an unqualified object schema (it degraded the
+    // whole tool surface to 3 tools, not just this field).
+    delta: { type: 'object', additionalProperties: true },
+    deltaMissing: { type: 'string' },
   },
 }
 
@@ -5577,22 +5582,42 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         interactive: { type: 'boolean', description: 'false also keeps visible/status text.' },
         // R2: declare which generation this read belongs to. Omitted = current.
         snapId: { type: 'string', description: 'Generation of the @N; omit = current.' },
+        // R3: re-sending an unchanged tree is the most expensive thing this tool
+        // does. With a previous snapId the reply collapses to what moved.
+        sinceSnapId: { type: 'string', description: 'Return only the delta against this snapshot.' },
       },
       afterExecute: (args, result) => {
         // R2: remember which backendNodeIds this snapshot produced, so a later
         // `@N` can be checked against the generation it claims to come from.
         // The snapId is minted in the page script and echoed back here; only
         // ids are stored (see src/ref-generations.ts).
-        const value = result as { ok?: unknown; snapId?: unknown; refs?: unknown } | null
+        const value = result as { ok?: unknown; snapId?: unknown; refs?: unknown; lines?: unknown } | null
         if (!value || value.ok === false) return
         const snapId = typeof value.snapId === 'string' ? value.snapId : ''
         if (snapId === '') return
         const ids = Array.isArray(value.refs) ? (value.refs as unknown[]).filter((id): id is number => typeof id === 'number') : []
-        rememberGeneration(snapId, ids)
+        const linePairs = Array.isArray(value.lines) ? (value.lines as unknown[]) : []
+        const lines = new Map<number, string>()
+        for (const pair of linePairs) {
+          if (Array.isArray(pair) && typeof pair[0] === 'number' && typeof pair[1] === 'string') lines.set(pair[0], pair[1])
+        }
+        const generation = rememberGeneration(snapId, ids, lines)
         // The id list has served its purpose; keeping it in the payload would
         // cost the model a thousand numbers it never reads.
         ;(value as Record<string, unknown>).refCount = ids.length
         delete value.refs
+        delete value.lines
+        // R3: when the caller asked for a delta, the full tree never reaches it.
+        const sinceSnapId = str((args as { sinceSnapId?: unknown }).sinceSnapId, '').trim()
+        if (sinceSnapId !== '') {
+          const delta = deltaBetween(sinceSnapId, generation)
+          if (delta === null) {
+            ;(value as Record<string, unknown>).deltaMissing = sinceSnapId
+            return
+          }
+          ;(value as Record<string, unknown>).delta = delta
+          ;(value as Record<string, unknown>).text = renderDelta(delta)
+        }
       },
       buildScript: (args) => {
         const scope = str(args.scope, '')
@@ -5683,6 +5708,38 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           `      ...(typeof s.total === 'number' ? { total: s.total } : {}) }))\n`
         )
       },
+    }),
+  )
+  reg(
+    t({
+      name: 'bcdp_console',
+      description:
+        "Read the page's console output and uncaught exceptions (ring buffer, 200 entries). op=drain (default) reads and clears; op=peek does not clear. Obscura only: it holds a live CDP session. Elsewhere the call refuses rather than returning an empty log.",
+      parameters: {
+        op: { type: 'string', description: 'drain (default) | peek.' },
+        space: spaceParam,
+      },
+      // R5: honest refusal. The ego/tabbit runtimes are one-shot subprocesses,
+      // so an event subscription cannot outlive the call that made it. Claiming
+      // otherwise would answer "no console output" for a page that threw - the
+      // most misleading thing this tool could say.
+      hostExecute: async (args, exec) => {
+        const effLink = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+        const owner = runtimeOfLink(effLink?.link)
+        if (owner?.exec) return undefined // obscura answers it in its own executor
+        return {
+          ok: false,
+          code: 'BACKEND_UNSUPPORTED',
+          retry: 'never',
+          actionSent: false,
+          text:
+            'bcdp_console needs a persistent CDP session to subscribe to Runtime.consoleAPICalled / Runtime.exceptionThrown, and this channel starts a fresh one-shot runtime per call - the subscription would end before any event arrived. It is supported on the obscura channel.',
+          hint:
+            'Capture it yourself: bcdp_js with window.__err = []; window.addEventListener("error", e => window.__err.push(String(e.message))); window.addEventListener("unhandledrejection", e => window.__err.push(String(e.reason))); BEFORE the action, then read window.__err after it.',
+        }
+      },
+      buildScript: () =>
+        `console.log('${SENTINEL}' + JSON.stringify({ ok: false, code: 'BACKEND_UNSUPPORTED', reason: 'bcdp_console is answered on the host; this script should never run' }))\n`,
     }),
   )
   reg(

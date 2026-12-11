@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 // The ego-linux renderer is a vendored .mjs module (see runtime/PATCHES.md).
 // vitest loads it directly; the exports below are a test seam added alongside
 // renderDocument, which is otherwise only reachable through a live CDP session.
-import { renderDocument, stableLocator } from "../runtime/ego-linux/src/snapshot.mjs";
+import { renderDocument, stableLocator, topmostModal } from "../runtime/ego-linux/src/snapshot.mjs";
 import type { DecodedDocument, RenderOptions, SnapshotRef } from "../runtime/ego-linux/src/snapshot.mjs";
 
 // ── fixture ────────────────────────────────────────────────────────────────
@@ -238,6 +238,53 @@ describe("ego-linux snapshot — unnamed controls (R1)", () => {
     const wide = render(specs, { interactiveOnly: false });
     expect(lean.text).not.toMatch(/^\s*status$/m);
     expect(wide.text).toMatch(/^\s*status$/m);
+  });
+
+  // ── R4: aria-modal scoping ──────────────────────────────────────────────
+  // Everything behind a modal is inert: the page cannot be clicked there. A
+  // snapshot that keeps numbering the background hands the model refs that look
+  // actionable and are not (findings F7 — nothing read aria-modal at all).
+
+  it("finds the topmost visible aria-modal dialog", () => {
+    const doc = decode(
+      body([
+        { parent: 0, tag: "div", backendNodeId: 2 },
+        { parent: 1, tag: "dialog", backendNodeId: 3, attributes: { "aria-modal": "true" } },
+        { parent: 0, tag: "div", backendNodeId: 4 },
+        { parent: 3, tag: "dialog", backendNodeId: 5, attributes: { "aria-modal": "true" } },
+      ]),
+    );
+    // DOM order, last wins — not z-index and not nesting depth.
+    expect(topmostModal(doc)?.backendNodeId).toBe(5);
+  });
+
+  it("ignores a hidden or non-dialog aria-modal", () => {
+    const doc = decode(
+      body([
+        { parent: 0, tag: "dialog", backendNodeId: 2, attributes: { "aria-modal": "true" }, bounds: [0, 0, 0, 0] },
+        { parent: 0, tag: "div", backendNodeId: 3, attributes: { "aria-modal": "true" } },
+      ]),
+    );
+    expect(topmostModal(doc)).toBeNull();
+  });
+
+  it("scoping to the modal hides the nodes behind it", () => {
+    const specs = body([
+      { parent: 0, tag: "main", backendNodeId: 2 },
+      { parent: 1, tag: "button", backendNodeId: 3, attributes: { "data-testid": "behind" } },
+      { parent: 0, tag: "dialog", backendNodeId: 4, attributes: { "aria-modal": "true" } },
+      { parent: 3, tag: "button", backendNodeId: 5, attributes: { "data-testid": "inside" } },
+    ]);
+    const doc = decode(specs);
+    const modal = topmostModal(doc)!;
+    const out: string[] = [];
+    const refs: SnapshotRef[] = [];
+    renderDocument(doc, [doc], { viewport: null }, out, refs, 0, new Set([0]), modal.index);
+    const text = out.join("\n");
+    expect(text).toContain("ref=5");
+    // The background button is inert while the modal is up: numbering it would
+    // hand back a ref that cannot be clicked.
+    expect(text).not.toContain("ref=3");
   });
 
   it("a button with an accessible name is named and located by role", () => {

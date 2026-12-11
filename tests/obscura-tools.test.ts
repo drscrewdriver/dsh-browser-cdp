@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { OBSCURA_SUPPORTED as KIND_SUPPORTED } from '../src/toolKinds.ts'
-import { OBSCURA_SUPPORTED, OBSCURA_UNSUPPORTED_REASONS, executeObscuraTool, parseKeyCombo } from '../src/obscura/tools.ts'
+import { OBSCURA_SUPPORTED, OBSCURA_UNSUPPORTED_REASONS, executeObscuraTool, parseKeyCombo, coveredFailure } from '../src/obscura/tools.ts'
 import { CAPTURE_DEADLINE_MS } from '../src/cdp/page.ts'
 import type { ObscuraSession } from '../src/obscura/session.ts'
 
@@ -59,6 +59,46 @@ describe('obscura refusals', () => {
     const out = await executeObscuraTool(deadSession, 'bcdp_unheard_of', {})
     expect(out.ok).toBe(false)
     expect(String(out.text)).toContain('not available on the obscura backend')
+  })
+})
+
+/**
+ * R6 — a click whose point belongs to another element must FAIL.
+ *
+ * It used to return ok:true with a `covered: true` field: the events went out
+ * anyway and the caller was told, somewhere nobody reads, that the point was
+ * someone else's. On a page with a login mask that produced 41 clicks which all
+ * reported success and all did nothing — the most expensive kind of failure,
+ * because the agent then reasons from a state change that never happened.
+ */
+describe('obscura covered click (R6)', () => {
+  it('proceeds when the point resolves to the element the selector named', () => {
+    expect(
+      coveredFailure({ selector: '#save', expectedBackendNodeId: 21, underPoint: { ok: true, backendNodeId: 21 }, point: { x: 5, y: 6 } }),
+    ).toBeNull()
+  })
+
+  it('fails closed when another element owns the point', () => {
+    const failure = coveredFailure({
+      selector: '#save',
+      expectedBackendNodeId: 21,
+      underPoint: { ok: true, backendNodeId: 6 },
+      point: { x: 5, y: 6 },
+    })
+    expect(failure).toMatchObject({ ok: false, code: 'COVERED', retry: 'reobserve', actionSent: false })
+    // Both ids in the message: "covered" alone does not tell the model what to
+    // dismiss or what it actually hit.
+    expect(String(failure!.text)).toContain('6')
+    expect(String(failure!.text)).toContain('21')
+    expect(String(failure!.text)).toContain('No input was dispatched')
+  })
+
+  it('does not refuse when the hit test itself could not answer', () => {
+    // An unanswerable probe is not evidence of occlusion — same rule the
+    // occlusion policy already applies to an empty hit stack.
+    expect(
+      coveredFailure({ selector: '#save', expectedBackendNodeId: 21, underPoint: { ok: false }, point: { x: 5, y: 6 } }),
+    ).toBeNull()
   })
 })
 

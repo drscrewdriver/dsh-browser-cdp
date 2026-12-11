@@ -189,6 +189,40 @@ async function navigate(session: ObscuraSession, url: string, timeoutMs: number)
   return { targetId, url: identity.url === '' ? url : identity.url, title: identity.title }
 }
 
+/**
+ * R6 decision, extracted so it can be asserted without a live session: given the
+ * element the selector resolved to and the element actually under the click
+ * point, is this a covered target? `null` = proceed.
+ *
+ * Kept pure and exported on purpose — the interesting part of "covered must
+ * fail" is the decision, and a decision that can only be tested by driving a
+ * real browser is a decision that stops being tested.
+ */
+export function coveredFailure(input: {
+  selector: string
+  expectedBackendNodeId: number
+  underPoint: { ok: boolean; backendNodeId?: number }
+  point: { x: number; y: number }
+}): Payload | null {
+  const { selector, expectedBackendNodeId, underPoint, point } = input
+  if (!underPoint.ok) return null
+  if (underPoint.backendNodeId === expectedBackendNodeId) return null
+  return {
+    ok: false,
+    code: 'COVERED',
+    retry: 'reobserve',
+    actionSent: false,
+    selector,
+    expectedBackendNodeId,
+    underPointBackendNodeId: underPoint.backendNodeId,
+    text:
+      `click target is covered: the point (${point.x}, ${point.y}) belongs to element ${underPoint.backendNodeId}, ` +
+      `not element ${expectedBackendNodeId} which this selector resolved to. No input was dispatched. ` +
+      'An overlay, a modal or a sticky header is in the way - dismiss it, or target what is actually on top.',
+    hint: 'Find and close the overlay first (bcdp_snapshot shows it), then click again.',
+  }
+}
+
 async function clickSelector(session: ObscuraSession, sessionId: string, selector: string): Promise<Payload> {
   const centre = await centreOf(session, sessionId, selector)
   // The hit test runs BEFORE the click, not after it.
@@ -199,6 +233,23 @@ async function clickSelector(session: ObscuraSession, sessionId: string, selecto
   // the expected 21" on a click that had in fact worked). So the pre-check
   // answers "what is under this point now" and the post-check answers nothing.
   const before = await nodeAtPoint(pageCall(session), sessionId, centre.x, centre.y)
+  // R6 - a covered target FAILS, it does not "succeed with a field".
+  //
+  // `covered` used to be a boolean in an ok:true payload: the click went out
+  // anyway and the caller was told, in a field nobody reads, that the point
+  // belonged to another element. A click that lands on an overlay is worse than
+  // a click that fails, because the agent then reasons from a state change that
+  // never happened - measured on a page with a login mask, 41 clicks silently
+  // did nothing while every call reported ok.
+  //
+  // Only the obscura path enables this: ego goes through Playwright, whose
+  // actionability check already waits for and reports interception, and tabbit
+  // clicks through page.locator().click(), which does the same. Guarding those
+  // again here would refuse clicks their own runtimes have already cleared.
+  // (findings F6: the three channels disagreed; this makes the one channel that
+  // CAN answer the question answer it honestly.)
+  const covered = coveredFailure({ selector, expectedBackendNodeId: centre.backendNodeId, underPoint: before, point: centre })
+  if (covered) return covered
   const clicked = await clickAt(pageCall(session), sessionId, { point: { x: centre.x, y: centre.y } })
   if (!clicked.ok) return { ok: false, text: `click failed: ${clicked.message}` }
   return {
@@ -206,7 +257,7 @@ async function clickSelector(session: ObscuraSession, sessionId: string, selecto
     selector,
     point: clicked.point,
     expectedBackendNodeId: centre.backendNodeId,
-    ...(before.ok ? { underPointBackendNodeId: before.backendNodeId, covered: before.backendNodeId !== centre.backendNodeId } : {}),
+    ...(before.ok ? { underPointBackendNodeId: before.backendNodeId } : {}),
   }
 }
 

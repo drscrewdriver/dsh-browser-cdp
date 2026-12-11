@@ -73,7 +73,13 @@ describe("schema budget (the ≤+15% gate from the plan)", () => {
   // （≈ +155）+ savePath 描述改为「直取必填」（≈ +13）。这不是「顺手加一句」：
   // 模型看不到 linkSelector / url 就会继续用 triggerSelector 等一个永不发生的下载事件
   // —— 正是 issue #35 的 100 步猜测。抬到「实测 + 约 0.35% 余量」。
-  const CEILING = 26_800;
+  // R7（读面裁剪）**故意**再上调一次，差额同样有账：26,707 → 26,977（+270）。
+  // 差额 = bcdp_snapshot 新增 3 个参数 depth / maxElements / interactive
+  // （名字 + 类型 + 一句话描述 + JSON 开销，每个 ≈ +90），描述已压到一句话。
+  // 这不是「顺手加一句」：没有这三个参数，模型在深页上只能整棵照单全收，或
+  // 反复 bcdp_read_element 逐元素取文本 —— 后者一次往返就比这 270 字符贵。
+  // 抬到「实测 + 约 1.2% 余量」，后续再加描述仍然会撞天花板。
+  const CEILING = 27_300;
   const schemaChars = (t: any) =>
     String(t?.description ?? "").length + JSON.stringify(t?.parameters ?? {}).length;
 

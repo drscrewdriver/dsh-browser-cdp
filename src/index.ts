@@ -5511,7 +5511,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_snapshot',
       description:
-        'Read the page as text: the semantic tree annotated with [ref=N, loc=...] selectors usable by bcdp_click / bcdp_fill. Prefer `loc=` over `@N` across calls: locs are stable, refs renumber each snapshot.',
+        'Read the page as text: the semantic tree annotated with [ref=N, loc=...] selectors usable by bcdp_click / bcdp_fill. Prefer `loc=` over `@N` across calls: locs are stable, refs renumber each snapshot. Controls with no accessible name carry hint="icon:…|img:…|data-testid:…|in:<row text>" — read it to tell two icon buttons apart, not as a name. Trim with depth / maxElements / interactive; every cut is reported via truncated + total.',
       parameters: {
         space: spaceParam,
         scope: {
@@ -5528,6 +5528,12 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           type: 'integer',
           description: 'tabbit only: char budget 256..20000.',
         },
+        // R7: the tree had one shape - everything in scope, up to a hard-coded
+        // 200 elements. A model reading a deep page pays for structure it did
+        // not ask for, and had no way to ask for less.
+        depth: { type: 'integer', description: '1..20: stop below this indent (truncated: depth).' },
+        maxElements: { type: 'integer', description: '1..1000 (default 200); total counts all.' },
+        interactive: { type: 'boolean', description: 'false also keeps visible/status text.' },
       },
       buildScript: (args) => {
         const scope = str(args.scope, '')
@@ -5539,7 +5545,17 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         // every call AND whose refMap is reset by the one-shot subprocess each
         // bcdp_* spawn pays into — a loc is stable ACROSS calls, so cross-call
         // targeting should prefer it. See README "稳定定位 (loc vs ref)".
-        const SNAP_OPTS = 'includeStableLocator: true'
+        // R7: depth and interactive ride along with the locator flag so the
+        // renderer can trim the tree instead of the host trimming the string.
+        // Both are omitted when unset, keeping the default call byte-identical.
+        const depth = Math.trunc(num(args.depth, 0))
+        const interactive = args.interactive === undefined ? undefined : bool(args.interactive, true)
+        const maxElements = Math.trunc(num(args.maxElements, 0))
+        const trimOpts =
+          (depth > 0 ? `, depth: ${depth}` : '') +
+          (maxElements > 0 ? `, maxElements: ${maxElements}` : '') +
+          (interactive === false ? ', interactive: false' : '')
+        const SNAP_OPTS = `includeStableLocator: true${trimOpts}`
         // subtree mode: resolve the caller's root against a FRESH full snapshot,
         // because the SDK demands a numeric backendNodeId. The root may be a ref
         // (@N) OR a stable loc (`loc=css:…` / `loc=role:…` / `loc:href:…`) — loc
@@ -5571,7 +5587,10 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
             `else { const sub = await page.snapshotRaw({ scope: 'subtree', root: __bn, ${SNAP_OPTS} }); const stext = sub.content ?? '';\n` +
             `console.log('${SENTINEL}' + JSON.stringify(stext === ''\n` +
             `  ? { ok: false, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, reason: 'subtree capture came back empty' }\n` +
-            `  : { ok: true, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, tries })) }\n`
+            `  : { ok: true, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, tries,` +
+            `      truncated: sub.truncated === true,` +
+            `      ...(sub.truncatedReason ? { truncatedReason: sub.truncatedReason } : {}),` +
+            `      ...(typeof sub.total === 'number' ? { total: sub.total } : {}) })) }\n`
           )
         }
         const call =
@@ -5591,7 +5610,12 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           // callers never mistake a dead capture for a legitimate blank page.
           `console.log('${SENTINEL}' + JSON.stringify(text === ''\n` +
           `  ? { ok: false, text, tries, reason: 'snapshot returned no content after retries (page may be blank, still loading, or the browser dropped)' }\n` +
-          `  : { ok: true, text, tries }))\n`
+          // R7: truncation is reported, never implied. `total` is the real
+          // element count, so "I saw 5 of 900" is distinguishable from a page
+          // that genuinely has 5.
+          `  : { ok: true, text, tries, truncated: s.truncated === true,` +
+          `      ...(s.truncatedReason ? { truncatedReason: s.truncatedReason } : {}),` +
+          `      ...(typeof s.total === 'number' ? { total: s.total } : {}) }))\n`
         )
       },
     }),

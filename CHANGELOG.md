@@ -1,3 +1,26 @@
+## Unreleased
+
+**吸收 agent-browser 的读面与失败语义（R1–R7）：无名控件有名字、陈旧 ref 会失败、快照可裁剪可求差、modal 会收敛、console 能读。**
+
+七项逐条（括号内是新增失败码 / 参数）：
+
+- **R1 无名控件 hint**（新字段 `hint`，无新参数）：accessible name 为空的**交互控件**此前既无 name 也无 `loc=`，只剩每次快照重编号的 `@N`。现在补 `hint="icon:…; img:…; data-testid|name|id:…; in:<最近 tr/li/article 文本>"`（`; ` 连接、缺项跳过、总长 ≤80 字带 `…`）。数据全在已解码 DOM 里，零额外 CDP 往返。**hint 不是 accessible name**，不参与匹配。ego-linux 侧改 vendored `snapshot.mjs`，ego-cli/tabbit 兜底侧改 `COLLECT_FN_SOURCE`（无名节点不再被丢弃——"a report of unnamed buttons helps nobody" 只对"只有 name 的报告"成立），`hint` 经 `parseAxSentinel → AxNode.hint → TabReportElement.hint` 全线打通。
+- **R1 附带**：`stableLocator()` 不再把自动生成的 id（`el-12` / `node_42`）写成 `css:#el-12`——它看着稳定、每次渲染都变，比没有 loc 更糟。
+- **R2 陈旧 ref fail-closed**（新失败码 `STALE_REF`，`retry:reobserve`，`actionSent:false`；新参数 `snapId` 出现在 `bcdp_snapshot` / `bcdp_click` / `bcdp_fill` / `bcdp_check` / `bcdp_select`）：每次 `bcdp_*` 都是新子进程、新 refMap，所以旧快照的 `@N` **不是未命中，而是命中另一个元素**——点到别处比失败贵，因为之后所有推理都建在假前提上。宿主侧维护两代世代表（`src/ref-generations.ts`，指纹复用 `anchorFor` 的 `sb-<16hex>`）；`bcdp_snapshot` 现在返回 `snapId` 与 `refCount`（此前 `s.refs` 被整体丢弃，宿主根本不知道任何一次快照产出了哪些 `backendNodeId`）；四个变更工具在 `hostExecute` 里前置校验，过期即返回 `STALE_REF` 且**不生成任何 page 调用**。容量 2 而非 1：`快照→动作→快照→动作` 是最常见的循环。
+- **R3 delta 快照**（新参数 `sinceSnapId`；返回 `delta`）：返回 `+added / -removed / ~changed / unchanged`，全无变化时回 `no changes since <snapId>`。`changed` 是**行内容比对**而不是 id 比对——保住了 backendNodeId 但文本/勾选态变了的元素，正是读者要看的那个。未知世代回 `deltaMissing`。
+- **R4 aria-modal 作用域**（无新参数）：存在可见 `aria-modal="true"` 的 `dialog`/`alertdialog` 时，无显式 `scope`/`root` 的快照只呈现该 modal 的子树。全仓此前 `grep aria-modal` 零命中——modal 打开时背景整棵树照旧编号，模型可能点到被遮住的元素。最上层按 **DOM 顺序后者优先**（不按 z-index / 嵌套深度：那是关于样式的猜测，文档顺序才是页面与辅助技术都认的事实）；显式 scope/root 一律优先。
+- **R5 console 可观测**（新工具 `bcdp_console`，属 observe 批，工具数 37→38；`op=drain|peek`）：200 条环形缓冲、单条 ≤500 字。obscura 通道在**首次调用**时 `Runtime.enable` 并订阅 `Runtime.consoleAPICalled` / `Runtime.exceptionThrown`，用完**不** disable（CDP 是推送事件，只在被问到时才开始听的工具永远只能答"没听到"）；ego/tabbit 是逐调用的一次性子进程，订阅活不过本次调用，因此**明确报 `BACKEND_UNSUPPORTED`（`retry:never`）并给 `bcdp_js` 兜底配方**，不假装支持。
+- **R6 covered 必须失败**（新失败码 `COVERED`，`retry:reobserve`，`actionSent:false`）：`covered` 此前是 `ok:true` 里的一个布尔字段——事件照发，调用方只在没人读的字段里被告知"点是别人的"。实测登录遮罩页上 41 次点击全部报 ok、全部没生效。obscura 的 `clickSelector` 现在在派发**之前**判命中，命中他人即失败并同时点名期望元素与实际元素。仅 obscura 路径启用：ego 走 Playwright 的 actionability、tabbit 走 `page.locator().click()`，两者运行时自带拦截判定，重复加闸会拒掉它们已经放行的点击。
+- **R7 裁剪粒度**（新参数 `depth` / `maxElements` / `interactive`；返回 `truncated` / `truncatedReason` / `total`）：`depth` 1..20 停止下钻；`maxElements` 1..1000（默认 200）——截断**永远上报**且 `total` 计真实总数；`interactive:false` 额外保留可见文本与状态文本。此前树只有一种形状（全量 + 写死在另一条读路径上的 200 上限）。
+
+**量化**（同一 fixture，改动前 → 后）：常规页（1 个无名控件）954 → 1047 B（+9.7%）；30 行 icon-only 行操作表格 4439 → 8169 B（+84%），`maxElements:5` 收到 1646 B、`depth:2` 收到 725 B。曾试过为无名节点派生上下文 loc，因重复 `in:` 段把快照翻到 +172.8% 而**撤除**——loc 只在短且稳定时（testid/id/data-test）才值得它的字节。
+
+**Schema 预算**：`tests/ego-surface.test.ts` 的 ceiling 26,800 → 28,400，三次上调均在天花板旁逐笔记账（R7 +270、R2 +557、R5 +577）。
+
+**vendored 改动台账**：`runtime/PATCHES.md` 新增 5 行（hintFor 系列 / stableLocator / maxDepth+maxElements+interactive / 测试缝导出 / `snapshot.d.mts` 类型声明）。
+
+**测试**：新增 `tests/ego-linux-snapshot.test.ts`（15 例，该渲染器此前**零覆盖且不可 import**）、`tests/ref-generations.test.ts`（6 例）、`tests/stale-ref.test.ts`（6 例）、`tests/ref-delta.test.ts`（6 例）、`tests/console-buffer.test.ts`（6 例）；`tests/obscura-tools.test.ts` 增至 22 例、`tests/failure-contract.test.ts` 增至 34 例。每项都做了回退即红验证（hintFor 停用 → 6/12 红；stale gate 恒放行 → 2/6 红）。
+
 ## 1.28.0 (2026-12-09)
 
 **修复 issue #35：`bcdp_download` 支持登录态直取内嵌资源，且保存失败不再被吞成 `ok:true, path:null`。**

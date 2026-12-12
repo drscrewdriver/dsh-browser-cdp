@@ -62,6 +62,21 @@ describe('parseAxSentinel', () => {
       { role: '', name: 'y' },
     ])
   })
+  // R1: an unnamed control used to be dropped here — "a report of unnamed
+  // buttons helps nobody". It now survives, carrying the hint the collector
+  // derived in the page, because dropping it removed the only way to reach half
+  // the actions in a modern admin UI.
+  it('keeps an unnamed node when the collector found a hint for it', () => {
+    const out = `${AX_SENTINEL}{"ok":true,"nodes":[` +
+      `{"role":"button","name":"","hint":"icon:trash"},` +
+      `{"role":"button","name":"","hint":""},` +
+      `{"role":"link","name":"Home"}]}`
+    expect(parseAxSentinel(out)?.nodes).toEqual([
+      { role: 'button', name: '', hint: 'icon:trash' },
+      { role: 'link', name: 'Home' },
+    ])
+  })
+
   it('surfaces an ok:false line with its error', () => {
     const parsed = parseAxSentinel(`${AX_SENTINEL}{"ok":false,"error":"boom"}`)
     expect(parsed?.ok).toBe(false)
@@ -119,6 +134,16 @@ describe('composeFallbackReport', () => {
     const report = composeFallbackReport(many)
     expect(report.elements).toHaveLength(1)
     expect(report.truncated).toBe(true)
+  })
+
+  it('numbers an unnamed control and carries its hint into the report', () => {
+    const report = composeFallbackReport({
+      ...base,
+      snapshot: { ...base.snapshot, nodes: [{ role: 'button', name: '', hint: 'icon:trash' }] },
+    })
+    expect(report.elements).toHaveLength(1)
+    expect(report.elements[0]!.name).toBe('')
+    expect(report.elements[0]!.hint).toBe('icon:trash')
   })
 
   it('carries a degraded marker for a route that could not read the DOM', () => {

@@ -54,6 +54,7 @@ import { kindSupportsTool } from './toolKinds.ts'
 import { anyUnlocked, createGateState, describeGate, gateAllows, hostSupportsWhen, pruneSessions, pulseSession, type GateAgent, type GatePolicy } from './toolGate.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
+import { mintSnapId, remember as rememberGeneration, isKnown as isKnownSnapId, previousGeneration, deltaBetween, renderDelta } from './ref-generations.ts'
 import { FAILURE_PROPS, normalizeFailure, withFailureProps } from './errors.ts'
 import {
   buildEventDownloadScript,
@@ -82,6 +83,7 @@ import {
   EGO_CLI_KIND,
   LP_KIND,
   TABBIT_CLI_KIND,
+  probeEndpoint,
 } from './cdp-targets.ts'
 import { createSubprocessCliIo, mergeCliOutput, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
 import {
@@ -2479,6 +2481,20 @@ const commonOutputSchema = {
   additionalProperties: true,
   properties: {
     ok: { type: 'boolean', required: true },
+    // R2/R7 business fields. Declared here because issue #30 established the
+    // rule the hard way: withFailureProps only backfills the four failure
+    // fields, so any business field a tool returns has to exist in the schema
+    // or the host rejects the very result that explains what happened.
+    snapId: { type: 'string' },
+    refCount: { type: 'integer' },
+    truncated: { type: 'boolean' },
+    truncatedReason: { type: 'string' },
+    total: { type: 'integer' },
+    // R3: present only when sinceSnapId was passed. additionalProperties must be
+    // explicit — the host rejects an unqualified object schema (it degraded the
+    // whole tool surface to 3 tools, not just this field).
+    delta: { type: 'object', additionalProperties: true },
+    deltaMissing: { type: 'string' },
   },
 }
 
@@ -3160,8 +3176,24 @@ async function ensureManagedBrowser(
   if (!options.force && (localBrowserPower === 'off' || cfg.localLaunchPolicy === 'manual')) {
     return { ok: false, message: notStartedMessage(cfg.localLaunchPolicy, localBrowserPower) }
   }
-  const { localBrowserInfo } = await import('./cdp/launcher.ts')
-  if (localBrowserInfo() !== null) return { ok: true }
+  const { localBrowserInfo, localBrowserRecord } = await import('./cdp/launcher.ts')
+  // A record whose pid is still alive is NOT enough to skip the launch path.
+  //
+  // `localBrowserInfo()` only checks `isAlive(pid)`; it never probes the port.
+  // A launcher record from an earlier session can name a pid that has since
+  // been recycled by an unrelated process, and the early return then reports
+  // "already running" for a browser that is not listening at all — which is
+  // exactly how the tools ended up driving a DIFFERENT Chrome than the panel
+  // (measured: launcher.json pid gone + port refused while browser.json pid
+  // answered on another port). Probing here costs one HTTP request and makes
+  // the reuse claim true.
+  if (localBrowserInfo() !== null) {
+    const record = localBrowserRecord()
+    const endpoint = record?.endpoint ?? ''
+    const alive = endpoint !== '' && (await probeEndpoint(endpoint, { timeoutMs: Math.min(2_000, cfg.cdpProbeTimeoutMs) })).ok
+    if (alive) return { ok: true }
+    ctx.logger?.info?.('dsh-browser-cdp: launcher record is stale (pid alive, endpoint silent); relaunching instead of reusing it')
+  }
   const attach = await refreshAttach({
     targets: cfg.links,
     activeTargetId: cfg.activeTargetId,
@@ -5400,6 +5432,37 @@ function registerLoginImport(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     } as unknown as DefineToolOpts),
   )
 }
+/**
+ * R2 — refuse a `@N` that claims to come from a generation we no longer hold.
+ *
+ * Nothing used to enforce the "prefer loc= over @N" advice: each bcdp_* call is
+ * a fresh subprocess with a fresh ref map, so an `@N` from an older snapshot
+ * did not miss — it resolved to whatever element holds that number NOW, and the
+ * click landed on the wrong control. A silent wrong-target action is more
+ * expensive than a failure, because everything after it is reasoning built on a
+ * false premise.
+ *
+ * Returns a failure payload to return INSTEAD of running the script, or null to
+ * proceed. Only the ref form is checked: a `loc=` / CSS / xpath selector is
+ * resolved against the live page and cannot be stale.
+ */
+export function staleRefFailure(args: Record<string, unknown>): Record<string, unknown> | null {
+  const snapId = str(args.snapId, '').trim()
+  if (snapId === '') return null // no generation declared = current, which is what @N means anyway
+  const selector = str(args.selector, '').trim()
+  const isRef = /^@\d+$/.test(selector) || /^ref=\d+$/.test(selector)
+  if (!isRef) return null
+  if (isKnownSnapId(snapId)) return null
+  return {
+    ok: false,
+    code: 'STALE_REF',
+    retry: 'reobserve',
+    actionSent: false,
+    text: `${selector} comes from snapId "${snapId}", which is no longer one of the last two snapshots. Refs renumber on every snapshot, so that number now belongs to a different element — acting on it would click the wrong thing. Take a fresh bcdp_snapshot and use its refs, or use the loc= from the snapshot you already have (locs are stable across calls).`,
+    hint: 'bcdp_snapshot returns snapId; pass the CURRENT one, or omit snapId and re-observe.',
+  }
+}
+
 /** The structured action tools that drive `ego-browser nodejs`. */
 function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: ToolHandle) => void): void {
   const t = (opts: EgoToolOptions): ToolHandle => defineEgoTool(ctx, cfg, {
@@ -5511,7 +5574,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_snapshot',
       description:
-        'Read the page as text: the semantic tree annotated with [ref=N, loc=...] selectors usable by bcdp_click / bcdp_fill. Prefer `loc=` over `@N` across calls: locs are stable, refs renumber each snapshot.',
+        'Read the page as text: the semantic tree annotated with [ref=N, loc=...] selectors usable by bcdp_click / bcdp_fill. Prefer `loc=` over `@N` across calls: locs are stable, refs renumber each snapshot. Unnamed controls carry hint="icon:…|img:…|data-testid:…|in:<row>" (a lead, not a name). Trim with depth/maxElements/interactive; cuts report truncated + total.',
       parameters: {
         space: spaceParam,
         scope: {
@@ -5528,6 +5591,50 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           type: 'integer',
           description: 'tabbit only: char budget 256..20000.',
         },
+        // R7: the tree had one shape - everything in scope, up to a hard-coded
+        // 200 elements. A model reading a deep page pays for structure it did
+        // not ask for, and had no way to ask for less.
+        depth: { type: 'integer', description: '1..20: stop below this indent (truncated: depth).' },
+        maxElements: { type: 'integer', description: '1..1000 (default 200); total counts all.' },
+        interactive: { type: 'boolean', description: 'false also keeps visible/status text.' },
+        // R2: declare which generation this read belongs to. Omitted = current.
+        snapId: { type: 'string', description: 'Generation of the @N; omit = current.' },
+        // R3: re-sending an unchanged tree is the most expensive thing this tool
+        // does. With a previous snapId the reply collapses to what moved.
+        sinceSnapId: { type: 'string', description: 'Return only the delta against this snapshot.' },
+      },
+      afterExecute: (args, result) => {
+        // R2: remember which backendNodeIds this snapshot produced, so a later
+        // `@N` can be checked against the generation it claims to come from.
+        // The snapId is minted in the page script and echoed back here; only
+        // ids are stored (see src/ref-generations.ts).
+        const value = result as { ok?: unknown; snapId?: unknown; refs?: unknown; lines?: unknown } | null
+        if (!value || value.ok === false) return
+        const snapId = typeof value.snapId === 'string' ? value.snapId : ''
+        if (snapId === '') return
+        const ids = Array.isArray(value.refs) ? (value.refs as unknown[]).filter((id): id is number => typeof id === 'number') : []
+        const linePairs = Array.isArray(value.lines) ? (value.lines as unknown[]) : []
+        const lines = new Map<number, string>()
+        for (const pair of linePairs) {
+          if (Array.isArray(pair) && typeof pair[0] === 'number' && typeof pair[1] === 'string') lines.set(pair[0], pair[1])
+        }
+        const generation = rememberGeneration(snapId, ids, lines)
+        // The id list has served its purpose; keeping it in the payload would
+        // cost the model a thousand numbers it never reads.
+        ;(value as Record<string, unknown>).refCount = ids.length
+        delete value.refs
+        delete value.lines
+        // R3: when the caller asked for a delta, the full tree never reaches it.
+        const sinceSnapId = str((args as { sinceSnapId?: unknown }).sinceSnapId, '').trim()
+        if (sinceSnapId !== '') {
+          const delta = deltaBetween(sinceSnapId, generation)
+          if (delta === null) {
+            ;(value as Record<string, unknown>).deltaMissing = sinceSnapId
+            return
+          }
+          ;(value as Record<string, unknown>).delta = delta
+          ;(value as Record<string, unknown>).text = renderDelta(delta)
+        }
       },
       buildScript: (args) => {
         const scope = str(args.scope, '')
@@ -5539,7 +5646,17 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         // every call AND whose refMap is reset by the one-shot subprocess each
         // bcdp_* spawn pays into — a loc is stable ACROSS calls, so cross-call
         // targeting should prefer it. See README "稳定定位 (loc vs ref)".
-        const SNAP_OPTS = 'includeStableLocator: true'
+        // R7: depth and interactive ride along with the locator flag so the
+        // renderer can trim the tree instead of the host trimming the string.
+        // Both are omitted when unset, keeping the default call byte-identical.
+        const depth = Math.trunc(num(args.depth, 0))
+        const interactive = args.interactive === undefined ? undefined : bool(args.interactive, true)
+        const maxElements = Math.trunc(num(args.maxElements, 0))
+        const trimOpts =
+          (depth > 0 ? `, depth: ${depth}` : '') +
+          (maxElements > 0 ? `, maxElements: ${maxElements}` : '') +
+          (interactive === false ? ', interactive: false' : '')
+        const SNAP_OPTS = `includeStableLocator: true${trimOpts}`
         // subtree mode: resolve the caller's root against a FRESH full snapshot,
         // because the SDK demands a numeric backendNodeId. The root may be a ref
         // (@N) OR a stable loc (`loc=css:…` / `loc=role:…` / `loc:href:…`) — loc
@@ -5571,7 +5688,11 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
             `else { const sub = await page.snapshotRaw({ scope: 'subtree', root: __bn, ${SNAP_OPTS} }); const stext = sub.content ?? '';\n` +
             `console.log('${SENTINEL}' + JSON.stringify(stext === ''\n` +
             `  ? { ok: false, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, reason: 'subtree capture came back empty' }\n` +
-            `  : { ok: true, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, tries })) }\n`
+            `  : { ok: true, snapId: ${j(mintSnapId())}, root: ${j(rootArg)}, backendNodeId: __bn, text: stext, tries,` +
+            `      truncated: sub.truncated === true,` +
+            `      ...(sub.truncatedReason ? { truncatedReason: sub.truncatedReason } : {}),` +
+            `      ...(Array.isArray(sub.refs) ? { refs: sub.refs.map(r => r.backendNodeId) } : {}),` +
+            `      ...(typeof sub.total === 'number' ? { total: sub.total } : {}) })) }\n`
           )
         }
         const call =
@@ -5591,9 +5712,51 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           // callers never mistake a dead capture for a legitimate blank page.
           `console.log('${SENTINEL}' + JSON.stringify(text === ''\n` +
           `  ? { ok: false, text, tries, reason: 'snapshot returned no content after retries (page may be blank, still loading, or the browser dropped)' }\n` +
-          `  : { ok: true, text, tries }))\n`
+          // R7: truncation is reported, never implied. `total` is the real
+          // element count, so "I saw 5 of 900" is distinguishable from a page
+          // that genuinely has 5.
+          `  : { ok: true, snapId: ${j(mintSnapId())}, text, tries, truncated: s.truncated === true,` +
+          `      ...(s.truncatedReason ? { truncatedReason: s.truncatedReason } : {}),` +
+          // F4b: `s.refs` used to be dropped entirely, so the host never learned
+          // which backendNodeIds a snapshot produced — which is the precondition
+          // for rejecting a stale @N at all. Ids only: names and roles would
+          // double the payload for a list nobody reads.
+          `      ...(Array.isArray(s.refs) ? { refs: s.refs.map(r => r.backendNodeId) } : {}),` +
+          `      ...(typeof s.total === 'number' ? { total: s.total } : {}) }))\n`
         )
       },
+    }),
+  )
+  reg(
+    t({
+      name: 'bcdp_console',
+      description:
+        "Read the page's console output and uncaught exceptions (ring buffer, 200 entries). op=drain (default) reads and clears; op=peek does not clear. Obscura only: it holds a live CDP session. Elsewhere the call refuses rather than returning an empty log.",
+      parameters: {
+        op: { type: 'string', description: 'drain (default) | peek.' },
+        space: spaceParam,
+      },
+      // R5: honest refusal. The ego/tabbit runtimes are one-shot subprocesses,
+      // so an event subscription cannot outlive the call that made it. Claiming
+      // otherwise would answer "no console output" for a page that threw - the
+      // most misleading thing this tool could say.
+      hostExecute: async (args, exec) => {
+        const effLink = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+        const owner = runtimeOfLink(effLink?.link)
+        if (owner?.exec) return undefined // obscura answers it in its own executor
+        return {
+          ok: false,
+          code: 'BACKEND_UNSUPPORTED',
+          retry: 'never',
+          actionSent: false,
+          text:
+            'bcdp_console needs a persistent CDP session to subscribe to Runtime.consoleAPICalled / Runtime.exceptionThrown, and this channel starts a fresh one-shot runtime per call - the subscription would end before any event arrived. It is supported on the obscura channel.',
+          hint:
+            'Capture it yourself: bcdp_js with window.__err = []; window.addEventListener("error", e => window.__err.push(String(e.message))); window.addEventListener("unhandledrejection", e => window.__err.push(String(e.reason))); BEFORE the action, then read window.__err after it.',
+        }
+      },
+      buildScript: () =>
+        `console.log('${SENTINEL}' + JSON.stringify({ ok: false, code: 'BACKEND_UNSUPPORTED', reason: 'bcdp_console is answered on the host; this script should never run' }))\n`,
     }),
   )
   reg(
@@ -5686,8 +5849,10 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         double: { type: 'boolean', description: 'Double-click instead of single.' },
         dialog: { type: 'string', description: "Settle a dialog this click opens: 'dismiss' (default) | 'accept'." },
         dialogText: { type: 'string', description: "Prompt text, with dialog:'accept'." },
+        snapId: { type: 'string', description: 'Generation of the @N; stale = fail.' },
         space: spaceParam,
       },
+      hostExecute: async (args) => staleRefFailure(args) ?? undefined,
       buildScript: (args) => {
         const sel = str(args.selector, '')
         const x = args.x as number | undefined
@@ -5738,8 +5903,10 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           required: true,
           description: 'Text to type into the field.',
         },
+        snapId: { type: 'string', description: 'Generation of the @N; stale = fail.' },
         space: spaceParam,
       },
+      hostExecute: async (args) => staleRefFailure(args) ?? undefined,
       buildScript: (args) =>
         `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
         `await page.locator(${j(str(args.selector, ''))}).fill(${j(
@@ -6174,8 +6341,10 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           description:
             "The option: a string value/label, or {value:'..'}, {label:'..'}, {index:n}, or an array of these for multi-select.",
         },
+        snapId: { type: 'string', description: 'Generation of the @N; stale = fail.' },
         space: spaceParam,
       },
+      hostExecute: async (args) => staleRefFailure(args) ?? undefined,
       buildScript: (args) =>
         `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
         `await page.locator(${j(str(args.selector, ''))}).selectOption(${j(
@@ -6406,8 +6575,10 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
       parameters: {
         selector: { type: 'string', required: true, description: 'CSS selector of the checkbox/radio.' },
         checked: { type: 'boolean', description: 'true=check (default), false=uncheck.' },
+        snapId: { type: 'string', description: 'Generation of the @N; stale = fail.' },
         space: spaceParam,
       },
+      hostExecute: async (args) => staleRefFailure(args) ?? undefined,
       buildScript: (args) => {
         const chk = bool(args.checked, true)
         return (

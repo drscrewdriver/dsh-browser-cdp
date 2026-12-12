@@ -38,6 +38,11 @@ export const FAILURE_CODES = [
   'BACKEND_UNSUPPORTED',
   'NO_PAYLOAD',
   'INVALID_ARGS',
+  // R2/R6: both mean "I did not touch the page, and here is why". They are not
+  // in MUTATING_TOOLS (which decides whether an error implies input may have
+  // been sent) because actionSent:false is already the whole truth for them.
+  'STALE_REF',
+  'COVERED',
   'UNKNOWN',
 ] as const
 
@@ -118,6 +123,12 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
 /** Heuristic classification from the legacy `error` / `text` strings. */
 export function classifyFailure(message: string): FailureCode {
   const m = message.toLowerCase()
+  // Ordered before LOCATOR_NOT_FOUND: both describe "this reference does not
+  // work", but only one of them means "re-observe and the SAME ref will be
+  // fine". Collapsing stale into not-found is what let a stale ref read as a
+  // retryable miss.
+  if (/stale ref|belongs to an older snapshot|no longer one of the last/.test(m)) return 'STALE_REF'
+  if (/covered by|is covered|occluded|拦截遮挡/.test(m)) return 'COVERED'
   if (/not supported|unsupported|not available on|被拒/.test(m)) return 'BACKEND_UNSUPPORTED'
   if (/locator|not found|no such element|ref .*invalid|stale ref/.test(m)) return 'LOCATOR_NOT_FOUND'
   if (/timeout|timed out|etimedout/.test(m)) return 'TIMEOUT'
@@ -144,6 +155,10 @@ export function retryAdvice(code: FailureCode): RetryAdvice {
   ) {
     return 'never'
   }
+  // STALE_REF: retrying the same ref is exactly the wrong move — it now points
+  // at a different element. COVERED: the page state has to be re-read before a
+  // second attempt means anything.
+  if (code === 'STALE_REF' || code === 'COVERED') return 'reobserve'
   if (code === 'TIMEOUT' || code === 'LOCATOR_NOT_FOUND' || code === 'NO_PAYLOAD') return 'reobserve'
   return 'retry'
 }
@@ -165,6 +180,8 @@ export const FAILURE_HINTS: Record<FailureCode, string> = {
   BACKEND_UNSUPPORTED: '读 references/recovery.md 换后端，不要重试。',
   NO_PAYLOAD: '先 bcdp_page_info 确认页面可读。',
   INVALID_ARGS: '按返回的字段要求修正参数。',
+  STALE_REF: '重新 bcdp_snapshot 取当前 snapId 与新的 @N；跨调用优先用 loc=（loc 不随快照变化）。',
+  COVERED: '目标被别的元素盖住（弹窗/浮层）：先关掉遮挡物或 bcdp_snapshot 找到真正可点的节点，不要重试同一坐标。',
   UNKNOWN: '先 bcdp_page_info 观察，再决定。',
 }
 

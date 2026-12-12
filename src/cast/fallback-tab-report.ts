@@ -33,7 +33,7 @@ export interface FallbackAxSnapshot {
   title: string
   /** Real tab id when the runtime reported one (ego), else ''. */
   targetId: string
-  nodes: { role: string; name: string }[]
+  nodes: { role: string; name: string; hint?: string }[]
 }
 
 export interface FallbackReportInput {
@@ -51,14 +51,57 @@ export interface FallbackReportInput {
  * The in-page collector, shared byte-for-byte by the ego heredoc and the Tabbit
  * Playwright snippet. Deliberately framework-agnostic DOM: interactive tags plus
  * explicit ARIA roles, first 400 in document order, whitespace collapsed, name
- * capped at 120 chars. Nodes without any accessible label are dropped (a report
- * of unnamed buttons helps nobody).
+ * capped at 120 chars.
+ *
+ * Unnamed controls are KEPT. The old rule here was "a report of unnamed buttons
+ * helps nobody" — true of a report that only carried names, but the fix is to
+ * give them something to be called, not to drop them: an icon-only button is
+ * the only way to reach half the actions in a modern admin UI, and dropping it
+ * left the agent with a tree that simply did not mention the button it could
+ * see. Each unnamed node now carries a `hint` built from the same four
+ * segments as the ego-linux renderer (icon → img → identity → context), so the
+ * two read surfaces describe the same control the same way.
  */
 export const COLLECT_FN_SOURCE =
   `() => {\n` +
   `  const sel = 'a[href],button,input,select,textarea,[role],[contenteditable="true"],[onclick],[tabindex]'\n` +
   `  const out = []\n` +
   `  const seen = new Set()\n` +
+  // Same four segments as the ego-linux renderer's hintFor(): what the control
+  // renders (icon / image), what identifies it (test id / name / id, skipping
+  // framework-minted ids), and where it sits. Joined with '; ', capped at 80.
+  `  const squash = (v, n) => { const s = String(v == null ? '' : v).replace(/\\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s }\n` +
+  `  const generated = (v) => { const s = String(v).trim(); return s.length < 4 || /^(?:el|node|root)?[-_]?\\d+$/i.test(s) }\n` +
+  `  const iconOf = (el) => {\n` +
+  `    const own = el.getAttribute('data-icon')\n` +
+  `    if (own) return own\n` +
+  `    const ownClass = /(?:^|\\s)(?:lucide|fa|fas|far|fab|icon)-([^\\s]+)/.exec(String(el.className || ''))\n` +
+  `    if (ownClass) return ownClass[1]\n` +
+  `    const use = el.querySelector('svg use')\n` +
+  `    if (use) { const href = use.getAttribute('href') || use.getAttribute('xlink:href') || ''; const at = href.indexOf('#'); if (at >= 0 && href.length > at + 1) return href.slice(at + 1) }\n` +
+  `    const svg = el.querySelector('svg[id]')\n` +
+  `    if (svg) return svg.getAttribute('id')\n` +
+  `    const marked = el.querySelector('[data-icon]')\n` +
+  `    if (marked) return marked.getAttribute('data-icon')\n` +
+  `    const cls = el.querySelector('[class]')\n` +
+  `    if (cls) { const m = /(?:^|\\s)(?:lucide|fa|fas|far|fab|icon)-([^\\s]+)/.exec(String(cls.className || '')); if (m) return m[1] }\n` +
+  `    return ''\n` +
+  `  }\n` +
+  `  const imgOf = (el) => { const img = el.querySelector('img[src]'); if (!img) return ''; const src = String(img.getAttribute('src') || '').split(/[?#]/)[0]; const file = src.split('/').pop() || ''; return file.replace(/\\.[a-z0-9]+$/i, '') }\n` +
+  `  const identityOf = (el) => { for (const attr of ['data-testid', 'data-test', 'name', 'id']) { const v = el.getAttribute(attr); if (v && !generated(v)) return attr + ':' + String(v).trim() } return '' }\n` +
+  `  const contextOf = (el) => { const holder = el.closest('tr,li,article'); if (!holder) return ''; return squash(holder.innerText || holder.textContent || '', 60) }\n` +
+  `  const hintFor = (el) => {\n` +
+  `    const parts = []\n` +
+  `    const icon = iconOf(el)\n` +
+  `    if (icon) parts.push('icon:' + icon)\n` +
+  `    const img = imgOf(el)\n` +
+  `    if (img) parts.push('img:' + img)\n` +
+  `    const identity = identityOf(el)\n` +
+  `    if (identity) parts.push(identity)\n` +
+  `    const context = contextOf(el)\n` +
+  `    if (context) parts.push('in:' + context)\n` +
+  `    return squash(parts.join('; '), 80)\n` +
+  `  }\n` +
   `  for (const el of document.querySelectorAll(sel)) {\n` +
   `    if (out.length >= ${MAX_COLLECTED}) break\n` +
   `    if (seen.has(el)) continue\n` +
@@ -66,8 +109,9 @@ export const COLLECT_FN_SOURCE =
   `    const role = String(el.getAttribute('role') || el.tagName.toLowerCase()).slice(0, 40)\n` +
   `    const raw = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || el.innerText || el.value || ''\n` +
   `    const name = String(raw).replace(/\\s+/g, ' ').trim().slice(0, 120)\n` +
-  `    if (name === '') continue\n` +
-  `    out.push({ role: role, name: name })\n` +
+  `    const hint = name === '' ? hintFor(el) : ''\n` +
+  `    if (name === '' && hint === '') continue\n` +
+  `    out.push({ role: role, name: name, hint: hint })\n` +
   `  }\n` +
   `  return out\n` +
   `}`
@@ -109,7 +153,7 @@ export function buildTabbitAxSnippet(): string {
 }
 
 /** Parse the newest sentinel line; null when the script never reached it. */
-export function parseAxSentinel(stdout: string): { ok: boolean; url?: string; title?: string; targetId?: string; nodes?: { role: string; name: string }[]; error?: string } | null {
+export function parseAxSentinel(stdout: string): { ok: boolean; url?: string; title?: string; targetId?: string; nodes?: { role: string; name: string; hint?: string }[]; error?: string } | null {
   const lines = stdout.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     const idx = lines[i].indexOf(AX_SENTINEL)
@@ -122,10 +166,19 @@ export function parseAxSentinel(stdout: string): { ok: boolean; url?: string; ti
       const nodes = Array.isArray(parsed.nodes)
         ? (parsed.nodes as unknown[])
             .map((n) => {
-              const rec = (n ?? {}) as { role?: unknown; name?: unknown }
-              return { role: typeof rec.role === 'string' ? rec.role : '', name: typeof rec.name === 'string' ? rec.name : '' }
+              const rec = (n ?? {}) as { role?: unknown; name?: unknown; hint?: unknown }
+              const hint = typeof rec.hint === 'string' ? rec.hint : ''
+              return {
+                role: typeof rec.role === 'string' ? rec.role : '',
+                name: typeof rec.name === 'string' ? rec.name : '',
+                // Only carried when present: a named node's shape stays exactly
+                // what it was, so nothing downstream sees a new empty field.
+                ...(hint ? { hint } : {}),
+              }
             })
-            .filter((n) => n.name !== '')
+            // An unnamed node survives only if the collector found a hint for
+            // it; dropping it here would undo the in-page work.
+            .filter((n) => n.name !== '' || n.hint !== undefined)
         : []
       return {
         ok: parsed.ok === true,
@@ -167,6 +220,9 @@ export function composeFallbackReport(input: FallbackReportInput): {
     backendNodeId: i + 1,
     role: n.role || 'generic',
     name: n.name,
+    // The in-page collector already derived it; carrying it here is what makes
+    // an unnamed control appear in the report at all.
+    ...(n.hint ? { hint: n.hint } : {}),
     ignored: false,
     keyboardFocusable: false,
   }))

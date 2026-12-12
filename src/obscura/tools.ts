@@ -23,6 +23,7 @@ import { boxModel, nodeAtPoint } from '../cdp/dom.ts'
 import { clickAt, fillText, insertText, wheel } from '../cdp/input.ts'
 import { captureScreenshot, type PageCall } from '../cdp/page.ts'
 import { OBSCURA_SUPPORTED } from '../toolKinds.ts'
+import { push as pushConsole, drain as drainConsole, snapshot as snapshotConsole, renderConsole } from '../console-buffer.ts'
 import { ObscuraSession, isStaleTargetError, type ObscuraTarget } from './session.ts'
 
 /** Tool names this channel answers (the single source of truth lives in toolKinds.ts). */
@@ -181,12 +182,122 @@ async function waitForLoad(session: ObscuraSession, sessionId: string, timeoutMs
   }
 }
 
+/**
+ * R5 — subscribe the session to console/exception events, once.
+ *
+ * CDP pushes these events; there is no "read the past" call. So the
+ * subscription has to be made before the failure that will be read, and the
+ * tool therefore enables it on FIRST USE and never disables it. The alternative
+ * — enabling it only inside bcdp_console — would make every first call answer
+ * "nothing captured", which is the exact wrong answer.
+ *
+ * Returns whether the subscription is in place, so the reply can say so rather
+ * than implying a clean page.
+ */
+const consoleSubscribed = new WeakSet<object>()
+
+async function ensureConsoleSubscription(session: ObscuraSession, sessionId: string): Promise<boolean> {
+  if (consoleSubscribed.has(session as unknown as object)) return true
+  try {
+    const sink = session as unknown as {
+      on?: (event: string, handler: (payload: unknown) => void) => void
+      subscribe?: (event: string, handler: (payload: unknown) => void) => void
+    }
+    const subscribe = sink.on ?? sink.subscribe
+    if (typeof subscribe !== 'function') return false
+    subscribe.call(session, 'Runtime.consoleAPICalled', (payload) => {
+      const event = payload as { type?: unknown; args?: unknown[] }
+      const level = consoleLevelOf(event.type)
+      const text = (Array.isArray(event.args) ? event.args : [])
+        .map((arg) => consoleArgText(arg))
+        .filter((part) => part !== '')
+        .join(' ')
+      pushConsole(level, text)
+    })
+    subscribe.call(session, 'Runtime.exceptionThrown', (payload) => {
+      const event = payload as { exceptionDetails?: { exception?: { description?: unknown }; text?: unknown } }
+      const details = event.exceptionDetails ?? {}
+      const description = details.exception?.description ?? details.text ?? ''
+      pushConsole('exception', description)
+    })
+    await session.call('Runtime.enable', {}, sessionId)
+    consoleSubscribed.add(session as unknown as object)
+    return true
+  } catch {
+    // A session that cannot subscribe must not fail the tool: the honest answer
+    // is "not subscribed", which the caller can act on.
+    return false
+  }
+}
+
+/** CDP console types → our four-ish levels. */
+function consoleLevelOf(type: unknown): 'log' | 'info' | 'warn' | 'error' | 'debug' | 'exception' {
+  switch (String(type ?? '').toLowerCase()) {
+    case 'warning':
+    case 'warn':
+      return 'warn'
+    case 'error':
+    case 'assert':
+      return 'error'
+    case 'info':
+      return 'info'
+    case 'debug':
+      return 'debug'
+    default:
+      return 'log'
+  }
+}
+
+/** A RemoteObject's printable form: value first, description for objects/errors. */
+function consoleArgText(arg: unknown): string {
+  const remote = (arg ?? {}) as { value?: unknown; description?: unknown; unserializableValue?: unknown }
+  if (typeof remote.value === 'string') return remote.value
+  if (remote.value !== undefined && remote.value !== null) return String(remote.value)
+  if (typeof remote.unserializableValue === 'string') return remote.unserializableValue
+  if (typeof remote.description === 'string') return remote.description
+  return ''
+}
+
 async function navigate(session: ObscuraSession, url: string, timeoutMs: number): Promise<{ targetId: string; url: string; title: string }> {
   const { targetId, sessionId } = await session.ensureTarget()
   await session.call('Page.navigate', { url }, sessionId, Math.max(timeoutMs, 15000))
   await waitForLoad(session, sessionId, timeoutMs)
   const identity = await pageIdentity(session, sessionId)
   return { targetId, url: identity.url === '' ? url : identity.url, title: identity.title }
+}
+
+/**
+ * R6 decision, extracted so it can be asserted without a live session: given the
+ * element the selector resolved to and the element actually under the click
+ * point, is this a covered target? `null` = proceed.
+ *
+ * Kept pure and exported on purpose — the interesting part of "covered must
+ * fail" is the decision, and a decision that can only be tested by driving a
+ * real browser is a decision that stops being tested.
+ */
+export function coveredFailure(input: {
+  selector: string
+  expectedBackendNodeId: number
+  underPoint: { ok: boolean; backendNodeId?: number }
+  point: { x: number; y: number }
+}): Payload | null {
+  const { selector, expectedBackendNodeId, underPoint, point } = input
+  if (!underPoint.ok) return null
+  if (underPoint.backendNodeId === expectedBackendNodeId) return null
+  return {
+    ok: false,
+    code: 'COVERED',
+    retry: 'reobserve',
+    actionSent: false,
+    selector,
+    expectedBackendNodeId,
+    underPointBackendNodeId: underPoint.backendNodeId,
+    text:
+      `click target is covered: the point (${point.x}, ${point.y}) belongs to element ${underPoint.backendNodeId}, ` +
+      `not element ${expectedBackendNodeId} which this selector resolved to. No input was dispatched. ` +
+      'An overlay, a modal or a sticky header is in the way - dismiss it, or target what is actually on top.',
+    hint: 'Find and close the overlay first (bcdp_snapshot shows it), then click again.',
+  }
 }
 
 async function clickSelector(session: ObscuraSession, sessionId: string, selector: string): Promise<Payload> {
@@ -199,6 +310,23 @@ async function clickSelector(session: ObscuraSession, sessionId: string, selecto
   // the expected 21" on a click that had in fact worked). So the pre-check
   // answers "what is under this point now" and the post-check answers nothing.
   const before = await nodeAtPoint(pageCall(session), sessionId, centre.x, centre.y)
+  // R6 - a covered target FAILS, it does not "succeed with a field".
+  //
+  // `covered` used to be a boolean in an ok:true payload: the click went out
+  // anyway and the caller was told, in a field nobody reads, that the point
+  // belonged to another element. A click that lands on an overlay is worse than
+  // a click that fails, because the agent then reasons from a state change that
+  // never happened - measured on a page with a login mask, 41 clicks silently
+  // did nothing while every call reported ok.
+  //
+  // Only the obscura path enables this: ego goes through Playwright, whose
+  // actionability check already waits for and reports interception, and tabbit
+  // clicks through page.locator().click(), which does the same. Guarding those
+  // again here would refuse clicks their own runtimes have already cleared.
+  // (findings F6: the three channels disagreed; this makes the one channel that
+  // CAN answer the question answer it honestly.)
+  const covered = coveredFailure({ selector, expectedBackendNodeId: centre.backendNodeId, underPoint: before, point: centre })
+  if (covered) return covered
   const clicked = await clickAt(pageCall(session), sessionId, { point: { x: centre.x, y: centre.y } })
   if (!clicked.ok) return { ok: false, text: `click failed: ${clicked.message}` }
   return {
@@ -206,7 +334,7 @@ async function clickSelector(session: ObscuraSession, sessionId: string, selecto
     selector,
     point: clicked.point,
     expectedBackendNodeId: centre.backendNodeId,
-    ...(before.ok ? { underPointBackendNodeId: before.backendNodeId, covered: before.backendNodeId !== centre.backendNodeId } : {}),
+    ...(before.ok ? { underPointBackendNodeId: before.backendNodeId } : {}),
   }
 }
 
@@ -541,6 +669,29 @@ async function dispatch(session: ObscuraSession, toolName: string, args: Record<
       if (!wheeled.ok) return { ok: false, text: `bcdp_scroll: ${wheeled.message}` }
       const after = await scrollOffset(session, sessionId)
       return { ok: true, from: scroll, to: after, backend: 'obscura' }
+    }
+    case 'bcdp_console': {
+      // R5 — the page's own voice.
+      //
+      // Runtime.consoleAPICalled / Runtime.exceptionThrown are pushed events, so
+      // the subscription has to exist BEFORE the failure we want to read. It is
+      // enabled on the first bcdp_console call and never disabled: a tool that
+      // only started listening when you asked it what happened would always
+      // answer "nothing". That is also why the ego path refuses honestly
+      // instead of pretending — see the host-side gate.
+      const { sessionId } = await session.ensureTarget()
+      const op = str(args.op, 'drain')
+      const subscribed = await ensureConsoleSubscription(session, sessionId)
+      const taken = op === 'peek' ? snapshotConsole() : drainConsole()
+      return {
+        ok: true,
+        op,
+        subscribed,
+        count: taken.entries.length,
+        truncated: taken.truncated,
+        ...(taken.dropped > 0 ? { dropped: taken.dropped } : {}),
+        text: renderConsole(taken.entries, taken.dropped),
+      }
     }
     case 'bcdp_screenshot': {
       const { sessionId } = await session.ensureTarget()

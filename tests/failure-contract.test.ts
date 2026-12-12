@@ -26,6 +26,8 @@ describe('classifyFailure', () => {
     ['navigation failed: net::ERR_NAME_NOT_RESOLVED', 'NAVIGATION_FAILED'],
     ['panel action produced no result (sentinel missing)', 'NO_PAYLOAD'],
     ['url is required for op=response', 'INVALID_ARGS'],
+    ['stale ref: @7 belongs to an older snapshot', 'STALE_REF'],
+    ['the click target is covered by another element', 'COVERED'],
     ['something nobody has seen before', 'UNKNOWN'],
   ]
 
@@ -47,7 +49,9 @@ describe('retryAdvice', () => {
   })
 
   it('asks for a fresh observation when the old locator/state is suspect', () => {
-    for (const code of ['TIMEOUT', 'LOCATOR_NOT_FOUND', 'NO_PAYLOAD'] as const) {
+    // STALE_REF belongs here and nowhere else: the ref now names a DIFFERENT
+    // element, so retrying it is worse than not retrying at all.
+    for (const code of ['TIMEOUT', 'LOCATOR_NOT_FOUND', 'NO_PAYLOAD', 'STALE_REF', 'COVERED'] as const) {
       expect(retryAdvice(code)).toBe('reobserve')
     }
   })

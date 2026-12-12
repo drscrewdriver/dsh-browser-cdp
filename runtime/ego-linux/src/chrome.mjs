@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { access, mkdir, readdir, readFile, readlink, writeFile, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
 
 import { BROWSER_STATE_FILE, PROFILE_DIR, STATE_DIR } from "./paths.mjs";
 
@@ -942,7 +943,60 @@ export async function ensureBrowser({ headless = false } = {}) {
     const wsUrl = await probe(state.port);
     if (wsUrl) return { port: state.port, wsUrl, launched: false };
   }
+  // [local patch, see runtime/PATCHES.md] Claim the HOST's managed instance
+  // before cold-starting one of our own.
+  //
+  // The plugin host launches a managed Chrome through its own launcher and
+  // records it in launcher.json; this runtime keeps a SEPARATE record in
+  // browser.json. When the host's endpoint is not injected (attach cache not
+  // ready yet, a probe that timed out, a restart) the two never meet: this
+  // function sees no browser.json, launches its own Chrome on the
+  // ego-lite-linux profile, and the user ends up with the launcher's window
+  // AND this one - two visible Chromes for one task, with the tools driving
+  // the one the panel is not showing.
+  //
+  // Attaching to a live launcher instance is strictly better than starting a
+  // second one: same machine, same job, one window. A DEAD launcher record is
+  // ignored on purpose (the port probe is the only authority), so a stale
+  // file can never point us at nothing.
+  const managed = await probeManagedLauncherPort();
+  if (managed) return { port: managed.port, wsUrl: managed.wsUrl, launched: false };
   return launch({ headless });
+}
+
+/**
+ * Port of the plugin host's managed browser, when it is actually answering.
+ *
+ * Read-only and advisory-free: the record supplies a candidate PORT, and
+ * `/json/version` on that port decides. A launcher record whose pid died
+ * (measured: pid gone, port refused) yields null, and the caller falls back
+ * to a cold start exactly as before.
+ */
+export async function probeManagedLauncherPort() {
+  const explicit = process.env.EGO_LINUX_LAUNCHER_STATE;
+  const candidates = [];
+  if (explicit) candidates.push(explicit);
+  try {
+    candidates.push(join(homedir(), ".dsh", "cache", "dsh-browser-cdp", "launcher.json"));
+  } catch {
+    // no homedir: nothing to claim
+  }
+  for (const path of candidates) {
+    let record = null;
+    try {
+      record = JSON.parse(await readFile(path, "utf8"));
+    } catch {
+      continue;
+    }
+    const port = record?.port;
+    if (typeof port !== "number" || port <= 0) continue;
+    // Lightpanda/obscura records answer a different protocol: only a chrome
+    // record speaks the CDP endpoint this runtime attaches to.
+    if (record.engine !== undefined && record.engine !== "chrome") continue;
+    const wsUrl = await probe(port);
+    if (wsUrl) return { port, wsUrl };
+  }
+  return null;
 }
 
 /**

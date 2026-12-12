@@ -50,6 +50,8 @@ export interface TabReportElement {
   n: number
   role: string
   name: string
+  /** Present only when `name` is empty — see AxNode.hint. */
+  hint?: string
   backendNodeId: number
 }
 
@@ -117,6 +119,7 @@ export function numberReportNodes(nodes: readonly AxNode[], scope: string, maxEl
       n: out.length + 1,
       role: node.role,
       name: node.name,
+      ...(node.hint ? { hint: node.hint } : {}),
       backendNodeId: node.backendNodeId,
     })
   }

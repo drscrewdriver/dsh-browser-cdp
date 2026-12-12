@@ -17,19 +17,19 @@ describe("registration face is fixed (R3)", () => {
   it("pulses do not add or remove a single registration", async () => {
     const m = mount();
     const before = m.registerCalls();
-    expect(before).toBe(37);
+    expect(before).toBe(38);
     await pulse(m, "A");
     await pulse(m, "A");
     await pulse(m, "A");
     await pulse(m, "B");
     expect(m.registerCalls()).toBe(before);
-    expect(m.registered.length).toBe(37);
+    expect(m.registered.length).toBe(38);
   });
 
   it("no tool is ever unregistered by the gate (only unmount disposes)", async () => {
     const m = mount();
     await pulse(m, "A");
-    expect(m.registered.length).toBe(37);
+    expect(m.registered.length).toBe(38);
     m.unmount();
     expect(m.registered).toEqual([]);
   });
@@ -60,7 +60,7 @@ describe("two agents are evaluated independently (R2)", () => {
   it("subagentAllow opens the subtree's face without touching the root", async () => {
     const m = mount({ subagentAllow: ["browser"] });
     await pulse(m, "A");
-    expect(sees(m, agentOf("C", 1)).length).toBe(32); // 37 − 5 keyless judge
+    expect(sees(m, agentOf("C", 1)).length).toBe(33); // 38 − 5 keyless judge
     expect(sees(m, agentOf("B"))).toEqual([...TIER_MEMBERS.core]);
   });
 });
@@ -77,12 +77,12 @@ describe("legacy host degrades loudly (R5)", () => {
       },
     };
     apply(h.ctx, {} as never);
-    expect(h.registered.length).toBe(37);
+    expect(h.registered.length).toBe(38);
     expect(h.whens.size).toBe(0);
     // 退化不静默：一条 warn + doctor 行（doctor 在下面的挂载级用例里断言）。
     expect(h.warns.some((w) => w.includes("does not support tools.register"))).toBe(true);
     // 老宿主下所有工具对任何 agent 都可见 —— 这就是被声明的降级。
-    expect(sees(h, agentOf("C", 1)).length).toBe(37);
+    expect(sees(h, agentOf("C", 1)).length).toBe(38);
   });
 
   it("doctor reports mode=legacy on such a host", async () => {

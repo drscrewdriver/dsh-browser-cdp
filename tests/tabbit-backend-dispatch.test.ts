@@ -435,10 +435,10 @@ describe("bcdp_status reports the channel and the injection face", () => {
     // 等于全量工具表。注册面固定（37 件都注册过），收窄发生在可见性判定上。
     const { run, handles, visible, visibleNames } = mountTabbit();
     const { value } = await run("bcdp_status", {});
-    expect(handles.size).toBe(37);
+    expect(handles.size).toBe(38);
     expect(value.toolFace.live).toBe(visibleNames().length);
     // 1.21.0: bcdp_vault (session) + bcdp_proxy (act) join the surface.
-    expect(value.toolFace.live + value.toolFace.sealed).toBe(37);
+    expect(value.toolFace.live + value.toolFace.sealed).toBe(38);
     expect(visible("bcdp_cdp")).toBe(false);
     expect(visible("bcdp_download")).toBe(false);
   });

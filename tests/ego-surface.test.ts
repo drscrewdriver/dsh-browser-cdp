@@ -73,7 +73,25 @@ describe("schema budget (the ≤+15% gate from the plan)", () => {
   // （≈ +155）+ savePath 描述改为「直取必填」（≈ +13）。这不是「顺手加一句」：
   // 模型看不到 linkSelector / url 就会继续用 triggerSelector 等一个永不发生的下载事件
   // —— 正是 issue #35 的 100 步猜测。抬到「实测 + 约 0.35% 余量」。
-  const CEILING = 26_800;
+  // R7（读面裁剪）**故意**再上调一次，差额同样有账：26,707 → 26,977（+270）。
+  // 差额 = bcdp_snapshot 新增 3 个参数 depth / maxElements / interactive
+  // （名字 + 类型 + 一句话描述 + JSON 开销，每个 ≈ +90），描述已压到一句话。
+  // 这不是「顺手加一句」：没有这三个参数，模型在深页上只能整棵照单全收，或
+  // 反复 bcdp_read_element 逐元素取文本 —— 后者一次往返就比这 270 字符贵。
+  // 抬到「实测 + 约 1.2% 余量」，后续再加描述仍然会撞天花板。
+  // R2（陈旧 ref fail-closed）**故意**再上调一次，差额同样有账：26,977 → 27,534（+557）。
+  // 差额 = 五个工具各新增一个 snapId 参数（bcdp_snapshot 声明世代，click/fill/check/select
+  // 声明「这个 @N 来自哪一代」），每个 ≈ +110（名字 + 类型 + 一句话描述 + JSON 开销）。
+  // 这不是「顺手加一句」：没有它，引擎无法判断 @N 是否已过期，只能继续静默点到
+  // 另一个元素上——一次错点比这 557 字符贵一个完整轮次。描述已压到最短可用形态。
+  // 抬到「实测 + 约 0.6% 余量」，后续再加描述仍然会撞天花板。
+  // R5（console 可观测）**故意**再上调一次，差额同样有账：27,534 → 28,111（+577）。
+  // 差额 = 一个全新工具 bcdp_console（描述 + op/space 两个参数 + JSON 开销）——
+  // 这是本文件第一次为「新增工具」抬天花板，而不是为「给已有工具加参数」。理由：
+  // 页面自己抛的错此前完全不可达，唯一替代是 bcdp_js 手写 window.__err 捕获再赌
+  // 错误已经发生过；一次猜错的往返就比这 577 字符贵。描述已压到最短可用形态。
+  // 抬到「实测 + 约 0.9% 余量」，后续再加描述仍然会撞天花板。
+  const CEILING = 28_400;
   const schemaChars = (t: any) =>
     String(t?.description ?? "").length + JSON.stringify(t?.parameters ?? {}).length;
 
@@ -84,7 +102,8 @@ describe("schema budget (the ≤+15% gate from the plan)", () => {
     // 1.21.0 rc.18: bcdp_vault joins the session batch (34 → 35 registered
     // before it, 36 now). The ceiling below is NOT raised — the new tool has to
     // fit inside the existing budget, which is the whole point of the gate.
-    expect(sizes.length).toBe(37);
+    // 37 -> 38: bcdp_console (R5).
+    expect(sizes.length).toBe(38);
     expect(total, `schema total ${total} > ceiling ${CEILING}`).toBeLessThanOrEqual(CEILING);
   });
 });

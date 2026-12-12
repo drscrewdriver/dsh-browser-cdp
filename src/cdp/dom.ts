@@ -235,6 +235,12 @@ export interface AxNode {
   backendNodeId: number
   role: string
   name: string
+  /**
+   * A lead for a control whose accessible name is empty (icon-only buttons and
+   * friends). Not a name: never used for matching, only for display. Absent on
+   * nodes that have a name.
+   */
+  hint?: string
   ignored: boolean
   keyboardFocusable: boolean
 }

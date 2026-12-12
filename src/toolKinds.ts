@@ -85,6 +85,9 @@ const OBSCURA_TOOLS = [
   'bcdp_http',
   'bcdp_script',
   'bcdp_wait',
+  // R5: obscura holds a real CDP session, so Runtime.consoleAPICalled and
+  // Runtime.exceptionThrown are available to it and to nobody else.
+  'bcdp_console',
 ] as const
 
 /**

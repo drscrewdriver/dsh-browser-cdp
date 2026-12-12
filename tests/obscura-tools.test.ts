@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { OBSCURA_SUPPORTED as KIND_SUPPORTED } from '../src/toolKinds.ts'
-import { OBSCURA_SUPPORTED, OBSCURA_UNSUPPORTED_REASONS, executeObscuraTool, parseKeyCombo } from '../src/obscura/tools.ts'
+import { OBSCURA_SUPPORTED, OBSCURA_UNSUPPORTED_REASONS, executeObscuraTool, parseKeyCombo, coveredFailure } from '../src/obscura/tools.ts'
 import { CAPTURE_DEADLINE_MS } from '../src/cdp/page.ts'
+import { resetConsoleBuffer } from '../src/console-buffer.ts'
 import type { ObscuraSession } from '../src/obscura/session.ts'
 
 /**
@@ -59,6 +60,97 @@ describe('obscura refusals', () => {
     const out = await executeObscuraTool(deadSession, 'bcdp_unheard_of', {})
     expect(out.ok).toBe(false)
     expect(String(out.text)).toContain('not available on the obscura backend')
+  })
+})
+
+/**
+ * R5 — bcdp_console is wired into the obscura executor, and it is honest about
+ * whether it is actually subscribed.
+ *
+ * The subscription is the load-bearing part: Runtime events are pushed, so a
+ * tool that only started listening when asked what happened would always answer
+ * "nothing captured" — the exact wrong answer for a page that threw.
+ */
+describe('obscura console tool (R5)', () => {
+  const sessionStub = (events: Record<string, (payload: unknown) => void>) =>
+    ({
+      endpoint: 'http://127.0.0.1:1',
+      ensureTarget: async () => ({ targetId: 't1', sessionId: 's1' }),
+      call: async () => ({}),
+      on: (event: string, handler: (payload: unknown) => void) => {
+        events[event] = handler
+      },
+    }) as unknown as ObscuraSession
+
+  it('subscribes to console + exception events and reads them back', async () => {
+    resetConsoleBuffer()
+    const events: Record<string, (payload: unknown) => void> = {}
+    const session = sessionStub(events)
+    expect(OBSCURA_SUPPORTED).toContain('bcdp_console')
+    const out = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(out.ok).toBe(true)
+    // Subscribing is what makes the next page error visible at all.
+    expect(typeof events['Runtime.consoleAPICalled']).toBe('function')
+    expect(typeof events['Runtime.exceptionThrown']).toBe('function')
+    expect(out.subscribed).toBe(true)
+
+    events['Runtime.consoleAPICalled']!({ type: 'error', args: [{ value: 'boom' }] })
+    const read = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(String(read.text)).toContain('[error] boom')
+    expect(read.count).toBe(1)
+  })
+
+  it('reports NOT subscribed instead of pretending, when the session cannot subscribe', async () => {
+    resetConsoleBuffer()
+    const session = {
+      endpoint: 'http://127.0.0.1:1',
+      ensureTarget: async () => ({ targetId: 't1', sessionId: 's1' }),
+      call: async () => ({}),
+    } as unknown as ObscuraSession
+    const out = await executeObscuraTool(session, 'bcdp_console', { op: 'drain' })
+    expect(out.ok).toBe(true)
+    expect(out.subscribed).toBe(false)
+    expect(String(out.text)).toBe('no console output captured')
+  })
+})
+
+/**
+ * R6 — a click whose point belongs to another element must FAIL.
+ *
+ * It used to return ok:true with a `covered: true` field: the events went out
+ * anyway and the caller was told, somewhere nobody reads, that the point was
+ * someone else's. On a page with a login mask that produced 41 clicks which all
+ * reported success and all did nothing — the most expensive kind of failure,
+ * because the agent then reasons from a state change that never happened.
+ */
+describe('obscura covered click (R6)', () => {
+  it('proceeds when the point resolves to the element the selector named', () => {
+    expect(
+      coveredFailure({ selector: '#save', expectedBackendNodeId: 21, underPoint: { ok: true, backendNodeId: 21 }, point: { x: 5, y: 6 } }),
+    ).toBeNull()
+  })
+
+  it('fails closed when another element owns the point', () => {
+    const failure = coveredFailure({
+      selector: '#save',
+      expectedBackendNodeId: 21,
+      underPoint: { ok: true, backendNodeId: 6 },
+      point: { x: 5, y: 6 },
+    })
+    expect(failure).toMatchObject({ ok: false, code: 'COVERED', retry: 'reobserve', actionSent: false })
+    // Both ids in the message: "covered" alone does not tell the model what to
+    // dismiss or what it actually hit.
+    expect(String(failure!.text)).toContain('6')
+    expect(String(failure!.text)).toContain('21')
+    expect(String(failure!.text)).toContain('No input was dispatched')
+  })
+
+  it('does not refuse when the hit test itself could not answer', () => {
+    // An unanswerable probe is not evidence of occlusion — same rule the
+    // occlusion policy already applies to an empty hit stack.
+    expect(
+      coveredFailure({ selector: '#save', expectedBackendNodeId: 21, underPoint: { ok: false }, point: { x: 5, y: 6 } }),
+    ).toBeNull()
   })
 })
 

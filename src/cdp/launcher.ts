@@ -834,3 +834,18 @@ export function localBrowserInfo(statePath?: string, io?: LaunchIo): { endpoint:
   if (!record || !ioImpl.isAlive(record.pid)) return null
   return { endpoint: record.endpoint, pid: record.pid }
 }
+
+/**
+ * The launcher record AS RECORDED, without the liveness gate.
+ *
+ * `localBrowserInfo()` answers "may I reuse this?" and therefore says no the
+ * moment the pid is gone. This one answers "is there a record at all?", which
+ * is the question a failed-launch diagnosis needs: a record whose browser has
+ * died is exactly the state that leaves TWO Chromes behind (measured:
+ * launcher.json pid gone + port refused, browser.json pid alive), and hiding it
+ * behind a null makes that state indistinguishable from "never launched".
+ */
+export function localBrowserRecord(statePath?: string, io?: LaunchIo): LauncherRecord | null {
+  const ioImpl = { ...defaultIo(), ...(io ?? {}) }
+  return readRecord(statePath ?? defaultLauncherStatePath(), ioImpl)
+}

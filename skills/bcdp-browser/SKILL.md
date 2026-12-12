@@ -22,7 +22,8 @@ whenToUse: The user asks to open or inspect a page, fill a form, click through a
 3. `bcdp_snapshot` —— 拿到带 `[ref=N, loc=...]` 的语义树
 4. `bcdp_click` / `bcdp_fill` / `bcdp_check` / `bcdp_select` —— 用 `loc=`
 5. `bcdp_snapshot` 或 `bcdp_page_info` —— 验证页面真的变了，而不是假设它变了
-6. 需要交给人：`bcdp_space {op:'handoff'}`；拿回来：`op:'takeover'`
+6. 页面"没反应"时先 `bcdp_console` —— 提交失败/SPA 抛错都在 console 里，别靠猜
+7. 需要交给人：`bcdp_space {op:'handoff'}`；拿回来：`op:'takeover'`
 
 ## 选择器：永远优先 `loc=`
 
@@ -32,6 +33,16 @@ whenToUse: The user asks to open or inspect a page, fill a form, click through a
 - `@N` / `ref=N` —— 每次快照重新编号，只在本次快照内有效
 
 `bcdp_click` 也接受坐标（`x`、`y`），只在确实拿不到选择器时用。
+
+## 快照裁剪
+
+`bcdp_snapshot` 默认给整棵树（上限 200 元素）。页很深或很长时主动收窄，别整棵照单全收：
+
+- `depth: 2` —— 只看前两层，找区域而不是找具体按钮
+- `maxElements: 30` —— 先看有多少、再决定要不要全看（`truncated` + `total` 会说真话）
+- `interactive: false` —— 问题变成"这页在说什么"时，保留可见文本与状态文本
+- `sinceSnapId: <上一次的 snapId>` —— 只回 `+added / -removed / ~changed`，页面没变时回
+  `no changes since …`。多步流程里这比重新读整页便宜一个数量级
 
 ## 三条铁律
 
@@ -43,6 +54,8 @@ whenToUse: The user asks to open or inspect a page, fill a form, click through a
 
 - 不在 `retry=never` 的失败后重试：`BACKEND_UNSUPPORTED` / `INVALID_ARGS` / `CAPTCHA` / `USER_CONTROLLING` 都是终点，换路或交人。
 - 不复用上一轮快照的 `ref=` / `@N`——它们只在本次快照内有效，跨调用一律用 `loc=`。
+  带上 `snapId` 时引擎会直接以 `STALE_REF` 拒绝过期 ref（`actionSent:false`，页面没被动过），
+  这是**保护**不是故障：重新快照即可，别重试同一个 ref。
 - 不在 lightpanda 后端尝试登录 / CAPTCHA：没有窗口，必须换后端。
 - 不对 `ownership=user` 的标签页做破坏性动作（关闭 / 提交 / 删除 / 清空），要动先问。
 - 不猜密码、不暴力重试、不绕过登录与人机验证。

@@ -39,6 +39,7 @@
 | `runtime/ego-linux/src/snapshot.mjs` `renderDocument()` | 新增 `maxDepth`（`indent >= maxDepth` 停止下钻）、`maxElements`（元素预算，`stats.total` 仍计真实总数）、`interactiveOnly === false`（`shouldEmit` 追加「该节点有可见文本」），结果经 `stats` 回传；`snapshot()` 返回 `truncated` / `truncatedReason` / `total` | R7：树原本只有一种形状（全量 + 写死 200 上限，且上限在另一条读路径上）；深页只能整棵照单全收 |
 | `runtime/ego-linux/src/snapshot.mjs` 末尾 | 新增 `export { renderDocument, accessibleName, stableLocator, decodeDocument }`（纯导出，不改逻辑）；`stableLocator` 形参增加 `doc` 以访问祖先链 | 该文件此前零测试覆盖且渲染器不可达；测试缝让 `tests/ego-linux-snapshot.test.ts` 能用 fixture 驱动 |
 | `runtime/ego-linux/src/snapshot.d.mts` | 新增手写类型声明（渲染器测试缝的 `.mjs` 没有 d.ts，tsc 会对测试报 TS7016） | 只声明不实现，供 `tests/ego-linux-snapshot.test.ts` 类型检查 |
+| `runtime/ego-linux/src/chrome.mjs` `ensureBrowser()` | 新增 `probeManagedLauncherPort()`：冷启动前先读宿主 launcher 的 `launcher.json`（可用 `EGO_LINUX_LAUNCHER_STATE` 覆盖路径），按其中 port 打 `/json/version`，活着就**认领**该实例而不是自起；`engine` 非 chrome 的记录跳过 | 一次任务里出现两个 Chrome：宿主 launcher 与 vendored runtime 各有各的记录（`launcher.json` / `browser.json`），端点未注入时互不感知，runtime 会用 ego-lite-linux profile 再起一个。实测该机上 launcher.json 的 pid 已死、端口不通，而 browser.json 的实例在另一个端口活着——面板显示的和工具驱动的不是同一个窗口 |
 | （其余 runtime 文件）| 与 vendoring 时一致 | 无后续本地改动 |
 
 ## 说明

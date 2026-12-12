@@ -83,6 +83,7 @@ import {
   EGO_CLI_KIND,
   LP_KIND,
   TABBIT_CLI_KIND,
+  probeEndpoint,
 } from './cdp-targets.ts'
 import { createSubprocessCliIo, mergeCliOutput, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
 import {
@@ -3175,8 +3176,24 @@ async function ensureManagedBrowser(
   if (!options.force && (localBrowserPower === 'off' || cfg.localLaunchPolicy === 'manual')) {
     return { ok: false, message: notStartedMessage(cfg.localLaunchPolicy, localBrowserPower) }
   }
-  const { localBrowserInfo } = await import('./cdp/launcher.ts')
-  if (localBrowserInfo() !== null) return { ok: true }
+  const { localBrowserInfo, localBrowserRecord } = await import('./cdp/launcher.ts')
+  // A record whose pid is still alive is NOT enough to skip the launch path.
+  //
+  // `localBrowserInfo()` only checks `isAlive(pid)`; it never probes the port.
+  // A launcher record from an earlier session can name a pid that has since
+  // been recycled by an unrelated process, and the early return then reports
+  // "already running" for a browser that is not listening at all — which is
+  // exactly how the tools ended up driving a DIFFERENT Chrome than the panel
+  // (measured: launcher.json pid gone + port refused while browser.json pid
+  // answered on another port). Probing here costs one HTTP request and makes
+  // the reuse claim true.
+  if (localBrowserInfo() !== null) {
+    const record = localBrowserRecord()
+    const endpoint = record?.endpoint ?? ''
+    const alive = endpoint !== '' && (await probeEndpoint(endpoint, { timeoutMs: Math.min(2_000, cfg.cdpProbeTimeoutMs) })).ok
+    if (alive) return { ok: true }
+    ctx.logger?.info?.('dsh-browser-cdp: launcher record is stale (pid alive, endpoint silent); relaunching instead of reusing it')
+  }
   const attach = await refreshAttach({
     targets: cfg.links,
     activeTargetId: cfg.activeTargetId,

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { constants, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -3717,13 +3717,13 @@ var CdpClient = class {
 			params
 		};
 		if (sessionId) payload.sessionId = sessionId;
-		return new Promise((resolve, reject) => {
+		return new Promise((resolve$1, reject) => {
 			const timer = setTimeout(() => {
 				this.pending.delete(id);
 				reject(/* @__PURE__ */ new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
 			}, timeoutMs);
 			this.pending.set(id, {
-				resolve,
+				resolve: resolve$1,
 				reject,
 				timer
 			});
@@ -4880,7 +4880,7 @@ async function resolveCaptureSource({ sessions, targetId, browserPid, platform: 
 //#region src/worker/capture-ffmpeg.ts
 const defaultSpawn = spawn;
 function runProbe(path, argv, spawn$1, timeoutMs, captureOutput = false) {
-	return new Promise((resolve) => {
+	return new Promise((resolve$1) => {
 		let child;
 		let output = "";
 		let settled = false;
@@ -4888,7 +4888,7 @@ function runProbe(path, argv, spawn$1, timeoutMs, captureOutput = false) {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			resolve({
+			resolve$1({
 				ok,
 				output
 			});
@@ -4904,7 +4904,7 @@ function runProbe(path, argv, spawn$1, timeoutMs, captureOutput = false) {
 				] : "ignore"
 			});
 		} catch {
-			resolve({
+			resolve$1({
 				ok: false,
 				output
 			});
@@ -5180,7 +5180,7 @@ var FfmpegCaptureBackend = class {
 				message: this.stderr.toString("utf8") || `FFmpeg exited unexpectedly (${code ?? signal})`
 			});
 		});
-		await new Promise((resolve, reject) => {
+		await new Promise((resolve$1, reject) => {
 			const finish = (callback, value) => {
 				clearTimeout(timer);
 				clearInterval(check);
@@ -5188,7 +5188,7 @@ var FfmpegCaptureBackend = class {
 			};
 			const timer = setTimeout(() => finish(reject, /* @__PURE__ */ new Error("FFmpeg did not produce an MP4 init segment within 8 seconds")), 8e3);
 			const check = setInterval(() => {
-				if (initialized) finish(resolve, void 0);
+				if (initialized) finish(resolve$1, void 0);
 				else if (this.child !== child) finish(reject, /* @__PURE__ */ new Error("FFmpeg exited before the MP4 init segment"));
 			}, 20);
 		}).catch(async (error) => {
@@ -5211,18 +5211,18 @@ var FfmpegCaptureBackend = class {
 			try {
 				child.stdin?.write("q\n");
 			} catch {}
-			await Promise.race([new Promise((resolve) => child.once("exit", () => resolve())), new Promise((resolve) => setTimeout(() => resolve(), 1500))]);
+			await Promise.race([new Promise((resolve$1) => child.once("exit", () => resolve$1())), new Promise((resolve$1) => setTimeout(() => resolve$1(), 1500))]);
 			if (child.exitCode === null) {
 				try {
 					child.kill("SIGTERM");
 				} catch {}
-				await Promise.race([new Promise((resolve) => child.once("exit", () => resolve())), new Promise((resolve) => setTimeout(() => resolve(), 1e3))]);
+				await Promise.race([new Promise((resolve$1) => child.once("exit", () => resolve$1())), new Promise((resolve$1) => setTimeout(() => resolve$1(), 1e3))]);
 			}
 			if (child.exitCode === null) {
 				try {
 					child.kill("SIGKILL");
 				} catch {}
-				await new Promise((resolve) => child.once("exit", () => resolve()));
+				await new Promise((resolve$1) => child.once("exit", () => resolve$1()));
 			}
 			this.stopping = null;
 			this.onVideoEnd({
@@ -6764,7 +6764,7 @@ function createEndpointResolver(io, paths) {
 			instanceKey: instanceKey(c.pid, c.port)
 		};
 	}
-	async function resolve() {
+	async function resolve$1() {
 		const env = envCandidate(io.env);
 		if (env !== null && env.trustWsUrl === true) return {
 			wsUrl: env.wsUrl,
@@ -6801,7 +6801,7 @@ function createEndpointResolver(io, paths) {
 		return `${a}:${state?.port ?? "-"}|${b}:${launcher?.port ?? "-"}`;
 	}
 	return {
-		resolve,
+		resolve: resolve$1,
 		fingerprint,
 		remoteAuthoritative: envRemote
 	};
@@ -6844,9 +6844,49 @@ async function pickForegroundId(pages, visibility) {
 }
 
 //#endregion
+//#region src/dsh-home.ts
+/** The directory name DSH uses under the OS home by default. */
+const DSH_HOME_DIR_NAME = ".dsh";
+/** Environment variable that overrides the default harness home. */
+const DSH_HOME_ENV = "DSH_HOME";
+/**
+* Resolve the harness home: `$DSH_HOME` when it names a path, else `~/.dsh`.
+*
+* An empty or whitespace-only `$DSH_HOME` counts as unset, so a blank
+* override never resolves the home to the working directory — the same rule
+* the harness applies.
+*/
+function resolveDshHome(env = process.env) {
+	const fromEnv = env[DSH_HOME_ENV];
+	if (fromEnv !== void 0 && fromEnv.trim().length > 0) return resolve(expandHome(fromEnv));
+	return join(homedir(), DSH_HOME_DIR_NAME);
+}
+/**
+* Join path segments onto the harness home, without creating anything.
+* An empty list returns the home itself.
+*/
+function dshHomePath(...segments) {
+	return join(resolveDshHome(), ...segments);
+}
+/** `~` and `~/…` as the OS home, otherwise the path as written. */
+function expandHome(path) {
+	if (path === "~") return homedir();
+	if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
+	return path;
+}
+/**
+* Where this plugin caches what it downloads: `<home>/cache/dsh-browser-cdp`.
+* `cacheRoot` — when a caller has one (ffmpeg's shared manager is keyed per
+* root) — wins, as before.
+*/
+function pluginCacheRoot(cacheRoot) {
+	return cacheRoot || dshHomePath("cache", "dsh-browser-cdp");
+}
+
+//#endregion
 //#region src/cdp/launcher.ts
 function defaultLauncherStatePath() {
-	return join(homedir(), ".dsh", "cache", "dsh-browser-cdp", "launcher.json");
+	return join(pluginCacheRoot(), "launcher.json");
 }
 
 //#endregion
@@ -7418,8 +7458,8 @@ async function connectLoop() {
 		}
 		try {
 			const ws = new import_websocket.default(browser.wsUrl);
-			await new Promise((resolve, reject) => {
-				ws.addEventListener("open", () => resolve(), { once: true });
+			await new Promise((resolve$1, reject) => {
+				ws.addEventListener("open", () => resolve$1(), { once: true });
 				ws.addEventListener("error", () => reject(/* @__PURE__ */ new Error("ws error")), { once: true });
 			});
 			const cdp = new CdpClient(ws);
@@ -7433,9 +7473,9 @@ async function connectLoop() {
 			verifySkips = 0;
 			publishStatus({ browserConnected: true });
 			await manager.browserConnected();
-			await new Promise((resolve) => {
-				ws.addEventListener("close", () => resolve(), { once: true });
-				ws.addEventListener("error", () => resolve(), { once: true });
+			await new Promise((resolve$1) => {
+				ws.addEventListener("close", () => resolve$1(), { once: true });
+				ws.addEventListener("error", () => resolve$1(), { once: true });
 			});
 			await manager.browserDisconnected();
 			await sessions.dispose();
@@ -7487,7 +7527,7 @@ async function maybeReplaceEndpoint() {
 	} catch {}
 }
 function sleep(ms) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+	return new Promise((resolve$1) => setTimeout(resolve$1, ms));
 }
 function stopSiblingWorkers() {
 	const self = process.pid;
@@ -8039,7 +8079,7 @@ async function main() {
 			});
 		}
 	});
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	await new Promise((resolve$1) => server.listen(0, "127.0.0.1", resolve$1));
 	const port = server.address().port;
 	mkdirSync(STATE_DIR, { recursive: true });
 	writeFileSync(CAST_STATE_FILE, JSON.stringify({

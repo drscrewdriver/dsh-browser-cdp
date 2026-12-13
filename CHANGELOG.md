@@ -1,5 +1,29 @@
 ## Unreleased
 
+**修复：插件自己的落盘路径跟随 `$DSH_HOME`，不再写死 `~/.dsh`。**
+
+### 现象
+DSH 允许用 `$DSH_HOME` 把整个用户数据根目录搬离系统盘（桌面端每次启动都会设置它）。但本插件
+所有自有路径都写成 `join(homedir(), '.dsh', …)`，从不读这个变量：宿主迁移后，受管浏览器的
+profile（`chrome-profile` / `obscura-profile`）、启动登记（`launcher.json`）、托管 FFmpeg 缓存，
+以及两份诊断文件（`bcdp-panel-build.log` / `bcdp-panel-stats.json`）仍然落回 `~/.dsh`——
+在 Windows 上通常就是用户刚刚把 DSH 挪走的那块系统盘；doctor 的 `findUpstreamPluginInstall`
+也去错了 `profiles/`，查不到旧插件。
+
+### 改了什么
+- **新增 `src/dsh-home.ts`**：`resolveDshHome()` / `dshHomePath()` / `pluginCacheRoot()`，
+  优先级与宿主 `@deepseek-ai/dsh-home-paths` 一致——`$DSH_HOME`（空白视为未设，不会解析到工作目录）
+  → `~/.dsh`。解析器在此 vendored 而非 import：该包不是本插件的（peer）依赖，而它只有四行。
+- **六处写死路径全部改走它**：`cdp/launcher.ts`（lightpanda / obscura 二进制发现、`obscura-profile`、
+  `launcher.json`、`chrome-profile`）、`ffmpeg-installation.ts`（`defaultFfmpegCacheRoot`）、
+  `cast-server.ts`（panel build 日志）、`index.ts`（panel 统计快照、`findUpstreamPluginInstall`）。
+- `defaultFfmpegCacheRoot(home)` 的可选参数早于本次改动、仍有调用方传入，予以保留：它指 OS home，
+  传入非默认值时行为不变；不传时走 harness home。
+
+### 兼容性
+未设 `$DSH_HOME` 的安装（绝大多数）路径逐一不变——同一批函数在两种环境下实跑核对过。
+`npm run build` 幂等，`lib/` `bin/` 产物随本次一起提交（CI 的 `git diff --exit-code -- lib bin` 守这条线）。
+
 **适配 DSH 0.3：注册面按宿主三路分派（A `when` / B `AgentToolRegistry` / C 实例级），`engines.dsh` 去掉上界。**
 
 ### 为什么

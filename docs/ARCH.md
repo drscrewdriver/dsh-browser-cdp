@@ -37,6 +37,11 @@ ego-browser/
 `dsh-plugin.json` 的 `facets.host.entry`），所以**改 src 必须 build 并一起提交**，
 否则装包后跑的是旧代码。CI 用 `git diff --exit-code -- lib bin` 守这条线。
 
+**落盘路径约定**：凡写到 DSH 用户数据根目录下的路径（缓存、profile、登记、诊断文件），一律经
+`src/dsh-home.ts`（`dshHomePath()` / `pluginCacheRoot()`）解析，**不要**写 `join(homedir(), '.dsh', …)`——
+用户可用 `$DSH_HOME` 把根目录搬离系统盘（桌面端每次启动都设），写死会让插件往错误的盘写。
+只有归属 OS 而非 DSH 的路径（`~/.local/bin`、`$LOCALAPPDATA`、XDG state）才直接用 `homedir()`。
+
 ---
 
 ## 2. lib/index.js — 工具层（最大、最重要）

@@ -10,9 +10,16 @@ import { createGunzip } from 'node:zlib'
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { platformManifest, rewriteGithubUrl } from './ffmpeg-manifest.ts'
 import { probeFfmpeg, type SpawnFn } from './ffmpeg-probe.ts'
+import { pluginCacheRoot } from './dsh-home.ts'
 
-export function defaultFfmpegCacheRoot(home: string = homedir()): string {
-  return join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'ffmpeg')
+/**
+ * `<home>/cache/dsh-browser-cdp/ffmpeg`, under the harness home — `$DSH_HOME`
+ * when set, else `~/.dsh`. The optional `home` argument predates this and is
+ * kept for callers that pass one; it names the OS home, not the harness home.
+ */
+export function defaultFfmpegCacheRoot(home?: string): string {
+  if (home !== undefined && home !== homedir()) return join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'ffmpeg')
+  return join(pluginCacheRoot(), 'ffmpeg')
 }
 
 // 共享作用域键随插件标识一起改名：它只在同一进程内用于跨实例去重，

@@ -93,6 +93,18 @@ describe('② local mode must inject the managed endpoint', () => {
     withCache(managedReadyRow, () => {
       const env = resolveEgoEnv({ cdpMode: 'local' }, { platform: 'win32', baseEnv: {} })
       expect(env.EGO_LINUX_CDP_URL).toBe(managedReadyRow.wsUrl)
+      expect(env.EGO_LINUX_CDP_MANAGED).toBe('1')
+    })
+  })
+
+  it('does not mark an external loopback endpoint as managed during a mode change', () => {
+    withCache({ ...managedReadyRow, mode: 'auto', endpointSource: 'remote' }, () => {
+      const env = resolveEgoEnv({ cdpMode: 'local' }, {
+        platform: 'win32',
+        baseEnv: { EGO_LINUX_CDP_MANAGED: '1' },
+      })
+      expect(env.EGO_LINUX_CDP_URL).toBe(managedReadyRow.wsUrl)
+      expect(env.EGO_LINUX_CDP_MANAGED).toBeUndefined()
     })
   })
 

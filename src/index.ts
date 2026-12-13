@@ -875,7 +875,16 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   // change — see the `triggerCdpRefresh` wiring in apply(). The cache, not
   // this function, owns the probe; this function only applies the decision.
   const decision = decideCdpAttach(cfg)
-  if (decision.kind === 'inject') env[EGO_LINUX_CDP_URL] = decision.wsUrl
+  delete env.EGO_LINUX_CDP_MANAGED
+  if (decision.kind === 'inject') {
+    env[EGO_LINUX_CDP_URL] = decision.wsUrl
+    // Use the probe's launch provenance. A user-supplied loopback endpoint
+    // is still an external browser.
+    const { endpointSource } = defaultAttachCache.get()
+    if (endpointSource === 'local' || endpointSource === 'local-launch' || endpointSource === 'local-fallback') {
+      env.EGO_LINUX_CDP_MANAGED = '1'
+    }
+  }
   // ── R4: cursor HUD material (drawn into screenshots by the runtime) ─────
   if (env.EGO_LINUX_CURSOR === undefined && cfg?.cursorHud !== undefined) {
     env.EGO_LINUX_CURSOR = cfg.cursorHud ? '1' : '0'

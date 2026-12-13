@@ -109,7 +109,7 @@ export function selectOrphans(live, spaces, seenAt, now, graceMs) {
   return { orphans, next };
 }
 
-export function createTaskSpacesApi(cdp) {
+export function createTaskSpacesApi(cdp, { ownsBrowser } = {}) {
   /**
    * Which space *this process* is working in.
    *
@@ -329,39 +329,8 @@ export function createTaskSpacesApi(cdp) {
     return true;
   }
 
-  /** Drop tabs the user closed, and spaces left with none. */
-  async function reconcile(state) {
-    const live = await livePageTargets();
+  async function pruneOrphans(state, live) {
     let changed = false;
-
-    for (const space of state.spaces) {
-      const kept = (space.targetIds || []).filter((id) => live.has(id));
-      if (kept.length !== (space.targetIds || []).length) {
-        space.targetIds = kept;
-        changed = true;
-      }
-      // Remembered while the pages are alive, so a restart has something to
-      // match them back by.
-      if (kept.length > 0) {
-        const urls = kept.map((id) => live.get(id).url).filter(Boolean);
-        // A space that has ever held a real page is never "opened and never
-        // used", however blank it looks right now — a tab is momentarily
-        // about:blank on every navigation.
-        if (!space.lastContentAt && urls.some((url) => url !== "about:blank")) {
-          space.lastContentAt = Date.now();
-          changed = true;
-        }
-        if (urls.join("\n") !== (space.urls || []).join("\n")) {
-          space.urls = urls;
-          changed = true;
-        }
-      }
-    }
-
-    if (readoptRestoredPages(state, live)) changed = true;
-    if (await pruneAbandoned(state, live)) changed = true;
-    if (await pruneIdle(state)) changed = true;
-
     // [local patch, see runtime/PATCHES.md] Issue #67 (reconcile half): a page
     // target claimed by no space — the residue of a crash-restore or a tab a
     // human opened by hand — never leaves on its own, because pruneIdle /
@@ -393,6 +362,48 @@ export function createTaskSpacesApi(cdp) {
     for (const id of orphanPlan.orphans) delete nextOrphans[id];
     if (JSON.stringify(nextOrphans) !== JSON.stringify(state.orphans || {})) {
       state.orphans = nextOrphans;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Drop tabs the user closed, and spaces left with none. */
+  async function reconcile(state) {
+    const live = await livePageTargets();
+    let changed = false;
+
+    for (const space of state.spaces) {
+      const kept = (space.targetIds || []).filter((id) => live.has(id));
+      if (kept.length !== (space.targetIds || []).length) {
+        space.targetIds = kept;
+        changed = true;
+      }
+      // Remembered while the pages are alive, so a restart has something to
+      // match them back by.
+      if (kept.length > 0) {
+        const urls = kept.map((id) => live.get(id).url).filter(Boolean);
+        // A space that has ever held a real page is never "opened and never
+        // used", however blank it looks right now — a tab is momentarily
+        // about:blank on every navigation.
+        if (!space.lastContentAt && urls.some((url) => url !== "about:blank")) {
+          space.lastContentAt = Date.now();
+          changed = true;
+        }
+        if (urls.join("\n") !== (space.urls || []).join("\n")) {
+          space.urls = urls;
+          changed = true;
+        }
+      }
+    }
+
+    // A matching URL cannot establish ownership in an attached browser.
+    if (ownsBrowser && readoptRestoredPages(state, live)) changed = true;
+    if (await pruneAbandoned(state, live)) changed = true;
+    if (await pruneIdle(state)) changed = true;
+    if (ownsBrowser) {
+      if (await pruneOrphans(state, live)) changed = true;
+    } else if (Object.keys(state.orphans || {}).length > 0) {
+      state.orphans = {};
       changed = true;
     }
 

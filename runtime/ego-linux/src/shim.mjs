@@ -18,7 +18,8 @@ export async function createEgoShim({ headless = false } = {}) {
   const { wsUrl, port } = await ensureBrowser({ headless });
   const cdp = await connectCdp(wsUrl);
 
-  const taskSpaces = createTaskSpacesApi(cdp);
+  const ownsBrowser = !process.env.EGO_LINUX_CDP_URL || process.env.EGO_LINUX_CDP_MANAGED === "1";
+  const taskSpaces = createTaskSpacesApi(cdp, { ownsBrowser });
   // Downloads are armed per browser context, and a space owns one — so the
   // harness's context-less setDownloadBehavior has to be aimed at the space the
   // agent is actually in. See aimDownloadsAtCurrentSpace in transport.mjs.

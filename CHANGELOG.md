@@ -1,3 +1,9 @@
+## 1.32.4 (2026-12-16)
+
+**修复外部 CDP 接入时用户手动打开的标签页被当作孤儿关闭（issue #39，吸收 PR #43）**：通过远程 CDP 端点接入用户自己的浏览器时，任务空间仍跟踪已记录的标签页，但不再把未认领的标签页判定为孤儿并关闭，也不再仅凭相同 URL 把现有标签页认领为恢复的页面。受管启动器启动的浏览器（含显式本地模式与本地回落）保留原有的孤儿清理与恢复页面认领；普通 loopback CDP 端点仍按外部浏览器处理。
+
+**English:** Preserve unclaimed tabs when attached to an external CDP browser (issue #39, absorbed from PR #43): external endpoints no longer prune unclaimed tabs or adopt tabs by URL match; browsers launched by the managed launcher keep orphan pruning and restored-page adoption.
+
 ## 1.32.3 (2026-12-16)
 
 **修复 registry 模式下 `bcdp_help` 之后工具面不增长（issue #45）**：在 `AgentToolRegistry` 路径（宿主 0.2.3-alpha.3+，含 0.3.0-rc.x）上，`pulseActivity()` 原先用 `ctx.agents.get(sessionId)` 找要同步的 Agent；本插件没有 inject `agents`，cordis 读属性直接抛错，`safeAgents()` 吞掉后返回 `undefined`，`sync()` 永不执行——深度在涨、名单停在入口的 1 个工具。修复把工具调用自带的 `exec.agent` 传给 pulse（`bcdp_help` / `bcdp_status` / `bcdp_doctor` 三处），`ctx.agents` 查询只作无 agent 调用的兜底（`pulseAgent()`，`src/toolSink.ts`）。

@@ -1,3 +1,9 @@
+## 1.33.0 (2026-12-16)
+
+**浮动观察窗面板可调尺寸、动作条可换行（issue #37，PR #52）**：`.dsh-ego-livebadge` 允许换行（`flex-wrap:wrap; row-gap:5px; min-width:0`），中文按钮不再被压成一字竖列；面板内 `[hidden]` 以 `display:none !important` 生效，尺寸预设行与动作药丸的显隐恢复；`setTitle` 改为按 id 取标题标签，标题不再被动作药丸顶掉；面板新增右侧/底部/右下角三个拖拽把手（最小 340×240，视口 16px 边距钳制），尺寸持久化在 `localStorage` 的 `dsh.ego.watch.panelSize`；`snapPanelToFab` 用真实 `offsetWidth` 钳制。
+
+**English:** Make the floating watch panel resizable and wrap the live action strip (issue #37, PR #52): the action badge wraps instead of collapsing CJK labels into one-character columns, `[hidden]` now wins inside the panel, the title is addressed by id, and right/bottom/corner resize grips persist the panel size to localStorage.
+
 ## 1.32.4 (2026-12-16)
 
 **修复外部 CDP 接入时用户手动打开的标签页被当作孤儿关闭（issue #39，吸收 PR #43）**：通过远程 CDP 端点接入用户自己的浏览器时，任务空间仍跟踪已记录的标签页，但不再把未认领的标签页判定为孤儿并关闭，也不再仅凭相同 URL 把现有标签页认领为恢复的页面。受管启动器启动的浏览器（含显式本地模式与本地回落）保留原有的孤儿清理与恢复页面认领；普通 loopback CDP 端点仍按外部浏览器处理。

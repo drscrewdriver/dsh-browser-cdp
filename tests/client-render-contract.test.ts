@@ -86,4 +86,17 @@ describe('floating panel layout contract (upstream #37)', () => {
     expect(source).toContain('const pw = panel.offsetWidth > 0')
     expect(source).toContain('? panel.offsetWidth')
   })
+
+  it('the floating panel can be resized by drag and remembers the chosen box', () => {
+    // Three grips on the inside edge resize the panel itself (the chrome's
+    // 尺寸预设 / 尺寸同步 size the real browser window, a different control).
+    expect(source).toContain('min-width: 340px; min-height: 240px')
+    expect(source).toContain('.dsh-ego-panel-resize-corner')
+    expect(source).toContain("PANEL_SIZE_KEY = 'dsh.ego.watch.panelSize'")
+    expect(source).toContain('makePanelResizeHandle(resizeCorner, true, true)')
+    expect(source).toContain('savePanelSize()')
+    // The tooltip lives in the dictionary (both locales), not as hard-coded copy.
+    const locales = readFileSync(fileURLToPath(new URL('../src/client/locales.ts', import.meta.url)), 'utf8')
+    expect(locales.match(/panelResizeHint:/g)?.length ?? 0).toBe(2)
+  })
 })

@@ -47,6 +47,7 @@ export const SPACE_META_EN: Record<string, string> = {
   handoffTakeover: 'Take over',
   handoffReleaseHint: 'Give the page back to the agent now -- nothing is queued',
   handoffTakeoverHint: 'Drive this page yourself; page-changing bcdp_* calls answer USER_CONTROLLING immediately',
+  panelResizeHint: 'Drag to resize this floating panel',
 }
 
 /** 中文词条。 */
@@ -78,4 +79,5 @@ export const SPACE_META_ZH: Record<string, string> = {
   handoffTakeover: '我接手',
   handoffReleaseHint: '立刻把页面交回 agent——不排队、不延迟',
   handoffTakeoverHint: '自己操作这个页面；期间改页面的 bcdp_* 调用会立刻返回 USER_CONTROLLING',
+  panelResizeHint: '拖动调整悬浮窗大小',
 }

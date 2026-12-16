@@ -736,6 +736,9 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 #dsh-ego-panel {
   position: fixed; left: 0; top: 0; z-index: 9998;
   width: 408px; max-height: 78vh;
+  /* User-resizable: three grips (right / bottom / corner) resize the real
+     panel and persist the chosen box; 408px stays the default column. */
+  min-width: 340px; min-height: 240px;
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid rgba(255,255,255,.12);
   border-radius: 16px;
@@ -762,6 +765,18 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
    pill's 4s hide timer does nothing (upstream #37). */
 #dsh-ego-panel [hidden] { display: none !important; }
 #dsh-ego-panel.open-drawer { width: 640px; }
+/* Resize grips. They sit on the inside edge so overflow:hidden keeps the
+   rounded silhouette; the corner also draws a small diagonal affordance. */
+#dsh-ego-panel .dsh-ego-panel-resize { position:absolute; z-index:20; background:transparent; touch-action:none; }
+.dsh-ego-panel-resize-right { top:8px; bottom:20px; right:0; width:5px; cursor:col-resize; }
+.dsh-ego-panel-resize-bottom { left:8px; right:20px; bottom:0; height:6px; cursor:row-resize; }
+.dsh-ego-panel-resize-corner { right:0; bottom:0; width:20px; height:20px; cursor:nwse-resize; }
+.dsh-ego-panel-resize-corner::after { content:""; position:absolute; right:4px; bottom:4px;
+  width:8px; height:8px; border-right:2px solid rgba(255,255,255,.45);
+  border-bottom:2px solid rgba(255,255,255,.45); border-bottom-right-radius:2px; }
+#dsh-ego-panel .dsh-ego-panel-resize:hover { background: rgba(217,119,87,.22); }
+#dsh-ego-panel .dsh-ego-panel-resize-corner:hover { background: transparent; }
+#dsh-ego-panel .dsh-ego-panel-resize-corner:hover::after { border-color: rgba(255,190,160,.95); }
 
 /* FAB press / open feedback */
 #dsh-ego-fab:active { transform: scale(.95); }
@@ -3517,7 +3532,11 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// existing pixel clamp still guards on-screen placement. Legacy {x,y}
 				// archives are normalized against the current viewport on load.
 				const vpFab = (): Viewport => ({ vw: window.innerWidth, vh: window.innerHeight, w: FAB_W, h: FAB_H })
-				const vpPanel = (): Viewport => ({ vw: window.innerWidth, vh: window.innerHeight, w: PANEL_W, h: 520 })
+				const vpPanel = (): Viewport => {
+					const w = panel.offsetWidth || PANEL_W
+					const h = panel.offsetHeight || 520
+					return { vw: window.innerWidth, vh: window.innerHeight, w, h }
+				}
 				const loadRatio = (key: string, vp: Viewport): RatioPos | null => {
 					try { return normalizeStored(JSON.parse(localStorage.getItem(key) || 'null'), vp) } catch { return null }
 				}
@@ -3562,7 +3581,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// Re-anchor the ball on its stored fraction whenever the viewport
 				// changes (maximize / resolution / zoom); an open panel re-snaps to the
 				// moved ball, a closed one re-snaps when it next opens.
-				window.addEventListener('resize', () => { placeFab(); if (!panel.hidden) snapPanelToFab() })
+				window.addEventListener('resize', () => { placeFab(); clampPanelSize(); if (!panel.hidden) snapPanelToFab() })
 				let suppressFabClick = false
 				/**
 				 * Make `el` drag the FAB or the panel (`which` = 'fab' | 'panel').
@@ -3616,6 +3635,85 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// Ball drags the ball; the panel header drags the panel. Independent.
 				makeDraggable(fab, 'fab')
 				makeDraggable(panel.querySelector('#dsh-ego-head'), 'panel')
+
+				// ── user-resizable panel ─────────────────────────────────────
+				// Three grips on the inside edge resize the floating panel itself;
+				// the chrome's 尺寸预设 / 尺寸同步 still size the REAL browser window.
+				// The chosen box persists in localStorage; 408px stays the default.
+				const PANEL_SIZE_KEY = 'dsh.ego.watch.panelSize'
+				const PANEL_MIN_W = 340, PANEL_MIN_H = 240
+				let panelW = PANEL_W
+				const clampPanelBox = (w: number, h: number) => ({
+					w: Math.max(PANEL_MIN_W, Math.min(Math.max(PANEL_MIN_W, window.innerWidth - 16), w)),
+					h: Math.max(PANEL_MIN_H, Math.min(Math.max(PANEL_MIN_H, window.innerHeight - 16), h)),
+				})
+				const applyPanelSize = (w: number, h: number | null) => {
+					const box = clampPanelBox(w, h != null ? h : (panel.offsetHeight || PANEL_MIN_H))
+					panelW = box.w
+					panel.style.width = box.w + 'px'
+					if (h != null) {
+						panel.style.height = box.h + 'px'
+						panel.style.maxHeight = 'none'
+					}
+				}
+				const savePanelSize = () => {
+					try {
+						localStorage.setItem(PANEL_SIZE_KEY, JSON.stringify({ w: Math.round(panelW), h: Math.round(panel.offsetHeight) }))
+					} catch {}
+				}
+				const clampPanelSize = () => {
+					if (panel.hidden) return
+					applyPanelSize(panel.offsetWidth || panelW, panel.offsetHeight)
+				}
+				try {
+					const savedSize = JSON.parse(localStorage.getItem(PANEL_SIZE_KEY) || 'null')
+					if (savedSize && Number.isFinite(savedSize.w)) {
+						applyPanelSize(savedSize.w, Number.isFinite(savedSize.h) ? savedSize.h : null)
+					}
+				} catch {}
+				const makePanelResizeHandle = (el: any, horizontal: boolean, vertical: boolean) => {
+					let sx = 0, sy = 0, bw = 0, bh = 0, active = false
+					const down = (e: any) => {
+						if (e.button !== 0) return
+						active = true
+						sx = e.clientX; sy = e.clientY
+						bw = panel.offsetWidth; bh = panel.offsetHeight
+						try { el.setPointerCapture(e.pointerId) } catch {}
+						el.classList.add('dsh-ego-dragging')
+						e.preventDefault()
+						e.stopPropagation()
+					}
+					const move = (e: any) => {
+						if (!active) return
+						applyPanelSize(horizontal ? bw + (e.clientX - sx) : bw, vertical ? bh + (e.clientY - sy) : bh)
+					}
+					const up = (e: any) => {
+						if (!active) return
+						active = false
+						el.classList.remove('dsh-ego-dragging')
+						try { el.releasePointerCapture(e.pointerId) } catch {}
+						savePanelSize()
+					}
+					el.addEventListener('pointerdown', down)
+					el.addEventListener('pointermove', move)
+					el.addEventListener('pointerup', up)
+					el.addEventListener('pointercancel', up)
+				}
+				const resizeRight = document.createElement('div')
+				resizeRight.className = 'dsh-ego-panel-resize dsh-ego-panel-resize-right'
+				resizeRight.title = wt('panelResizeHint')
+				const resizeBottom = document.createElement('div')
+				resizeBottom.className = 'dsh-ego-panel-resize dsh-ego-panel-resize-bottom'
+				resizeBottom.title = wt('panelResizeHint')
+				const resizeCorner = document.createElement('div')
+				resizeCorner.className = 'dsh-ego-panel-resize dsh-ego-panel-resize-corner'
+				resizeCorner.title = wt('panelResizeHint')
+				panel.appendChild(resizeCorner)
+				panel.appendChild(resizeRight)
+				panel.appendChild(resizeBottom)
+				makePanelResizeHandle(resizeRight, true, false)
+				makePanelResizeHandle(resizeBottom, false, true)
+				makePanelResizeHandle(resizeCorner, true, true)
 
 				const setOpen = (open: any) => {
 					if (open) {

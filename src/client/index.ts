@@ -83,12 +83,12 @@ import { PHASE_CLASS, createPhaseTracker, sessionPhase } from './session-phase'
 		// to `@deepseek-ai/dsh-client-store` (packages/client/store); the browser
 		// module graph now resolves the store as a static module under the plain
 		// package id (no `/client` subpath). createSnapshotStore kept its shape.
-		var React = require('react')
+		const React = require('react')
 		// 0.1.0/0.1.1 宿主模块表没有 @deepseek-ai/dsh-client-store——静态 require
 		// 会让整个 client 模块加载即砖。改为懒加载:有包用宿主的,没包用本地
 		// 极简快照仓(subscribe/getSnapshot/update 三件套,watch 面板够用)。
-		var runtimeClient: any = null
-		var createSnapshotStore: any = null
+		let runtimeClient: any = null
+		let createSnapshotStore: any = null
 		function ensureSnapshotStoreCreator(): any {
 			if (createSnapshotStore !== null) return createSnapshotStore
 			try {
@@ -96,12 +96,12 @@ import { PHASE_CLASS, createPhaseTracker, sessionPhase } from './session-phase'
 				createSnapshotStore = runtimeClient.createSnapshotStore
 			} catch (e) {
 				createSnapshotStore = function (initial: any) {
-					var value = initial
-					var listeners: any[] = []
+					let value = initial
+					let listeners: any[] = []
 					return {
 						subscribe: function (fn: any) { listeners.push(fn); return function () { listeners = listeners.filter(function (l: any) { return l !== fn }) } },
 						getSnapshot: function () { return value },
-						update: function (fn: any) { value = fn(value); for (var i = 0; i < listeners.length; i++) listeners[i]() },
+						update: function (fn: any) { value = fn(value); for (let i = 0; i < listeners.length; i++) listeners[i]() },
 					}
 				}
 			}
@@ -111,15 +111,15 @@ import { PHASE_CLASS, createPhaseTracker, sessionPhase } from './session-phase'
 		// glue; business plugins depend on runtime + ui-slots only). Uses
 		// React 18's built-in useSyncExternalStore with per-snapshot selector
 		// memoization via useRef.
-		var useSyncExternalStore = React.useSyncExternalStore
-		var useRef = React.useRef
+		const useSyncExternalStore = React.useSyncExternalStore
+		const useRef = React.useRef
 		function bindSnapshotSelector(source: any) {
-			var subscribe = function (fn: any) { return source.subscribe(fn) }
-			var getSnapshot = function () { return source.getSnapshot() }
+			const subscribe = function (fn: any) { return source.subscribe(fn) }
+			const getSnapshot = function () { return source.getSnapshot() }
 			return function useSelector(sel: any, eq: any) {
-				var snapshot = useSyncExternalStore(subscribe, getSnapshot)
-				var prevSnapshotRef = useRef()
-				var prevSelectedRef = useRef()
+				const snapshot = useSyncExternalStore(subscribe, getSnapshot)
+				const prevSnapshotRef = useRef()
+				const prevSelectedRef = useRef()
 				if (prevSnapshotRef.current !== snapshot) {
 					prevSnapshotRef.current = snapshot
 					prevSelectedRef.current = sel(snapshot)
@@ -140,10 +140,10 @@ import { PHASE_CLASS, createPhaseTracker, sessionPhase } from './session-phase'
 const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 
 		// ── Watch panel locale ────────────────────────────────────────────
-		var _egoLocale = (function () {
-			try { var lang = navigator.language || ''; return lang.startsWith('zh') ? 'zh' : 'en' } catch { return 'en' }
+		const _egoLocale = (function () {
+			try { const lang = navigator.language || ''; return lang.startsWith('zh') ? 'zh' : 'en' } catch { return 'en' }
 		})()
-		var watchEn = {
+		const watchEn = {
 			title: 'Agent Browser',
 			titleLive: 'Agent Browser · Live',
 			liveView: 'Live view',
@@ -284,7 +284,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizeApiOutdated: 'Size API not ready — restart DSH to load the new host build',
 			actionFailed: 'Action failed',
 		}
-		var watchZh = {
+		const watchZh = {
 			title: 'CDP 浏览器',
 			titleLive: 'CDP 浏览器 · 实时',
 			liveView: '只读观察窗',
@@ -423,7 +423,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizeApiOutdated: '尺寸接口未就绪：请重启 DSH 以加载最新 host 构建',
 			actionFailed: '操作失败',
 		}
-		var watchDict: Record<string, any> = { en: watchEn, zh: watchZh }
+		const watchDict: Record<string, any> = { en: watchEn, zh: watchZh }
 		// 元数据行词条并入两个字典：`wt()` 仍然是唯一取词路径（含 {n} 替换），
 		// 只是词条本体留在 locales.ts，以便 locale 守卫把它们当作译文而不是硬编码。
 		Object.assign(watchEn, SPACE_META_EN)
@@ -438,9 +438,9 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			return _egoLocale === 'zh' ? (label.zh || label.en || '') : (label.en || label.zh || '')
 		}
 		function wt(key: any, params: any = undefined) {
-			var dict: any = watchDict[_egoLocale] || watchEn
-			var text = dict[key] || (watchEn as any)[key] || key
-			if (params) { for (var k in params) { text = text.replace(new RegExp('{' + k + '}', 'g'), String(params[k])) } }
+			const dict: any = watchDict[_egoLocale] || watchEn
+			let text = dict[key] || (watchEn as any)[key] || key
+			if (params) { for (const k in params) { text = text.replace(new RegExp('{' + k + '}', 'g'), String(params[k])) } }
 			return text
 		}
 
@@ -450,8 +450,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// for the ACTIVE connection target, so one copy template covers a raw CDP
 		// endpoint, the ego browser, Tabbit, and the managed local Chrome.
 		function linkWhere(link: any): string {
-			var kind = (link && link.kind) || ''
-			var label = (link && link.label) || ''
+			const kind = (link && link.kind) || ''
+			const label = (link && link.label) || ''
 			if (kind === 'lightpanda') return ''
 			if (kind === 'ego-cli') return wt('whereEgo')
 			if (kind === 'tabbit-cli') return wt('whereTabbit')
@@ -471,7 +471,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// cookies down to disk. ego CLI and Tabbit own their profiles; Lightpanda
 		// has no profile UI — showing "save login" for them is a dead end.
 		function linkFlushable(link: any): boolean {
-			var kind = (link && link.kind) || ''
+			const kind = (link && link.kind) || ''
 			return kind !== 'ego-cli' && kind !== 'tabbit-cli' && kind !== 'lightpanda'
 		}
 
@@ -507,7 +507,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function createKeyboardProxy(send: any) {
-			var input = document.createElement('textarea')
+			const input = document.createElement('textarea')
 			input.className = 'dsh-ego-keyboard-proxy'
 			input.tabIndex = -1
 			input.setAttribute('autocomplete', 'off')
@@ -515,23 +515,23 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			input.setAttribute('spellcheck', 'false')
 			input.style.cssText = 'position:fixed;z-index:2147483647;width:1px;height:1px;opacity:.01;pointer-events:none;resize:none;padding:0;border:0;left:0;top:0;'
 			document.body.appendChild(input)
-			var composing = false
-			var armed = false
-			var activeTargetId: any = null
-			var pressed = new Map()
-			var lastCompositionText = '', lastCompositionAt = 0, lastPasteText = '', lastPasteAt = 0
-			var blurCount = 0, lastBlurAt = 0
-			var modifiers = function (e: any) { return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0) }
-			var keyId = function (e: any) { return e.code || e.key }
-			var keyPayload = function (e: any) { return { key: e.key, code: e.code || '', modifiers: modifiers(e), autoRepeat: !!e.repeat, windowsVirtualKeyCode: Number(e.keyCode || e.which || 0) } }
-			var isDshInput = function (target: any) {
+			let composing = false
+			let armed = false
+			let activeTargetId: any = null
+			const pressed = new Map()
+			let lastCompositionText = '', lastCompositionAt = 0, lastPasteText = '', lastPasteAt = 0
+			let blurCount = 0, lastBlurAt = 0
+			const modifiers = function (e: any) { return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0) }
+			const keyId = function (e: any) { return e.code || e.key }
+			const keyPayload = function (e: any) { return { key: e.key, code: e.code || '', modifiers: modifiers(e), autoRepeat: !!e.repeat, windowsVirtualKeyCode: Number(e.keyCode || e.which || 0) } }
+			const isDshInput = function (target: any) {
 				if (!target || target === input) return false
-				var tag = target.tagName
+				const tag = target.tagName
 				if (tag === 'INPUT' || tag === 'TEXTAREA') return true
 				if (target.isContentEditable) return true
 				return false
 			}
-			var releaseAllKeys = function () {
+			const releaseAllKeys = function () {
 				for (const record of pressed.values()) send(record.targetId, 'keyUp', Object.assign({}, record.payload, { autoRepeat: false }))
 				pressed.clear()
 			}
@@ -549,7 +549,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				if (e.data && activeTargetId) { e.preventDefault(); send(activeTargetId, 'insertText', { text: e.data }); input.value = '' }
 			})
 			input.addEventListener('paste', function (e) {
-				var text = e.clipboardData && e.clipboardData.getData('text/plain')
+				const text = e.clipboardData && e.clipboardData.getData('text/plain')
 				if (!text) return
 				e.preventDefault(); e.stopPropagation(); lastPasteText = text; lastPasteAt = Date.now(); if (activeTargetId) send(activeTargetId, 'insertText', { text: text }); input.value = ''
 			})
@@ -557,36 +557,36 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				e.stopPropagation()
 				if (composing || e.key === 'Process' || e.key === 'Dead') return
 				if (e.getModifierState && e.getModifierState('AltGraph') && e.key.length === 1) return
-				var isShortcut = e.ctrlKey || e.metaKey || e.altKey
-				var isControl = e.key.length > 1
+				const isShortcut = e.ctrlKey || e.metaKey || e.altKey
+				const isControl = e.key.length > 1
 				if (!isShortcut && !isControl) return
 				if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'v') return
 				if (!activeTargetId) return
-				e.preventDefault(); var payload = keyPayload(e); pressed.set(keyId(e), { targetId: activeTargetId, payload: payload }); send(activeTargetId, 'keyDown', payload)
+				e.preventDefault(); const payload = keyPayload(e); pressed.set(keyId(e), { targetId: activeTargetId, payload: payload }); send(activeTargetId, 'keyDown', payload)
 			})
 			input.addEventListener('keyup', function (e) {
 				e.stopPropagation()
-				var id = keyId(e)
-				var record = pressed.get(id)
+				const id = keyId(e)
+				const record = pressed.get(id)
 				if (!record) return
 				e.preventDefault(); pressed.delete(id); send(record.targetId, 'keyUp', keyPayload(e))
 			})
 			input.addEventListener('blur', function () {
 				if (!armed || !activeTargetId) return
-				var now = Date.now()
+				const now = Date.now()
 				if (now - lastBlurAt < 1000) { blurCount++; if (blurCount > 3) return }
 				else blurCount = 0
 				lastBlurAt = now
 				window.setTimeout(function () { if (armed && activeTargetId) { try { input.focus({ preventScroll: true }) } catch (err) { input.focus() } } }, 0)
 			})
-			var onDocKeyDown = function (e: any) {
+			const onDocKeyDown = function (e: any) {
 				if (!armed || !activeTargetId) return
 				if (e.target === input) return
 				if (composing || e.key === 'Process' || e.key === 'Dead') return
 				if (e.getModifierState && e.getModifierState('AltGraph') && e.key.length === 1) return
 				if (isDshInput(e.target) && document.activeElement === e.target) return
-				var isShortcut = e.ctrlKey || e.metaKey || e.altKey
-				var isControl = e.key.length > 1
+				const isShortcut = e.ctrlKey || e.metaKey || e.altKey
+				const isControl = e.key.length > 1
 				if (!isShortcut && !isControl) {
 					e.preventDefault(); e.stopPropagation()
 					send(activeTargetId, 'insertText', { text: e.key })
@@ -594,17 +594,17 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				}
 				if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'v') return
 				e.preventDefault(); e.stopPropagation()
-				var payload = keyPayload(e); pressed.set(keyId(e), { targetId: activeTargetId, payload: payload }); send(activeTargetId, 'keyDown', payload)
+				const payload = keyPayload(e); pressed.set(keyId(e), { targetId: activeTargetId, payload: payload }); send(activeTargetId, 'keyDown', payload)
 			}
-			var onDocKeyUp = function (e: any) {
+			const onDocKeyUp = function (e: any) {
 				if (!armed || !activeTargetId) return
 				if (e.target === input) return
-				var id = keyId(e)
-				var record = pressed.get(id)
+				const id = keyId(e)
+				const record = pressed.get(id)
 				if (!record) return
 				e.preventDefault(); e.stopPropagation(); pressed.delete(id); send(record.targetId, 'keyUp', keyPayload(e))
 			}
-			var onDocPointerDown = function (e: any) {
+			const onDocPointerDown = function (e: any) {
 				if (armed && isDshInput(e.target) && e.target !== input) {
 					armed = false; releaseAllKeys()
 				}
@@ -633,15 +633,15 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 
 		function createMsePlayer(video: any, generation: any, mime: any, onFailure: any) {
 			if (!window.MediaSource || !window.MediaSource.isTypeSupported(mime)) { onFailure(wt('streamMseUnsupported')); return function () {} }
-			var mediaSource = new MediaSource()
-			var objectUrl = URL.createObjectURL(mediaSource)
-			var abort = new AbortController()
-			var sourceBuffer: any = null, queue: any[] = [], queuedBytes = 0, disposed = false, reader: any = null, reading = false
-			var MAX_QUEUED_VIDEO_BYTES = 4 * 1024 * 1024
+			const mediaSource = new MediaSource()
+			const objectUrl = URL.createObjectURL(mediaSource)
+			const abort = new AbortController()
+			let sourceBuffer: any = null, queue: any[] = [], queuedBytes = 0, disposed = false, reader: any = null, reading = false
+			const MAX_QUEUED_VIDEO_BYTES = 4 * 1024 * 1024
 			video.src = objectUrl; video.muted = true; video.autoplay = true; video.playsInline = true
 			function appendNext() {
 				if (disposed || !sourceBuffer || sourceBuffer.updating || queue.length === 0) return
-				var chunk = queue.shift(); queuedBytes -= chunk.byteLength
+				const chunk = queue.shift(); queuedBytes -= chunk.byteLength
 				try { sourceBuffer.appendBuffer(chunk) } catch (error) { onFailure(error.message) }
 			}
 			function pump() {
@@ -660,7 +660,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				sourceBuffer.mode = 'segments'
 				sourceBuffer.addEventListener('updateend', function () {
 					if (video.buffered.length) {
-						var end = video.buffered.end(video.buffered.length - 1)
+						const end = video.buffered.end(video.buffered.length - 1)
 						if (end - video.currentTime > .8) video.currentTime = Math.max(0, end - .15)
 						if (!sourceBuffer.updating && video.buffered.start(0) < end - 3) try { sourceBuffer.remove(video.buffered.start(0), end - 2) } catch (e) {}
 					}
@@ -1029,7 +1029,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// ② mask id 另起一个。SVG 的 <mask id> 是文档级的，复用 dsh-cdp-sec-cut 会让设置导航
 		// 图标与侧栏卡共用同一份定义（几何相同所以看不出毛病，但那是隐性耦合）。
 		function ICON_TAB_BROWSER(size: any) {
-			var s = size || 16;
+			const s = size || 16;
 			return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none"><defs><mask id="dsh-cdp-tab-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M12.6 10.6 L12.6 17.67 L14.44 15.97 L15.73 18.69 L17.09 18.08 L15.8 15.43 L18.31 15.29 Z" fill="#000" stroke="#000" stroke-width="2.9" stroke-linejoin="round"/></mask></defs><g mask="url(#dsh-cdp-tab-cut)"><rect x="3.6" y="4.6" width="16.8" height="13.4" rx="2.6" stroke="currentColor" stroke-width="1.7"/><path d="M3.6 8.6h16.8" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.5"/></g><path d="M12.6 10.6 L12.6 17.67 L14.44 15.97 L15.73 18.69 L17.09 18.08 L15.8 15.43 L18.31 15.29 Z" fill="currentColor"/></svg>';
 		}
 		const ICON_REFRESH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4.5V9h-4.5"/></svg>`;
@@ -1052,24 +1052,24 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 卡的原生数据臂坐死 → 改走自家 webServer 桥 describe/mutate 读写宿主
 		// settings 服务。快照形状对齐原生 scope（value/writable 两字段卡面消费）；
 		// 路由与 server 侧 registerSettingsBridge（src/settings.ts）逐字符一致。
-		var BRIDGE_ROUTES = { describe: '/api/dsh-browser-cdp/settings/describe', mutate: '/api/dsh-browser-cdp/settings/mutate' }
+		const BRIDGE_ROUTES = { describe: '/api/dsh-browser-cdp/settings/describe', mutate: '/api/dsh-browser-cdp/settings/mutate' }
 
 		// ≤0.1.5 describe 的 descriptor.value 是「每字段 → {}」骨架（真值拆在
 		// base+user 两层）——命中即以 {...base, ...user} 重组（本卡字段全是
 		// 顶层标量/数组，浅合并即语义；session-guard isFieldSkeleton 同款）。
 		function bridgeDescriptorPlainValue(d: any) {
-			var v = d && d.value
+			const v = d && d.value
 			if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
-				var values = Object.keys(v)
-				var skeleton = values.length > 0 && values.every(function (k) {
-					var x = v[k]
+				const values = Object.keys(v)
+				const skeleton = values.length > 0 && values.every(function (k) {
+					const x = v[k]
 					return x !== null && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === 0
 				})
 				if (skeleton) {
-					var merged: any = {}
-					var pull = function (layer: any) {
+					const merged: any = {}
+					const pull = function (layer: any) {
 						if (layer !== null && typeof layer === 'object' && !Array.isArray(layer)) {
-							for (var k in layer) merged[k] = layer[k]
+							for (const k in layer) merged[k] = layer[k]
 						}
 					}
 					pull(d.base)
@@ -1081,12 +1081,12 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function makeBridgeScope() {
-			var listeners: any[] = []
-			var snapshot: any = { status: 'loading', value: undefined, writable: true, mode: 'bridge' }
-			var revision: any = undefined
-			var retriesLeft = 4
-			var inflight: any = undefined
-			function notify() { for (var i = 0; i < listeners.length; i++) listeners[i]() }
+			const listeners: any[] = []
+			let snapshot: any = { status: 'loading', value: undefined, writable: true, mode: 'bridge' }
+			let revision: any = undefined
+			let retriesLeft = 4
+			let inflight: any = undefined
+			function notify() { for (let i = 0; i < listeners.length; i++) listeners[i]() }
 			function applyDescriptor(d: any, writable: boolean) {
 				revision = typeof d.revision === 'number' ? d.revision : undefined
 				snapshot = { status: 'ready', value: bridgeDescriptorPlainValue(d), writable: writable, mode: 'bridge' }
@@ -1131,7 +1131,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				subscribe: function (listener: any) {
 					listeners.push(listener)
 					return function () {
-						var i = listeners.indexOf(listener)
+						const i = listeners.indexOf(listener)
 						if (i >= 0) listeners.splice(i, 1)
 					}
 				},
@@ -1171,13 +1171,13 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 数据臂双轨不变：rc.1+ 用 configForms 原生句柄（快照身份稳定）；≤0.1.5 无
 		// configForms 服务 → 落 webServer 桥轨。
 		function ownSettingsScope(ctx: any) {
-			var forms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
-			var scope = forms && typeof forms.get === 'function' ? forms.get('dsh-browser-cdp') : undefined
+			const forms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+			const scope = forms && typeof forms.get === 'function' ? forms.get('dsh-browser-cdp') : undefined
 			return scope || makeBridgeScope()
 		}
 
 		function mountOwnSettingsSection(ctx: any) {
-			var scope = ownSettingsScope(ctx)
+			const scope = ownSettingsScope(ctx)
 			// order 210：紧随宿主内置分节（general 0 / models 10 / plugins 15 /
 			// agent-presets 20）与记忆（200）。id 自带，不与任何内置 id 相撞。
 			ctx.slots.inject('settings.section', function () {
@@ -1212,7 +1212,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 导航图标组件：宿主给 size（请求的方形边长）与 active（该分节是否选中）。
 		// 用 currentColor 描边跟随导航行的字色，选中/悬停不用另写样式。
 		function SettingsSectionIcon(props: any) {
-			var size = typeof props.size === 'number' && props.size > 0 ? props.size : 16
+			const size = typeof props.size === 'number' && props.size > 0 ? props.size : 16
 			return React.createElement('span', {
 				style: { display: 'inline-flex', width: size + 'px', height: size + 'px', alignItems: 'center', justifyContent: 'center' },
 				dangerouslySetInnerHTML: { __html: ICON_SECTION_BROWSER },
@@ -1233,8 +1233,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 存在即判为有原生设置页（gen-2/3），不挂齿轮，避免与原生页重复 UI。
 		// shell.overlay 槽在未声明的宿主上 inject 空转不阻塞（§2：0.1.x 均有此槽）。
 		function mountGen1SettingsGear(ctx: any) {
-			var forms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
-			var hasConfigForms = !!(forms && typeof forms.get === 'function')
+			const forms = typeof ctx.get === 'function' ? ctx.get('configForms') : undefined
+			const hasConfigForms = !!(forms && typeof forms.get === 'function')
 			// `remote` is intentionally NOT in this plugin's top-level inject list, so a
 			// strict-resolver host throws when the settings namespace is touched (the throw
 			// surfaces on the `remote.settings` property access, NOT on ctx.get('remote')).
@@ -1242,15 +1242,15 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			// the property read outside aborts the entire gear mount. Degrading an unreachable
 			// remote to hasOpenDoc=false is safe because the (reachable) configForms signal
 			// still hides the gear on 0.1.7+/0.2.x, and genuine gen-1 hosts show it as intended.
-			var hasOpenDoc = false
+			let hasOpenDoc = false
 			try {
-				var remote = (typeof ctx.get === 'function' ? ctx.get('remote') : undefined) || ctx.remote
+				const remote = (typeof ctx.get === 'function' ? ctx.get('remote') : undefined) || ctx.remote
 				hasOpenDoc = !!(remote && remote.settings && typeof remote.settings.openSettingsDocument === 'function')
 			} catch (e) {
 				hasOpenDoc = false
 			}
 			if (!shouldShowGen1SettingsGear(hasConfigForms, hasOpenDoc)) return
-			var scope = makeBridgeScope()
+			const scope = makeBridgeScope()
 			ctx.slots.inject('shell.overlay', function () {
 				return ctx.slots.register({
 					name: 'shell.overlay',
@@ -1263,13 +1263,13 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 齿轮 + 浮层：React 组件，由宿主 shell.overlay 代挂（复用 FamilySettingsCard）。
 		// bottom 64px 避开宿主底部状态条；背板点击 / ✕ / Esc 关闭。文案随 _egoLocale。
 		function SettingsGearOverlay(props: any) {
-			var scope = props.scope
-			var openState = React.useState(false)
-			var isOpen = openState[0]
-			var setOpen = openState[1]
-			var h = React.createElement
-			var zh = _egoLocale === 'zh'
-			var gearTitle = zh ? 'Agent 浏览器设置' : 'Agent Browser settings'
+			const scope = props.scope
+			const openState = React.useState(false)
+			const isOpen = openState[0]
+			const setOpen = openState[1]
+			const h = React.createElement
+			const zh = _egoLocale === 'zh'
+			const gearTitle = zh ? 'Agent 浏览器设置' : 'Agent Browser settings'
 			React.useEffect(function () {
 				if (!isOpen) return
 				function onKey(e: any) { if (e && e.key === 'Escape') setOpen(false) }
@@ -1316,7 +1316,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			try { window.localStorage.setItem(foldKey(gk), open ? '1' : '0') } catch (e) { /* ignore */ }
 		}
 
-		var FAM_FIELD_GROUPS = [
+		const FAM_FIELD_GROUPS = [
 			// 工具封印：放在最前（与 prime-memory 的「工具封印」节同一位置）——
 			// 它是“今天这个会话能看到多少个工具”的唯一开关面。
 			{ gk: 'gTools', foldable: true, en: 'Tool sealing', zh: '工具封印', fields: [
@@ -1388,7 +1388,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 
 		// 文案助手：组标题/字段标题与描述（en 兜底，与 wt 同一 locale 源）。
 		function famText(item: any, kind: any) {
-			var pair = _egoLocale === 'zh' ? item.zh : item.en
+			const pair = _egoLocale === 'zh' ? item.zh : item.en
 			if (kind === 'title') return pair[0]
 			return pair[1] || ''
 		}
@@ -1400,42 +1400,42 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 折叠态与 FamGroup 同源（readFold / writeFold，键 gProxy，只进 localStorage）：
 		// 收起时**整段不渲染**，不是 CSS 隐藏 —— 隐藏的 input 仍会被 Tab 聚焦。
 		function FamProxyBlock(props: any) {
-			var h = React.createElement
-			var value = props.value || {}
-			var writable = props.writable === true
+			const h = React.createElement
+			const value = props.value || {}
+			const writable = props.writable === true
 			function t(key: any) {
-				var dict = proxyDict(_egoLocale)
+				const dict = proxyDict(_egoLocale)
 				return dict[key] || PROXY_COPY.en[key] || String(key)
 			}
-			var foldState = React.useState(function () { return readFold('gProxy') })
-			var open = foldState[0], setOpen = foldState[1]
+			const foldState = React.useState(function () { return readFold('gProxy') })
+			const open = foldState[0], setOpen = foldState[1]
 			// 输入草稿与「已存列表」是两个状态：增删只提交整组、**绝不回填草稿**，
 			// 否则用户正在输入的那一行会被下一次渲染清掉（风险 §2）。
-			var draftState = React.useState('')
-			var entry = draftState[0], setEntry = draftState[1]
-			var errState = React.useState('')
-			var errKey = errState[0], setErrKey = errState[1]
+			const draftState = React.useState('')
+			const entry = draftState[0], setEntry = draftState[1]
+			const errState = React.useState('')
+			const errKey = errState[0], setErrKey = errState[1]
 			// 拖动中的源索引（null = 没在拖）。用 state 而不是 ref：拖着时要给源行
 			// 降透明度，那是渲染结果。客户端这半边 React 是无类型的（bundle 里不引 @types），
 			// 所以不能写 `useState<number | null>` —— 类型参数在这条链上会直接编译失败。
-			var dragState = React.useState(null)
-			var dragFrom = dragState[0], setDragFrom = dragState[1]
-			var rows = proxyRowsOf(value.proxyGroup)
-			var headStyle = { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' }
-			var chevronStyle = { fontSize: '10px', lineHeight: '16px', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))' }
-			var descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
-			var inputStyle = { width: '100%', font: 'inherit', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '5px 10px', boxSizing: 'border-box' }
+			const dragState = React.useState(null)
+			const dragFrom = dragState[0], setDragFrom = dragState[1]
+			const rows = proxyRowsOf(value.proxyGroup)
+			const headStyle = { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' }
+			const chevronStyle = { fontSize: '10px', lineHeight: '16px', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))' }
+			const descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
+			const inputStyle = { width: '100%', font: 'inherit', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '5px 10px', boxSizing: 'border-box' }
 			// 标签列不折行、不参与压缩；控件列吃掉剩余宽度且允许收缩。
 			// 窄屏下标签被压成「代理模/式」的根因是 select 复用 inputStyle 的 width:100%，
 			// 它作为 flex 子项拿满整行，标签只能折行 —— 只加 nowrap 治不了，必须同时收窄控件。
-			var rowStyle = { display: 'flex', alignItems: 'center', gap: '12px', padding: '6px 0' }
-			var labelStyle = { fontSize: '13px', flex: '0 0 auto', whiteSpace: 'nowrap', paddingRight: '12px' }
-			var controlWrap = { flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }
-			var selectStyle = Object.assign({}, inputStyle, { width: 'auto', maxWidth: '100%' })
-			var btnStyle = { font: 'inherit', fontSize: '12px', cursor: writable ? 'pointer' : 'not-allowed', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', background: 'none', color: 'var(--dsw-alias-label-primary, inherit)', borderRadius: '8px', padding: '3px 9px', flex: '0 0 auto' }
-			var rowValueStyle = { flex: '1 1 auto', minWidth: 0, font: 'inherit', fontSize: '12px', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '3px 9px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+			const rowStyle = { display: 'flex', alignItems: 'center', gap: '12px', padding: '6px 0' }
+			const labelStyle = { fontSize: '13px', flex: '0 0 auto', whiteSpace: 'nowrap', paddingRight: '12px' }
+			const controlWrap = { flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }
+			const selectStyle = Object.assign({}, inputStyle, { width: 'auto', maxWidth: '100%' })
+			const btnStyle = { font: 'inherit', fontSize: '12px', cursor: writable ? 'pointer' : 'not-allowed', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', background: 'none', color: 'var(--dsw-alias-label-primary, inherit)', borderRadius: '8px', padding: '3px 9px', flex: '0 0 auto' }
+			const rowValueStyle = { flex: '1 1 auto', minWidth: 0, font: 'inherit', fontSize: '12px', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '3px 9px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 			function toggle() {
-				var next = !open
+				const next = !open
 				setOpen(next)
 				writeFold('gProxy', next)
 			}
@@ -1449,12 +1449,12 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			// Enter 与「添加」共用这一个入口，否则同一项会被加两次（风险 §3）。
 			function tryAdd() {
 				if (!writable) return
-				var raw = String(entry || '').trim()
+				const raw = String(entry || '').trim()
 				if (raw === '') { setErrKey(''); return }
-				var res = normalizeProxyEntry(raw)
+				const res = normalizeProxyEntry(raw)
 				if (res.ok === false) { setErrKey(proxyEntryErrorKey(res.error)); return }
 				// 归一化后比较：手写 `127.0.0.1:30987` 与已存的 `http://127.0.0.1:30987` 是同一项。
-				var proxy = res.proxy
+				const proxy = res.proxy
 				if (rows.some(function (row: any) { return sameProxyEntry(row, proxy) })) { setErrKey('errDuplicate'); return }
 				if (rows.length >= PROXY_GROUP_MAX) { setErrKey('errMax'); return }
 				setErrKey('')
@@ -1517,8 +1517,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 								? h('div', { style: descStyle }, t('emptyList'))
 								: h('div', { style: { display: 'grid', gap: '4px' } },
 									rows.map(function (row: any, idx: number) {
-										var sortable = writable && rows.length > 1
-										var dragging = dragFrom === idx
+										const sortable = writable && rows.length > 1
+										const dragging = dragFrom === idx
 										return h('div', {
 											// key 用值本身：列表已去重，值唯一；带 idx 的话拖动后整行会被重建，
 											// 拖动过程中丢掉高亮/把手状态（风险 R-E）。
@@ -1577,18 +1577,18 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function FamilySettingsCard(props: any) {
-			var scope = props.scope
-			var snapshot = React.useSyncExternalStore(
+			const scope = props.scope
+			const snapshot = React.useSyncExternalStore(
 				function (listener: any) { return scope.subscribe(listener) },
 				function () { return scope.getSnapshot() }
 			)
-			var value = snapshot.value || {}
-			var writable = snapshot.writable === true
-			var h = React.createElement
+			const value = snapshot.value || {}
+			const writable = snapshot.writable === true
+			const h = React.createElement
 			// 首次使用引导：本地标记持久化（`dsh.guide.browser-cdp.skipped`），懒初始化只读一次存储。
 			// 跳过/看完都写标记 → 不再自动弹；分节上方恒定留一个重开入口。
-			var guideState = React.useState(function () { return !isGuideSkipped('browser-cdp') })
-			var guideOpen = guideState[0], setGuideOpen = guideState[1]
+			const guideState = React.useState(function () { return !isGuideSkipped('browser-cdp') })
+			const guideOpen = guideState[0], setGuideOpen = guideState[1]
 			// 顺序即语义：连接目标决定每一次 bcdp_* 打谁，是分节的第一性配置，
 			// 因此排在最前（first=true 去掉块顶分隔线）；工具封印等分组随后。
 			return h('div', { style: { display: 'grid', gap: '8px' } },
@@ -1623,17 +1623,17 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function FamGroup(props: any) {
-			var group = props.group
-			var h = React.createElement
-			var title = _egoLocale === 'zh' ? group.zh : group.en
-			var foldable = group.foldable === true
+			const group = props.group
+			const h = React.createElement
+			const title = _egoLocale === 'zh' ? group.zh : group.en
+			const foldable = group.foldable === true
 			// 折叠态挂在组件内（每组的 hook 数量恒定：非 foldable 组也走 useState，只是不用它）。
-			var foldState = React.useState(function () { return foldable ? readFold(group.gk) : true })
-			var open = foldState[0], setOpen = foldState[1]
-			var headStyle = { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' }
-			var chevronStyle = { fontSize: '10px', lineHeight: '16px', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))' }
+			const foldState = React.useState(function () { return foldable ? readFold(group.gk) : true })
+			const open = foldState[0], setOpen = foldState[1]
+			const headStyle = { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' }
+			const chevronStyle = { fontSize: '10px', lineHeight: '16px', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))' }
 			function toggle() {
-				var next = !open
+				const next = !open
 				setOpen(next)
 				writeFold(group.gk, next)
 			}
@@ -1657,16 +1657,16 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function FamField(props: any) {
-			var f = props.f
-			var value = props.value
-			var writable = props.writable
-			var scope = props.scope
-			var h = React.createElement
-			var rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '6px 0' }
-			var textCol = { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }
-			var titleStyle = { fontSize: '13px', color: 'var(--dsw-alias-label-primary, inherit)' }
-			var descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
-			var label = h('div', { style: textCol },
+			const f = props.f
+			const value = props.value
+			const writable = props.writable
+			const scope = props.scope
+			const h = React.createElement
+			const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '6px 0' }
+			const textCol = { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }
+			const titleStyle = { fontSize: '13px', color: 'var(--dsw-alias-label-primary, inherit)' }
+			const descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
+			const label = h('div', { style: textCol },
 				h('span', { style: titleStyle }, famText(f, 'title')),
 				f.desc === false || !famText(f, 'desc') ? null : h('span', { style: descStyle }, famText(f, 'desc')))
 			if (f.kind === 'bool') {
@@ -1692,10 +1692,10 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// --dsw-alias 令牌自绘：用原生 <button role="switch"> 自带聚焦与回车/空格，
 		// 不重造键盘轮子；尺寸固定 38×22、旋钮 18px，border-box 下位移 16px 刚好贴右。
 		function FamSwitch(props: any) {
-			var h = React.createElement
-			var on = props.checked === true
-			var busy = props.busy === true
-			var disabled = props.writable !== true || busy
+			const h = React.createElement
+			const on = props.checked === true
+			const busy = props.busy === true
+			const disabled = props.writable !== true || busy
 			return h('button', {
 				type: 'button', role: 'switch', 'aria-checked': on, 'aria-label': props.ariaLabel || '',
 				disabled: disabled, title: props.title || '',
@@ -1722,23 +1722,23 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 就清掉 pending，重试预算用尽则回滚到宿主真值并亮一行提示——开关停在“看起
 		// 来改了其实没改”是最坑的状态，宁可弹回去并说一一声。
 		function FamBoolRow(props: any) {
-			var f = props.f
-			var scope = props.scope
-			var writable = props.writable
-			var h = React.createElement
-			var host = props.value[f.k] === true
-			var pendingState = React.useState(undefined)
-			var pending = pendingState[0], setPending = pendingState[1]
-			var errState = React.useState(false)
-			var failed = errState[0], setFailed = errState[1]
+			const f = props.f
+			const scope = props.scope
+			const writable = props.writable
+			const h = React.createElement
+			const host = props.value[f.k] === true
+			const pendingState = React.useState(undefined)
+			const pending = pendingState[0], setPending = pendingState[1]
+			const errState = React.useState(false)
+			const failed = errState[0], setFailed = errState[1]
 			React.useEffect(function () {
 				if (pending !== undefined && props.value[f.k] === pending) setPending(undefined)
 			}, [props.value[f.k]])
-			var shown = pending === undefined ? host : pending === true
-			var rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '6px 0' }
-			var textCol = { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }
-			var titleStyle = { fontSize: '13px', color: 'var(--dsw-alias-label-primary, inherit)' }
-			var descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
+			const shown = pending === undefined ? host : pending === true
+			const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '6px 0' }
+			const textCol = { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }
+			const titleStyle = { fontSize: '13px', color: 'var(--dsw-alias-label-primary, inherit)' }
+			const descStyle = { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', lineHeight: 1.5 }
 			function toggle(next: boolean) {
 				if (writable !== true || pending !== undefined) return
 				setFailed(false)
@@ -1764,17 +1764,17 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function FamNumInput(props: any) {
-			var f = props.f
-			var h = React.createElement
-			var draft = React.useState(props.v === undefined || props.v === null ? '' : String(props.v))
-			var v = draft[0], setV = draft[1]
+			const f = props.f
+			const h = React.createElement
+			const draft = React.useState(props.v === undefined || props.v === null ? '' : String(props.v))
+			const v = draft[0], setV = draft[1]
 			React.useEffect(function () { setV(props.v === undefined || props.v === null ? '' : String(props.v)) }, [props.v])
 			return h('input', { type: 'number', min: f.min, max: f.max, step: f.step, value: v, disabled: !props.writable,
 				style: { width: '96px', font: 'inherit', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '4px 8px' },
 				onChange: function (e: any) { setV(e.target.value) },
 				onBlur: function () {
 					if (v === '') return
-					var n = Number(v)
+					let n = Number(v)
 					if (!isFinite(n)) return
 					n = Math.round(n / (f.step || 1)) * (f.step || 1)
 					if (f.min !== undefined) n = Math.max(f.min, n)
@@ -1784,10 +1784,10 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		}
 
 		function FamStrInput(props: any) {
-			var f = props.f
-			var h = React.createElement
-			var draft = React.useState(props.v === undefined || props.v === null ? '' : String(props.v))
-			var v = draft[0], setV = draft[1]
+			const f = props.f
+			const h = React.createElement
+			const draft = React.useState(props.v === undefined || props.v === null ? '' : String(props.v))
+			const v = draft[0], setV = draft[1]
 			React.useEffect(function () { setV(props.v === undefined || props.v === null ? '' : String(props.v)) }, [props.v])
 			return h('input', { type: f.kind === 'secret' ? 'password' : 'text', value: v, disabled: !props.writable,
 				style: { width: '100%', font: 'inherit', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '5px 10px', boxSizing: 'border-box' },
@@ -1801,10 +1801,10 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 提交（每次整组 set 都是宿主一次 patch 落盘，禁止每键提交），提交走
 		// onCommit 回调而非顶层字段。
 		function FamRowInput(props: any) {
-			var h = React.createElement
-			var empty = props.v === undefined || props.v === null ? '' : String(props.v)
-			var draft = React.useState(empty)
-			var v = draft[0], setV = draft[1]
+			const h = React.createElement
+			const empty = props.v === undefined || props.v === null ? '' : String(props.v)
+			const draft = React.useState(empty)
+			const v = draft[0], setV = draft[1]
 			React.useEffect(function () { setV(props.v === undefined || props.v === null ? '' : String(props.v)) }, [props.v])
 			function commit() { if (v !== empty) props.onCommit(v) }
 			return h('input', { type: 'text', value: v, disabled: !props.writable, placeholder: props.placeholder || '',
@@ -1820,36 +1820,36 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 同构）：ego-cli 单例、MAX_LINKS 上限、endpoint 轻校验——空/非法端点行能过
 		// 设置写入，却会在宿主下次 resolve 时被 coerceLink 静默丢弃，必须写前挡住。
 		function FamLinks(props: any) {
-			var value = props.value
-			var writable = props.writable
-			var scope = props.scope
-			var h = React.createElement
-			var links = Array.isArray(value.links) ? value.links : []
-			var activeId = typeof value.activeTargetId === 'string' ? value.activeTargetId : ''
-			var cdpMode = typeof value.cdpMode === 'string' ? value.cdpMode : 'auto'
+			const value = props.value
+			const writable = props.writable
+			const scope = props.scope
+			const h = React.createElement
+			const links = Array.isArray(value.links) ? value.links : []
+			const activeId = typeof value.activeTargetId === 'string' ? value.activeTargetId : ''
+			const cdpMode = typeof value.cdpMode === 'string' ? value.cdpMode : 'auto'
 
-			var errState = React.useState('')
-			var errText = errState[0], setErrText = errState[1]
-			var probeState = React.useState('')
-			var probingId = probeState[0], setProbingId = probeState[1]
-			var addLabelState = React.useState('')
-			var addLabel = addLabelState[0], setAddLabel = addLabelState[1]
-			var addEndpointState = React.useState('')
-			var addEndpoint = addEndpointState[0], setAddEndpoint = addEndpointState[1]
-			var addCliPathState = React.useState('')
-			var addCliPath = addCliPathState[0], setAddCliPath = addCliPathState[1]
-			var addLpPathState = React.useState('')
-			var addLpPath = addLpPathState[0], setAddLpPath = addLpPathState[1]
-			var addTabbitPathState = React.useState('')
-			var addTabbitPath = addTabbitPathState[0], setAddTabbitPath = addTabbitPathState[1]
-			var addObscuraPathState = React.useState('')
-			var addObscuraPath = addObscuraPathState[0], setAddObscuraPath = addObscuraPathState[1]
-			var addMoliPathState = React.useState('')
-			var addMoliPath = addMoliPathState[0], setAddMoliPath = addMoliPathState[1]
+			const errState = React.useState('')
+			const errText = errState[0], setErrText = errState[1]
+			const probeState = React.useState('')
+			const probingId = probeState[0], setProbingId = probeState[1]
+			const addLabelState = React.useState('')
+			const addLabel = addLabelState[0], setAddLabel = addLabelState[1]
+			const addEndpointState = React.useState('')
+			const addEndpoint = addEndpointState[0], setAddEndpoint = addEndpointState[1]
+			const addCliPathState = React.useState('')
+			const addCliPath = addCliPathState[0], setAddCliPath = addCliPathState[1]
+			const addLpPathState = React.useState('')
+			const addLpPath = addLpPathState[0], setAddLpPath = addLpPathState[1]
+			const addTabbitPathState = React.useState('')
+			const addTabbitPath = addTabbitPathState[0], setAddTabbitPath = addTabbitPathState[1]
+			const addObscuraPathState = React.useState('')
+			const addObscuraPath = addObscuraPathState[0], setAddObscuraPath = addObscuraPathState[1]
+			const addMoliPathState = React.useState('')
+			const addMoliPath = addMoliPathState[0], setAddMoliPath = addMoliPathState[1]
 
-			var btnStyle = { font: 'inherit', fontSize: '12px', cursor: writable ? 'pointer' : 'not-allowed', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', background: 'none', color: 'var(--dsw-alias-label-primary, inherit)', borderRadius: '8px', padding: '2px 8px', flex: '0 0 auto' }
-			var badgeStyle = { fontSize: '10px', fontWeight: 600, letterSpacing: '.04em', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))', borderRadius: '6px', padding: '0 5px', lineHeight: '16px' }
-			var inputStyle = { font: 'inherit', fontSize: '12px', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '3px 8px' }
+			const btnStyle = { font: 'inherit', fontSize: '12px', cursor: writable ? 'pointer' : 'not-allowed', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', background: 'none', color: 'var(--dsw-alias-label-primary, inherit)', borderRadius: '8px', padding: '2px 8px', flex: '0 0 auto' }
+			const badgeStyle = { fontSize: '10px', fontWeight: 600, letterSpacing: '.04em', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))', borderRadius: '6px', padding: '0 5px', lineHeight: '16px' }
+			const inputStyle = { font: 'inherit', fontSize: '12px', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '3px 8px' }
 
 			function writeLinks(next: any) {
 				commitField(scope, 'links', next).then(function (ok: any) {
@@ -1859,7 +1859,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			function limitText() { return wt('linksLimitReached', { n: MAX_LINKS }) }
 			function addCdp() {
 				if (!isValidEndpoint(addEndpoint)) { setErrText(wt('linksEndpointInvalid')); return }
-				var res = addRow(links, buildCdpRow({ label: addLabel, endpoint: addEndpoint }))
+				const res = addRow(links, buildCdpRow({ label: addLabel, endpoint: addEndpoint }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksEndpointInvalid')); return }
 				writeLinks(res.links)
 				if (activeId === '') {
@@ -1869,7 +1869,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddLabel(''); setAddEndpoint(''); setErrText('')
 			}
 			function addCli() {
-				var res = addRow(links, buildCliRow({ label: '', cliPath: addCliPath }))
+				const res = addRow(links, buildCliRow({ label: '', cliPath: addCliPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddCliExists')); return }
 				writeLinks(res.links)
 				if (activeId === '') {
@@ -1879,7 +1879,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddCliPath(''); setErrText('')
 			}
 			function addLp() {
-				var res = addRow(links, buildLpRow({ label: '', servePath: addLpPath }))
+				const res = addRow(links, buildLpRow({ label: '', servePath: addLpPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddLpExists')); return }
 				writeLinks(res.links)
 				if (activeId === '') {
@@ -1889,7 +1889,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddLpPath(''); setErrText('')
 			}
 			function addTabbit() {
-				var res = addRow(links, buildTabbitRow({ label: '', cliPath: addTabbitPath }))
+				const res = addRow(links, buildTabbitRow({ label: '', cliPath: addTabbitPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddTabbitExists')); return }
 				writeLinks(res.links)
 				if (activeId === '') {
@@ -1898,7 +1898,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddTabbitPath(''); setErrText('')
 			}
 			function addObscura() {
-				var res = addRow(links, buildObscuraRow({ label: '', servePath: addObscuraPath }))
+				const res = addRow(links, buildObscuraRow({ label: '', servePath: addObscuraPath }))
 				if (res.code) {
 					// 单例拒绝与上限拒绝必须分开报：把「已存在」说成「到上限了」
 					// 会让用户去找一个不存在的限制。
@@ -1916,7 +1916,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddObscuraPath(''); setErrText('')
 			}
 			function addMoli() {
-				var res = addRow(links, buildMoliRow({ label: '', servePath: addMoliPath }))
+				const res = addRow(links, buildMoliRow({ label: '', servePath: addMoliPath }))
 				if (res.code) {
 					setErrText(res.code === 'link-limit-reached'
 						? limitText()
@@ -1932,7 +1932,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setAddMoliPath(''); setErrText('')
 			}
 			function removeOne(row: any) {
-				var res = removeRow(links, row.id)
+				const res = removeRow(links, row.id)
 				writeLinks(res.links)
 				// 删激活行 = 清空激活，不顺延（先 links 后 activeId；两次触发被
 				// 宿主 inFlight/pending 合并，瞬态悬挂无害）。
@@ -1945,7 +1945,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				setProbingId(row.id); setErrText('')
 				postJson('/bcdp/api/cdp-probe', { endpoint: row.endpoint })
 					.then(function (data: any) {
-						var outcome = data && data.value && data.value.outcome
+						const outcome = data && data.value && data.value.outcome
 							? data.value.outcome
 							: { ok: false, code: 'probe-failed', message: 'no outcome' }
 						// Lightpanda backend — persist the recognized engine with the probe state.
@@ -1960,8 +1960,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			// 受管本机浏览器固定行（LOCAL）：显性化本地唤起——激活 = cdpMode=local，
 			// 勾选 = allowLocalFallback（auto 回落许可）。固定列在序列末尾，不可
 			// 删除/排序，也无探测（本地未启动就没有端点）。
-			var localActive = cdpMode === 'local'
-			var localRow = h('div', { key: 'fam-links-local', style: { borderTop: '1px dashed var(--dsw-alias-border-l2, rgba(127,127,127,.18))', padding: '6px 0', display: 'grid', gap: '4px' } },
+			const localActive = cdpMode === 'local'
+			const localRow = h('div', { key: 'fam-links-local', style: { borderTop: '1px dashed var(--dsw-alias-border-l2, rgba(127,127,127,.18))', padding: '6px 0', display: 'grid', gap: '4px' } },
 				h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
 					h(FamSwitch, { checked: value.allowLocalFallback === true, writable: writable,
 						title: wt('linksLocalEnableHint'),
@@ -1974,7 +1974,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 							onClick: function () { void commitField(scope, 'cdpMode', 'local') } },
 							wt('linksActivate'))))
 			// first=true（置顶）：块顶不再画分隔线，避免分节最上方出现无意义横线。
-			var linksHeadStyle = props.first === true
+			const linksHeadStyle = props.first === true
 				? { paddingTop: '0', display: 'grid', gap: '4px' }
 				: { borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))', paddingTop: '6px', display: 'grid', gap: '4px' }
 			return h('div', { style: linksHeadStyle },
@@ -1984,13 +1984,13 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 					? h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', padding: '2px 0' } },
 						wt('linksEmpty'))
 					: links.map(function (row: any, idx: any) {
-						var isCli = row.kind === 'ego-cli'
-						var isLp = row.kind === 'lightpanda'
-						var isTabbit = row.kind === 'tabbit-cli'
-						var isObscura = row.kind === 'obscura'
-						var isMoli = row.kind === 'moli'
-						var isActive = row.id !== undefined && row.id === activeId
-						var probeBadge: any = null
+						const isCli = row.kind === 'ego-cli'
+						const isLp = row.kind === 'lightpanda'
+						const isTabbit = row.kind === 'tabbit-cli'
+						const isObscura = row.kind === 'obscura'
+						const isMoli = row.kind === 'moli'
+						const isActive = row.id !== undefined && row.id === activeId
+						let probeBadge: any = null
 						if (row.probeStatus === 'ok' || row.probeStatus === 'error') {
 							probeBadge = h('span', { title: row.probeError || row.probeCode || '',
 								style: { fontSize: '11px', flex: '0 0 auto', color: row.probeStatus === 'ok' ? '#30d158' : '#ff453a' } },
@@ -2140,7 +2140,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 		// (absent service/slot variants) — on 0.1.x cordis surfaces that throw
 		// inside apply take every later mount down with them, so each one is
 		// isolated and failures degrade to a console.warn only.
-		var mounts: Array<[string, (c: any) => void]> = [
+		const mounts: Array<[string, (c: any) => void]> = [
 			['own settings section', mountOwnSettingsSection],
 			['settings section icon', mountSettingsSectionIcon],
 			['gen-1 settings gear', mountGen1SettingsGear],
@@ -2148,29 +2148,29 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 			['picks dock', mountPicksDockCard],
 			['picks badge', mountPicksBadge],
 		]
-		for (var mi = 0; mi < mounts.length; mi++) {
+		for (let mi = 0; mi < mounts.length; mi++) {
 			try {
 				mounts[mi][1](ctx)
 			} catch (e: any) {
 				console.warn('[dsh-browser-cdp] mount failed:', mounts[mi][0], e && e.message ? e.message : String(e))
 			}
 		}
-		var betterSidebarService: any
+		let betterSidebarService: any
 		try { betterSidebarService = typeof ctx.get === 'function' ? ctx.get('betterSidebar') : undefined } catch (e) { betterSidebarService = undefined }
 		if (betterSidebarService !== undefined) {
 			ctx.effect(() => mountSidebarTab(ctx, betterSidebarService), 'dsh-browser-cdp sidebar tab')
 		} else {
-			var disposeFloating: any = null
+			let disposeFloating: any = null
 			ctx.effect(() => {
 				disposeFloating = mountFloatingWatch(ctx)
-				return function () { if (disposeFloating) { var d = disposeFloating; disposeFloating = null; d() } }
+				return function () { if (disposeFloating) { const d = disposeFloating; disposeFloating = null; d() } }
 			}, 'dsh-browser-cdp watch panel')
 			if (typeof ctx.inject === 'function') {
 				ctx.inject(['betterSidebar'], function (sidebarCtx: any) {
-					var svc: any
+					let svc: any
 					try { svc = typeof sidebarCtx.get === 'function' ? sidebarCtx.get('betterSidebar') : sidebarCtx.betterSidebar } catch (e) { svc = undefined }
 					if (!svc) return
-					if (disposeFloating) { var d2 = disposeFloating; disposeFloating = null; d2() }
+					if (disposeFloating) { const d2 = disposeFloating; disposeFloating = null; d2() }
 					sidebarCtx.effect(function () { return mountSidebarTab(sidebarCtx, svc) }, 'dsh-browser-cdp sidebar tab')
 				})
 			}
@@ -2421,6 +2421,8 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// so a frame event for the shown tab swaps its src in place without
 				// tearing down the zoom/pan state.
 				const frameCache = new Map()
+				let pickBtnEl: any = null
+				let pickUrlLine: any = null
 				let liveImg: any = null
 				let liveImgTargetId: any = null
 				// 1s ticker that decides whether the live view must be labelled
@@ -2429,7 +2431,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// T5.17 — the floating window's pick control. Lives at closure
 				// scope so it survives renderLiveMain re-renders; its status is
 				// echoed on the URL line, the same surface hints use.
-				var pickCtl = createPickControl(function (pick: any, message: any) {
+				const pickCtl = createPickControl(function (pick: any, message: any) {
 					if (pickUrlLine) pickUrlLine.textContent = message || ''
 					if (pickBtnEl) {
 						pickBtnEl.textContent = pick === 'failed' ? wt('pickFailed') : pick === 'on' ? wt('picking') : wt('pickMode')
@@ -2438,8 +2440,6 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						pickBtnEl.title = pick === 'failed' ? (message || '') : ''
 					}
 				}, function (el: any, a: any) { return deliverPickToConversation(ctx, el, a) })
-				var pickBtnEl: any = null
-				var pickUrlLine: any = null
 				// rAF-coalesced live-frame flush: newest frame is applied at display
 				// cadence instead of decoding every source frame (bounds CPU under
 				// an uncapped screencast).
@@ -2473,7 +2473,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// measured: 1728 POSTs to /watch/start, every one a 409. `unsupported`
 				// latches the first refusal; `pendingTarget` remembers one switch.
 				let watchUnsupported = false, watchRequestTarget: any = null, watchRequestPendingTarget: any = null
-				let watchRequestPending: any = null
+				const watchRequestPending: any = null
 				let captureBackend = 'cdp', streamGeneration = 0, streamState = 'idle', streamMessage = '', streamMime = 'video/mp4; codecs="avc1.42E01E"', videoCleanup: any = null
 				let streamEngineUnsupported = false
 				const effectiveVisible = () => !panel.hidden
@@ -3610,7 +3610,8 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						if (!dragged && Math.abs(dx) + Math.abs(dy) > 5) dragged = true
 						if (dragged) {
 							const s = state(); s.x = bx + dx; s.y = by + dy
-							which === 'fab' ? paintFab() : placePanel()
+							if (which === 'fab') paintFab()
+							else placePanel()
 						}
 					}
 					const up = (e: any) => {
@@ -3912,11 +3913,11 @@ clearTimeout((panel as any)._dshHideT)
 		// is available. The Tab reuses the same /api/bcdp/spaces + /api/bcdp/stream
 		// data sources as the floating panel but renders through React into the
 		// sidebar's tab content area instead of a fixed-position overlay.
-		var INPUT_ROUTE = bcdpRoute('/api/bcdp/input')
-		var FLUSH_ROUTE = bcdpRoute('/api/bcdp/flush')
-		var WINDOW_SIZE_ROUTE = bcdpRoute('/api/bcdp/window-size')
-		var PANEL_NAVIGATE_ROUTE = bcdpRoute('/api/bcdp/navigate')
-		var FRAME_FOLLOW_MIN_MS = 350
+		const INPUT_ROUTE = bcdpRoute('/api/bcdp/input')
+		const FLUSH_ROUTE = bcdpRoute('/api/bcdp/flush')
+		const WINDOW_SIZE_ROUTE = bcdpRoute('/api/bcdp/window-size')
+		const PANEL_NAVIGATE_ROUTE = bcdpRoute('/api/bcdp/navigate')
+		const FRAME_FOLLOW_MIN_MS = 350
 
 		// ── Panel size → real browser window (size sync) ────────────────────────
 		// With the toggle unlocked, resizing the live stage resizes the REAL agent
@@ -3926,7 +3927,7 @@ clearTimeout((panel as any)._dshHideT)
 		// unless the change came from the user's OWN pointer drag — otherwise a
 		// window resize that follows our own request would chase the sidebar
 		// width and shrink the browser to nothing.
-		var SIZE_SYNC_KEY = 'dsh-browser-cdp:size-sync'
+		const SIZE_SYNC_KEY = 'dsh-browser-cdp:size-sync'
 		function sizeSyncStored(): boolean {
 			try { return window.localStorage.getItem(SIZE_SYNC_KEY) === '1' } catch (e) { return false }
 		}
@@ -3934,15 +3935,15 @@ clearTimeout((panel as any)._dshHideT)
 			try { window.localStorage.setItem(SIZE_SYNC_KEY, enabled ? '1' : '0') } catch (e) { /* ignore */ }
 		}
 		function createWindowSizeSync() {
-			var enabled = false
-			var element: any = null
-			var observer: any = null
-			var timer: any = null
-			var inFlight = false
-			var baseWidth = 0
-			var pointerDown = false
-			var dragUntil = 0
-			var lastAt = 0
+			let enabled = false
+			let element: any = null
+			let observer: any = null
+			let timer: any = null
+			let inFlight = false
+			let baseWidth = 0
+			let pointerDown = false
+			let dragUntil = 0
+			let lastAt = 0
 			function onPointerDown() { pointerDown = true }
 			function onPointerUp() {
 				if (!pointerDown) return
@@ -3958,17 +3959,17 @@ clearTimeout((panel as any)._dshHideT)
 			function send() {
 				timer = null
 				if (!enabled || !element) return
-				var w = stageWidth()
+				const w = stageWidth()
 				if (w < 120) return
-				var now = Date.now()
+				const now = Date.now()
 				if (!pointerDown && now > dragUntil) { baseWidth = w; return }
-				var delta = w - baseWidth
+				const delta = w - baseWidth
 				if (Math.abs(delta) < 12) return
 				if (now - lastAt < 200) { schedule(); return }
 				if (inFlight) { schedule(); return }
 				inFlight = true
 				lastAt = now
-				var sentBase = w
+				const sentBase = w
 				postJson(WINDOW_SIZE_ROUTE, { delta: delta }).then(function (parsed: any) {
 					if (parsed && parsed.ok === true) baseWidth = sentBase
 				}).catch(function (): any { return null }).then(function () { inFlight = false })
@@ -4019,7 +4020,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 
 		// Aspect-ratio presets shared by both surfaces (label → height/width).
-		var SIZE_PRESETS = [
+		const SIZE_PRESETS = [
 			{ label: '16:9', ratio: '16:9' },
 			{ label: '4:3', ratio: '4:3' },
 			{ label: '21:9', ratio: '21:9' },
@@ -4029,7 +4030,7 @@ clearTimeout((panel as any)._dshHideT)
 
 		/** Panel refresh / URL: ONE body shape for both host routes. */
 		function panelNavigate(url: any, reload: any): Promise<any> {
-			var body = reload ? { reload: true } : { url: String(url || '') }
+			const body = reload ? { reload: true } : { url: String(url || '') }
 			return postJson(PANEL_NAVIGATE_ROUTE, body)
 		}
 		/** Size sync / presets / maximize. */
@@ -4038,7 +4039,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		/** Normalize whatever the user typed into an absolute URL. */
 		function normalizeUrlInput(entered: any): string {
-			var url = String(entered || '').trim()
+			let url = String(entered || '').trim()
 			if (url === '') return ''
 			if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url
 			return url
@@ -4049,7 +4050,7 @@ clearTimeout((panel as any)._dshHideT)
 		// inside the sidebar's content area, so no fixed positioning / FAB / drag.
 		// Selectors are class-scoped to avoid clashing with the floating panel's
 		// #dsh-ego-* IDs (both paths can coexist in the bundle, only one runs).
-		var TAB_CSS = `
+		const TAB_CSS = `
 .dsh-ego-side-root {
   display: flex; flex-direction: column; height: 100%; min-height: 0;
   overflow: hidden; color: inherit; background: transparent;
@@ -4321,57 +4322,58 @@ clearTimeout((panel as any)._dshHideT)
 		// 诊断：window.__dshBrowserCdpDeco { stage, refs, draftLen }。
 		function injectPickCardStyles() {
 			if (document.getElementById('dsh-cdp-picks-styles') !== null) return
-			var style = document.createElement('style')
+			const style = document.createElement('style')
 			style.id = 'dsh-cdp-picks-styles'
 			style.textContent = "[data-dsh-cdp-picks-card] {\n  box-sizing: border-box; flex: none;\n  display: grid; gap: 4px; padding: 8px 10px;\n  font: inherit; font-size: 12px;\n  color: #1d1d1f; background: #f7f7f9;\n  border: 1px solid rgba(0, 0, 0, 0.16); border-radius: 12px;\n  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);\n  /* input-traffic 同款限宽 + 居中：卡宽限制在内容列（拖动范围）内，两侧留出\n     clearance，auto margins 在 dock 带内居中，永不顶满整窗 */\n  margin-left: auto;\n  margin-right: auto;\n  width: min(\n    calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px)),\n    calc(var(--dsh-chat-content-width, 100%) - var(--dsh-composer-dock-inset, 8px) - var(--dsh-composer-dock-inset, 8px))\n  );\n  overflow-y: auto; max-height: 40vh;\n}\n@media (prefers-color-scheme: dark) {\n  [data-dsh-cdp-picks-card] { color: #f2f2f7; background: #1c1c1e; border-color: rgba(255, 255, 255, 0.18); }\n}\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-sub { font-size: 11px; color: rgba(60, 60, 67, 0.62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-chip { display: flex; align-items: baseline; gap: 6px; padding: 3px 8px; background: rgba(120, 120, 128, 0.12); border: 1px solid rgba(0, 0, 0, 0.1); border-radius: 8px; min-width: 0; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-num { font-weight: 700; flex: none; color: rgba(60, 60, 67, 0.62); }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-tag { font-weight: 600; flex: none; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-close { margin-left: auto; flex: none; font: inherit; font-size: 12px; cursor: pointer; border: none; background: none; color: rgba(60, 60, 67, 0.62); padding: 0 2px; border-radius: 6px; }\n[data-dsh-cdp-picks-card] .dsh-cdp-picks-close:hover { background: rgba(120, 120, 128, 0.18); }\n@media (prefers-color-scheme: dark) {\n  [data-dsh-cdp-picks-card] .dsh-cdp-picks-sub { color: rgba(235, 235, 245, 0.62); }\n  [data-dsh-cdp-picks-card] .dsh-cdp-picks-chip { background: rgba(120, 120, 128, 0.24); border-color: rgba(255, 255, 255, 0.12); }\n  [data-dsh-cdp-picks-card] .dsh-cdp-picks-num { color: rgba(235, 235, 245, 0.62); }\n  [data-dsh-cdp-picks-card] .dsh-cdp-picks-close { color: rgba(235, 235, 245, 0.62); }\n  [data-dsh-cdp-picks-card] .dsh-cdp-picks-close:hover { background: rgba(120, 120, 128, 0.3); }\n}"
 			document.head.appendChild(style)
 		}
 		function CdpPicksDockCard(props: any) {
-			var input = props.input
-			var h = React.createElement
-			var tick = React.useState(0)
-			var setTick = tick[1]
+			const input = props.input
+			const h = React.createElement
+			const tick = React.useState(0)
+			const setTick = tick[1]
 			// 宿主标准 props（SessionStandardProps）带 Session 身份 + 公共输入动作
 			// ——latch 供 deliver 插原子引用片用（effect 里写，render 期无副作用）
-			var offeredSession = props && props.sessionId !== undefined && props.sessionId !== null ? String(props.sessionId) : null
-			var offeredActions = props && props.inputActions ? props.inputActions : null
+			const offeredSession = props && props.sessionId !== undefined && props.sessionId !== null ? String(props.sessionId) : null
+			const offeredActions = props && props.inputActions ? props.inputActions : null
 			React.useEffect(function () {
 				if (offeredSession === null) return
 				latchPickInputActions(offeredSession, offeredActions)
 			}, [offeredSession, offeredActions])
 			// picks-load 的会话来源：inject 下发的字符串优先，宿主标准 props 兜底
-			var sid = typeof props.session === 'string' && props.session !== '' ? props.session : offeredSession
+			const sid = typeof props.session === 'string' && props.session !== '' ? props.session : offeredSession
 			React.useEffect(function () {
-				var timer = window.setInterval(function () { setTick(function (n: any) { return n + 1 }) }, 1000)
+				const timer = window.setInterval(function () { setTick(function (n: any) { return n + 1 }) }, 1000)
 				return function () { window.clearInterval(timer) }
 			}, [])
-			var snap = readDraftText(input)
-			var refRe = /@"(picks\/[^"\s]+\.json)"/g
-			var refs: any[] = [], mm
+			const snap = readDraftText(input)
+			const refRe = /@"(picks\/[^"\s]+\.json)"/g
+			const refs: any[] = []
+			let mm
 			while ((mm = refRe.exec(snap)) !== null) refs.push({ file: mm[1], line: mm[0] })
 			try { (window as any).__dshBrowserCdpDeco = { stage: refs.length ? 'rendered' : 'no-refs', refs: refs.length, draftLen: snap.length, sid: sid ? 'yes' : 'no', latch: pickInputActionsLatch.sessionId ? 'yes' : 'no' } } catch (e) {}
-			var loadedState = React.useState({})
-			var contents = loadedState[0], setContents = loadedState[1]
-			var errState = React.useState({})
-			var errs = errState[0], setErrs = errState[1]
-			var filesKey = refs.map(function (r: any) { return r.file }).join('|')
-			var reloadState = React.useState(0)
-			var reloadKey = reloadState[0]
-			var setReloadKey = reloadState[1]
+			const loadedState = React.useState({})
+			const contents = loadedState[0], setContents = loadedState[1]
+			const errState = React.useState({})
+			const errs = errState[0], setErrs = errState[1]
+			const filesKey = refs.map(function (r: any) { return r.file }).join('|')
+			const reloadState = React.useState(0)
+			const reloadKey = reloadState[0]
+			const setReloadKey = reloadState[1]
 			// Live tab metadata for the quoted targets. The @ bucket and the panel
 			// read the SAME /api/bcdp/spaces list, so a quoted tab's title/url track
 			// the real page at ~3s (the element list below stays the capture-time
 			// snapshot it was when the user clicked @).
-			var liveState = React.useState({})
-			var liveMeta = liveState[0]
-			var setLiveMeta = liveState[1]
+			const liveState = React.useState({})
+			const liveMeta = liveState[0]
+			const setLiveMeta = liveState[1]
 			React.useEffect(function () {
-				var cancelled = false
+				let cancelled = false
 				fetch(SPACES_ROUTE, { cache: 'no-store' }).then(function (res) { return res.json().catch(function (): any { return null }) }).then(function (data: any) {
 					if (cancelled || !data || !Array.isArray(data.spaces)) return
-					var map: any = {}
-					for (var i = 0; i < data.spaces.length; i++) {
-						var s = data.spaces[i]
+					const map: any = {}
+					for (let i = 0; i < data.spaces.length; i++) {
+						const s = data.spaces[i]
 						if (s && s.targetId != null) map[String(s.targetId)] = { url: s.url || '', title: s.title || '', active: s.active === true }
 					}
 					setLiveMeta(map)
@@ -4383,33 +4385,33 @@ clearTimeout((panel as any)._dshHideT)
 			// 去掉 picks/ 前缀（网关文件名校验只收 basename）。失败显码不吞：
 			// 计数恒 0 而用户看不到原因是上次真机排障的最大代价。
 			React.useEffect(function () {
-				var cancelled = false
+				let cancelled = false
 				refs.forEach(function (r: any) {
 					postJson('/bcdp/api/picks-load', { file: r.file.slice('picks/'.length), session: sid }).then(function (res: any) {
 						if (cancelled) return
 						if (res && res.ok !== false && res.value) {
-							var content = String(res.value.content || '')
-							setContents(function (prev: any) { var n = Object.assign({}, prev); n[r.file] = content; return n })
-							setErrs(function (prev: any) { if (!(r.file in prev)) return prev; var n = Object.assign({}, prev); delete n[r.file]; return n })
+							const content = String(res.value.content || '')
+							setContents(function (prev: any) { const n = Object.assign({}, prev); n[r.file] = content; return n })
+							setErrs(function (prev: any) { if (!(r.file in prev)) return prev; const n = Object.assign({}, prev); delete n[r.file]; return n })
 						} else {
-							var code = res && res.error && res.error.code ? String(res.error.code) : 'load-failed'
-							setContents(function (prev: any) { var n = Object.assign({}, prev); n[r.file] = ''; return n })
-							setErrs(function (prev: any) { var n = Object.assign({}, prev); n[r.file] = code; return n })
+							const code = res && res.error && res.error.code ? String(res.error.code) : 'load-failed'
+							setContents(function (prev: any) { const n = Object.assign({}, prev); n[r.file] = ''; return n })
+							setErrs(function (prev: any) { const n = Object.assign({}, prev); n[r.file] = code; return n })
 						}
 					}).catch(function () {
 						if (cancelled) return
-						setContents(function (prev: any) { var n = Object.assign({}, prev); n[r.file] = ''; return n })
-						setErrs(function (prev: any) { var n = Object.assign({}, prev); n[r.file] = 'load-failed'; return n })
+						setContents(function (prev: any) { const n = Object.assign({}, prev); n[r.file] = ''; return n })
+						setErrs(function (prev: any) { const n = Object.assign({}, prev); n[r.file] = 'load-failed'; return n })
 					})
 				})
 				return function () { cancelled = true }
 			}, [filesKey, reloadKey, Math.floor(tick[0] / 5)])
 			if (refs.length === 0) return null
 			function removeRef(line: any) {
-				var cur = readDraftText(input)
-				var idx = cur.indexOf(line)
+				const cur = readDraftText(input)
+				const idx = cur.indexOf(line)
 				if (idx < 0) return
-				var next = cur.slice(0, idx) + cur.slice(idx + line.length)
+				let next = cur.slice(0, idx) + cur.slice(idx + line.length)
 				next = next.replace(/^\s*\n+/, '').replace(/\n+\s*$/, '')
 				input.setDraft(next)
 			}
@@ -4426,18 +4428,18 @@ clearTimeout((panel as any)._dshHideT)
 				}).catch(function () {})
 			}
 			return h('div', { style: { display: 'grid', gap: '6px' } }, refs.map(function (r: any) {
-				var content = contents[r.file]
-				var elements: any[] = []
-				var pageTitle = ''
-				var pageUrl = ''
-				var isTabReport = false
-				var truncated = false
-				var degraded = ''
-				var targetId = ''
-				var reportSource = ''
+				const content = contents[r.file]
+				let elements: any[] = []
+				let pageTitle = ''
+				let pageUrl = ''
+				let isTabReport = false
+				let truncated = false
+				let degraded = ''
+				let targetId = ''
+				let reportSource = ''
 				if (typeof content === 'string' && content !== '') {
 					try {
-						var obj = JSON.parse(content)
+						const obj = JSON.parse(content)
 						elements = (obj && obj.elements) || []
 						pageTitle = (obj && obj.pageTitle) || ''
 						pageUrl = (obj && obj.pageUrl) || ''
@@ -4448,16 +4450,16 @@ clearTimeout((panel as any)._dshHideT)
 						reportSource = (obj && obj.source) ? String(obj.source) : ''
 					} catch (e) { pageTitle = '' }
 				}
-				var live = targetId !== '' ? (liveMeta as any)[targetId] : null
-				var liveTitle = (live && live.title) || ''
-				var liveUrl = (live && live.url) || ''
+				const live = targetId !== '' ? (liveMeta as any)[targetId] : null
+				const liveTitle = (live && live.title) || ''
+				const liveUrl = (live && live.url) || ''
 				// 计数三态：空内容不给 0——要么加载中（…），要么亮错误码（⚠ no-workspace
 				// / not-found / load-failed），用户看得见故障不再瞎猜。
-				var countText: any
+				let countText: any
 				if (typeof content !== 'string' || content === '') countText = errs[r.file] ? '⚠ ' + errs[r.file] : '…'
 				else if (degraded) countText = wt('pickCardElements', { n: 0 }) + ' · ⚠ ' + degraded
 				else countText = wt('pickCardElements', { n: elements.length }) + (truncated ? '+' : '') + (isTabReport ? ' ' + wt('pickCardSnapshotTag') : '')
-				var head = h('div', { className: 'dsh-cdp-picks-head' },
+				const head = h('div', { className: 'dsh-cdp-picks-head' },
 					h('span', { style: { fontWeight: 700 } }, isTabReport ? '🌐 ' + (liveTitle || pageTitle || wt('pickCardTitle')) : '🌐 ' + wt('pickCardTitle')),
 					h('span', { className: 'dsh-cdp-picks-sub' }, '@' + r.file),
 					h('span', { className: 'dsh-cdp-picks-sub' }, liveUrl || pageUrl || pageTitle),
@@ -4465,13 +4467,13 @@ clearTimeout((panel as any)._dshHideT)
 					h('span', { className: 'dsh-cdp-picks-sub' }, countText),
 					isTabReport && targetId !== '' ? h('button', { type: 'button', title: wt('pickCardRecaptureHint'), className: 'dsh-cdp-picks-close', onClick: function () { recapture(r, targetId, live) } }, '⟳') : null,
 					h('button', { type: 'button', title: wt('pickCardRemove'), className: 'dsh-cdp-picks-close', onClick: function () { removeRef(r.line) } }, '✕'))
-				var chips: any = []
+				const chips: any = []
 				if (typeof content !== 'string') chips.push(h('div', { key: 'loading', className: 'dsh-cdp-picks-sub' }, '…'))
-				for (var i = 0; i < elements.length && i < 6; i++) {
-					var el = elements[i] || {}
+				for (let i = 0; i < elements.length && i < 6; i++) {
+					const el = elements[i] || {}
 					// Tab 报告用 role + anchor 片段，点选块用 tag + describe（保持原行为）。
-					var tagText = isTabReport ? (el.role || '?') : (el.tag || '?')
-					var descText = isTabReport ? ((el.name || '') + (el.anchor ? '  ' + String(el.anchor).slice(0, 8) : '')) : (el.describe || el.name || '')
+					const tagText = isTabReport ? (el.role || '?') : (el.tag || '?')
+					const descText = isTabReport ? ((el.name || '') + (el.anchor ? '  ' + String(el.anchor).slice(0, 8) : '')) : (el.describe || el.name || '')
 					chips.push(h('div', { key: el.n || i, className: 'dsh-cdp-picks-chip' },
 						h('span', { className: 'dsh-cdp-picks-num' }, '#' + (el.n || (i + 1))),
 						h('span', { className: 'dsh-cdp-picks-tag' }, tagText),
@@ -4487,23 +4489,24 @@ clearTimeout((panel as any)._dshHideT)
 		// 草稿含我们的引用行时，composer 卡内浮出 🌐 徽标（paste-dock 文档徽标的
 		// 同位）——悬停显示连接/页面/元素数。组件按会话探测，解析不了渲染 null。
 		function CdpPicksBadge(props: any) {
-			var h = React.createElement
-			var tick = React.useState(0)
-			var setTick = tick[1]
+			const h = React.createElement
+			const tick = React.useState(0)
+			const setTick = tick[1]
 			React.useEffect(function () {
-				var timer = window.setInterval(function () { setTick(function (n: any) { return n + 1 }) }, 1000)
+				const timer = window.setInterval(function () { setTick(function (n: any) { return n + 1 }) }, 1000)
 				return function () { window.clearInterval(timer) }
 			}, [])
-			var refs: any[] = []
+			let countRefs = 0
+			const refs: any[] = []
 			try {
-				var sessionId = props && props.sessionId !== undefined && props.sessionId !== null ? String(props.sessionId) : null
-				var sid = sessionId
+				const sessionId = props && props.sessionId !== undefined && props.sessionId !== null ? String(props.sessionId) : null
+				const sid = sessionId
 				if (sid) {
-					var draft = typeof props.getDraft === 'function' ? String(props.getDraft() || '') : ''
-					var refRe = /\[(?:🌐 )?CDP-PICKS/g
-					var countRefs = (draft.match(refRe) || []).length
-					var refRe2 = /@"(picks\/[^"\s]+\.json)"/g
-					var mm
+					const draft = typeof props.getDraft === 'function' ? String(props.getDraft() || '') : ''
+					const refRe = /\[(?:🌐 )?CDP-PICKS/g
+					countRefs = (draft.match(refRe) || []).length
+					const refRe2 = /@"(picks\/[^"\s]+\.json)"/g
+					let mm
 					while ((mm = refRe2.exec(draft)) !== null) refs.push({ file: mm[1] })
 				}
 			} catch (e) {}
@@ -4538,10 +4541,10 @@ clearTimeout((panel as any)._dshHideT)
 					locale: 'dsh-browser-cdp',
 					order: 0,
 					inject: function (sessionId: any) {
-						var input: any = null, session: any = null
+						let input: any = null, session: any = null
 						try {
-							var actx = ctx.sessions.scope(sessionId)
-							var conversation = actx.get('conversation')
+							const actx = ctx.sessions.scope(sessionId)
+							const conversation = actx.get('conversation')
 							input = conversation.input.for(actx)
 							session = String(sessionId)
 						} catch (e) { input = null; session = null }
@@ -4562,7 +4565,7 @@ clearTimeout((panel as any)._dshHideT)
 			if (!input) return ''
 			try { if (typeof input.draft === 'string') return input.draft } catch (e) {}
 			try {
-				var snap = input.state && input.state.getSnapshot ? input.state.getSnapshot() : null
+				const snap = input.state && input.state.getSnapshot ? input.state.getSnapshot() : null
 			if (snap && typeof snap.draft === 'string') return snap.draft
 			} catch (e) {}
 			return ''
@@ -4577,11 +4580,11 @@ clearTimeout((panel as any)._dshHideT)
 		function currentSessionId(list: any) {
 			if (!list || typeof list !== 'object') return ''
 			if (typeof list.current === 'string') return list.current
-			var byId = list.byId
+			const byId = list.byId
 			if (!byId || typeof byId !== 'object') return ''
-			var ids = Object.keys(byId)
-			for (var i = 0; i < ids.length; i++) {
-				var row = byId[ids[i]]
+			const ids = Object.keys(byId)
+			for (let i = 0; i < ids.length; i++) {
+				const row = byId[ids[i]]
 				if (row && row.retainedBy && ((row.retainedBy.mainView ?? 0) > 0)) return ids[i]
 			}
 			return ''
@@ -4591,7 +4594,7 @@ clearTimeout((panel as any)._dshHideT)
 		// captureInsertion() 是宿主 insertReference CAS 校验的 TokenSpan 唯一
 		// 合法来源，只能在槽位组件 props（SessionStandardProps）里拿到。按
 		// session 配对，切会话后旧 actions 不可跨用。
-		var pickInputActionsLatch: any = { sessionId: null, actions: null }
+		let pickInputActionsLatch: any = { sessionId: null, actions: null }
 		function latchPickInputActions(sessionId: any, actions: any) {
 			if (!sessionId || !actions || typeof actions.captureInsertion !== 'function') return
 			pickInputActionsLatch = { sessionId: String(sessionId), actions: actions }
@@ -4604,25 +4607,25 @@ clearTimeout((panel as any)._dshHideT)
 		// [A-Za-z0-9._-]，中文等清空时回退时间戳。后缀保留 5 位 base36 时间：
 		// 不同页面的同特征元素各归各档，防同名归档互相覆盖。
 		function pickSlugOf(entry: any) {
-			var raw = String((entry && entry.name) || (entry && entry.describe) || (entry && entry.tag) || '')
+			let raw = String((entry && entry.name) || (entry && entry.describe) || (entry && entry.tag) || '')
 			raw = raw.replace(/["'`]/g, '').trim()
 			return raw.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+/, '').slice(0, 12).replace(/-+$/, '')
 		}
 		function pickArchiveFileName(entry: any) {
-			var slug = pickSlugOf(entry)
-			var tail = Date.now().toString(36).slice(-5)
+			const slug = pickSlugOf(entry)
+			const tail = Date.now().toString(36).slice(-5)
 			return slug ? 'picks-' + slug + '-' + tail + '.json' : 'picks-' + tail + '.json'
 		}
 		function needsBoundarySpace() {
-			var root: any = document.querySelector('[data-input-scroll] [contenteditable="true"]')
-			var selection = window.getSelection()
+			const root: any = document.querySelector('[data-input-scroll] [contenteditable="true"]')
+			const selection = window.getSelection()
 			if (root === null || selection === null || selection.rangeCount === 0) return true
-			var caret = selection.getRangeAt(0)
+			const caret = selection.getRangeAt(0)
 			if (!root.contains(caret.startContainer)) return true
-			var before = document.createRange()
+			const before = document.createRange()
 			before.selectNodeContents(root)
 			before.setEnd(caret.startContainer, caret.startOffset)
-			var text = before.toString()
+			const text = before.toString()
 			if (text === '') return false
 			return !/\s/u.test(text.slice(-1))
 		}
@@ -4632,11 +4635,11 @@ clearTimeout((panel as any)._dshHideT)
 		// 发送不会抛）。任何一步不成 → false，调用方回退文本 token。
 		async function tryInsertPickChip(ctx: any, sessionId: any, actx: any, input: any, token: any, label: any) {
 			try {
-				var latch = pickInputActionsLatch
+				const latch = pickInputActionsLatch
 				if (!latch.actions || latch.sessionId !== String(sessionId)) return false
-				var triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : null
-				var controller = triggers && typeof triggers.sessionOf === 'function' ? triggers.sessionOf(actx) : null
-				var modelText = controller && typeof controller.serializeReference === 'function'
+				const triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : null
+				const controller = triggers && typeof triggers.sessionOf === 'function' ? triggers.sessionOf(actx) : null
+				const modelText = controller && typeof controller.serializeReference === 'function'
 					? await controller.serializeReference('reference', token, new AbortController().signal)
 					: null
 				if (typeof modelText !== 'string') return false
@@ -4644,7 +4647,7 @@ clearTimeout((panel as any)._dshHideT)
 					input.insertText(' ', latch.actions.captureInsertion())
 				}
 				// 空格编辑挪动了 draftRev，insertReference CAS 校验 span——必须重取
-				var span = latch.actions.captureInsertion()
+				const span = latch.actions.captureInsertion()
 				return input.insertReference({ source: 'reference', ref: token, label: label || '🌐 ' + token.slice(1, -1), appearance: 'file', clipboardText: token }, span) === true
 			} catch (e) {
 				return false
@@ -4653,60 +4656,61 @@ clearTimeout((panel as any)._dshHideT)
 
 		function deliverPickToConversation(ctx: any, element: any, action: any) {
 			try {
-				var describe = element && typeof element.describe === 'string' ? element.describe : ''
+				const describe = element && typeof element.describe === 'string' ? element.describe : ''
 				if (describe === '') return { ok: false, code: 'empty-describe' }
 				if (action !== 'quote') return { ok: false, code: 'bad-action' }
-				var sessionId = currentSessionId(ctx.sessions.list.getSnapshot())
+				const sessionId = currentSessionId(ctx.sessions.list.getSnapshot())
 				if (!sessionId) return { ok: false, code: 'no-active-session' }
-				var actx = ctx.sessions.scope(sessionId)
+				const actx = ctx.sessions.scope(sessionId)
 				if (!actx) return { ok: false, code: 'no-session-scope' }
-				var conversation = ctx.get('conversation')
+				const conversation = ctx.get('conversation')
 				if (!conversation || !conversation.input) return { ok: false, code: 'no-conversation-service' }
-				var input = conversation.input.for(actx)
+				const input = conversation.input.for(actx)
 				if (!input || typeof input.setDraft !== 'function') return { ok: false, code: 'no-input-facade' }
-				var draft = readDraftText(input)
-				var src = element.source || { endpoint: '', targetId: '', pageUrl: '', pageTitle: '' }
-				var entry = { n: 1, backendNodeId: element.backendNodeId, tag: element.tag, id: element.id, name: element.name, focusable: !!element.keyboardFocusable, describe: describe }
+				const draft = readDraftText(input)
+				const src = element.source || { endpoint: '', targetId: '', pageUrl: '', pageTitle: '' }
+				const entry = { n: 1, backendNodeId: element.backendNodeId, tag: element.tag, id: element.id, name: element.name, focusable: !!element.keyboardFocusable, describe: describe }
 				// @mention 模型（dsh-paste-dock 的 @"…" 同精髓）：块体归档进会话工作区
 				// 的 picks/ 目录（网关按 session 经 workspaceRegistry 解析），composer
 				// 只留 @"picks/<file>.json" 短引用——被替换字段以 @ 开头，显示层替换
 				// 成文件片，本插件的 dock 卡按引用取回归档渲染 chip。同页合并 = 扫
 				// 草稿各引用 → 逐个读归档比对 cdpEndpoint → 命中者原文件重写（token
 				// 不含元素数，草稿无需改动）。
-				var reRef = /@"(picks\/([^"\s]+\.json))"/g
-				var mentions: any[] = [], mm
+				const reRef = /@"(picks\/([^"\s]+\.json))"/g
+				const mentions: any[] = []
+				let mm
 				while ((mm = reRef.exec(draft)) !== null) mentions.push({ token: mm[0], file: mm[2] })
 				void (async function () {
 					try {
-						var found: any = null, hit: any = null, obj: any = null
-						for (var i = 0; i < mentions.length; i++) {
-							var lres = await postJson('/bcdp/api/picks-load', { file: mentions[i].file, session: sessionId })
+						let found: any = null, hit: any = null, obj: any = null
+						for (let i = 0; i < mentions.length; i++) {
+							const lres = await postJson('/bcdp/api/picks-load', { file: mentions[i].file, session: sessionId })
 							if (!lres || lres.ok === false || !lres.value) continue
 							obj = JSON.parse(lres.value.content)
 							if (obj && obj.cdpEndpoint === src.endpoint) { found = mentions[i]; hit = obj.elements || []; break }
 						}
 						if (found) {
 							// 同页合并：追加本元素 → 原文件重写（token 不变）
-							var maxN = 0
-							for (var k = 0; k < hit.length; k++) if (hit[k].n > maxN) maxN = hit[k].n
+							let maxN = 0
+							for (let k = 0; k < hit.length; k++) if (hit[k].n > maxN) maxN = hit[k].n
 							entry.n = maxN + 1
 							hit.push(Object.assign({}, entry))
-							var page = { cdpEndpoint: obj.cdpEndpoint || src.endpoint, targetId: obj.targetId || src.targetId, pageUrl: obj.pageUrl || src.pageUrl, pageTitle: obj.pageTitle || src.pageTitle, elements: hit }
+							const page = { cdpEndpoint: obj.cdpEndpoint || src.endpoint, targetId: obj.targetId || src.targetId, pageUrl: obj.pageUrl || src.pageUrl, pageTitle: obj.pageTitle || src.pageTitle, elements: hit }
 							await postJson('/bcdp/api/picks-save', { block: JSON.stringify(page, null, 2), file: found.file, session: sessionId })
 							return
 						}
 						// 首次投递：新归档文件（首元素特征 slug 名，可识别）+ @"picks/…"
 						// 引用入草稿——优先插原子引用片（宿主附件同款，显示层替换即片
 						// 本体），插不进再回退文本 token（空框不加换行）。
-						var pageNew = { cdpEndpoint: src.endpoint, targetId: src.targetId, pageUrl: src.pageUrl, pageTitle: src.pageTitle, elements: [Object.assign({ n: 1 }, entry)] }
-						var newFile = pickArchiveFileName(entry)
-						var sres = await postJson('/bcdp/api/picks-save', { block: JSON.stringify(pageNew, null, 2), file: newFile, session: sessionId })
+						const pageNew = { cdpEndpoint: src.endpoint, targetId: src.targetId, pageUrl: src.pageUrl, pageTitle: src.pageTitle, elements: [Object.assign({ n: 1 }, entry)] }
+						const newFile = pickArchiveFileName(entry)
+						const sres = await postJson('/bcdp/api/picks-save', { block: JSON.stringify(pageNew, null, 2), file: newFile, session: sessionId })
 						if (!sres || sres.ok === false || !sres.value) return
-						var token = '@"picks/' + sres.value.file + '"'
-						var chipLabel = '🌐 ' + (pickSlugOf(entry) || sres.value.file.replace(/\.json$/, ''))
-						var chipOk = await tryInsertPickChip(ctx, sessionId, actx, input, token, chipLabel)
+						const token = '@"picks/' + sres.value.file + '"'
+						const chipLabel = '🌐 ' + (pickSlugOf(entry) || sres.value.file.replace(/\.json$/, ''))
+						const chipOk = await tryInsertPickChip(ctx, sessionId, actx, input, token, chipLabel)
 						if (!chipOk) {
-							var cur = readDraftText(input)
+							let cur = readDraftText(input)
 							cur = cur ? cur + (cur.charAt(cur.length - 1) === '\n' ? '' : '\n') + token : token
 							input.setDraft(cur)
 						}
@@ -4724,40 +4728,41 @@ clearTimeout((panel as any)._dshHideT)
 		// 名覆盖（token 不变）。数据由 host 半 /bcdp/api/tab-anchor-report 一次抓取。
 		async function deliverTabReport(ctx: any, space: any) {
 			try {
-				var sessionId = currentSessionId(ctx.sessions.list.getSnapshot())
+				const sessionId = currentSessionId(ctx.sessions.list.getSnapshot())
 				if (!sessionId) return { ok: false, code: 'no-active-session' }
-				var actx = ctx.sessions.scope(sessionId)
+				const actx = ctx.sessions.scope(sessionId)
 				if (!actx) return { ok: false, code: 'no-session-scope' }
-				var conversation = ctx.get('conversation')
+				const conversation = ctx.get('conversation')
 				if (!conversation || !conversation.input) return { ok: false, code: 'no-conversation-service' }
-				var input = conversation.input.for(actx)
+				const input = conversation.input.for(actx)
 				if (!input || typeof input.setDraft !== 'function') return { ok: false, code: 'no-input-facade' }
-				var draft = readDraftText(input)
+				const draft = readDraftText(input)
 				// 同 targetId 覆盖：扫草稿各 picks 引用 → 逐个读归档比对 type+targetId。
-				var reRef = /@"(picks\/([^"\s]+\.json))"/g
-				var mentions: any[] = [], mm
+				const reRef = /@"(picks\/([^"\s]+\.json))"/g
+				const mentions: any[] = []
+				let mm
 				while ((mm = reRef.exec(draft)) !== null) mentions.push(mm[2])
-				var existingFile: any = null
-				for (var i = 0; i < mentions.length; i++) {
-					var lres = await postJson('/bcdp/api/picks-load', { file: mentions[i], session: sessionId })
+				let existingFile: any = null
+				for (let i = 0; i < mentions.length; i++) {
+					const lres = await postJson('/bcdp/api/picks-load', { file: mentions[i], session: sessionId })
 					if (!lres || lres.ok === false || !lres.value) continue
 					try {
-						var obj = JSON.parse(lres.value.content)
+						const obj = JSON.parse(lres.value.content)
 						if (obj && obj.type === 'tab-anchor-report' && obj.targetId === space.targetId) { existingFile = mentions[i]; break }
 					} catch (e) {}
 				}
-				var body: any = { targetId: space.targetId, session: sessionId }
+				const body: any = { targetId: space.targetId, session: sessionId }
 				if (space.url) body.url = space.url
 				if (space.title) body.title = space.title
 				if (existingFile) body.file = existingFile
-				var res = await postJson('/bcdp/api/tab-anchor-report', body)
+				const res = await postJson('/bcdp/api/tab-anchor-report', body)
 				if (!res || res.ok === false || !res.value) return { ok: false, code: (res && res.error && res.error.code) || 'report-failed' }
-				var token = typeof res.value.token === 'string' ? res.value.token : '@"picks/' + res.value.file + '"'
-				var pageCount = Number(res.value.count) || 0
-				var chipLabel = '🌐 ' + (space.title || space.url || 'tab') + ' · ' + pageCount
-				var chipOk = await tryInsertPickChip(ctx, sessionId, actx, input, token, chipLabel)
+				const token = typeof res.value.token === 'string' ? res.value.token : '@"picks/' + res.value.file + '"'
+				const pageCount = Number(res.value.count) || 0
+				const chipLabel = '🌐 ' + (space.title || space.url || 'tab') + ' · ' + pageCount
+				const chipOk = await tryInsertPickChip(ctx, sessionId, actx, input, token, chipLabel)
 				if (!chipOk) {
-					var cur = readDraftText(input)
+					let cur = readDraftText(input)
 					cur = cur ? cur + (cur.charAt(cur.length - 1) === '\n' ? '' : '\n') + token : token
 					input.setDraft(cur)
 				}
@@ -4774,17 +4779,17 @@ clearTimeout((panel as any)._dshHideT)
 		// `deliver(element, action)` is the M1.6 seam — the conversation write
 		// path — invoked exactly once per delivered pick.
 		function createPickControl(onState: any, deliver: any) {
-			var enabled = false
-			var timer: any = null
-			var seenPicks = 0
-			var deliveredPicks = -1
-			var request: any = null
+			let enabled = false
+			let timer: any = null
+			let seenPicks = 0
+			let deliveredPicks = -1
+			let request: any = null
 			function emit(pick: any, message: any) { onState(pick, message) }
 			function stopPolling() {
 				if (timer) { window.clearInterval(timer); timer = null }
 			}
 			function post(enabledNow: any, targetId: any) {
-				var body: { enabled: unknown; targetId?: string; labels?: { quote: string; quoted: string } } = {
+				const body: { enabled: unknown; targetId?: string; labels?: { quote: string; quoted: string } } = {
 					enabled: enabledNow,
 					// The injected page overlay is drawn by the worker — pass the
 					// localized bar labels so en users don't get a zh button.
@@ -4801,7 +4806,7 @@ clearTimeout((panel as any)._dshHideT)
 				// so the reliable trigger is `picks` advancing with an action set.
 				if (state.lastPick && state.lastAction && state.picks !== deliveredPicks && typeof deliver === 'function') {
 					deliveredPicks = state.picks
-					var result = deliver(state.lastPick, state.lastAction)
+					const result = deliver(state.lastPick, state.lastAction)
 					if (result && result.ok) {
 						emit('picked', wt('pickQuoted') + ' (' + result.count + ')')
 					} else {
@@ -4840,7 +4845,7 @@ clearTimeout((panel as any)._dshHideT)
 				if (enabled) { disable(); return }
 				if (!targetId) { emit('failed', wt('noActivePages')); return }
 				post(true, targetId).then(function (res) {
-					var state = res && res.ok !== false ? res.state : null
+					const state = res && res.ok !== false ? res.state : null
 					if (!state || state.enabled !== true) {
 						// Lightpanda backend — the worker returns the engine-aware code;
 						// map it so the panel shows a localized reason, not raw text.
@@ -4875,7 +4880,7 @@ clearTimeout((panel as any)._dshHideT)
 					})
 			}
 			function disable() {
-				var wasEnabled = enabled
+				const wasEnabled = enabled
 				enabled = false
 				stopPolling()
 				emit('off', '')
@@ -4952,7 +4957,7 @@ clearTimeout((panel as any)._dshHideT)
 			// active tab is captured/rendered. The value lives on the host (the CLI
 			// poller reads it each tick); this copy mirrors it for rendering.
 			this.trackAll = false
-			var self = this
+			const self = this
 			this.keyboardProxy = createKeyboardProxy(function (targetId: any, type: any, params: any) { self.sendInput(targetId, type, params) })
 			this.dismissedGuides = { login: false, captcha: false }
 			this._pick = 'off'
@@ -5002,18 +5007,18 @@ clearTimeout((panel as any)._dshHideT)
 		LivePreviewController.prototype._setPickState = function (pick: any, message: any) {
 			this._pick = pick
 			this._pickMessage = message || ''
-			var self = this
+			const self = this
 			this.store.update(function (s: any) {
 				s.pick = self._pick
 				s.pickMessage = self._pickMessage
 			})
 		}
 		LivePreviewController.prototype._recompute = function () {
-			var hasPage = this.lastList.some(function (s: any) { return s.url && !s.url.startsWith('about:') })
-			var captchaHit = this.lastList.find(function (s: any) { return s.humanCheck && s.humanCheck.detected })
-			var self = this
-			var currentSpace: any = null
-			var currentTargetId: any = null
+			const hasPage = this.lastList.some(function (s: any) { return s.url && !s.url.startsWith('about:') })
+			const captchaHit = this.lastList.find(function (s: any) { return s.humanCheck && s.humanCheck.detected })
+			const self = this
+			let currentSpace: any = null
+			let currentTargetId: any = null
 			if (this.pinned) {
 				currentSpace = this.pinned
 				currentTargetId = this.pinned.targetId
@@ -5026,15 +5031,15 @@ clearTimeout((panel as any)._dshHideT)
 				// panel would flash new→old→new between 3s captures. Always take the
 				// newest cached frame so React and the stream agree.
 				if (currentSpace) {
-					var cached = this.frameCache.get(currentTargetId)
+					const cached = this.frameCache.get(currentTargetId)
 					if (cached) currentSpace = Object.assign({}, currentSpace, { thumbnail: cached })
 				}
 			} else {
 				// #15 — session-first routing (kill switch: multiSessionWatch=false
 				// restores the pre-1.14 foreground behavior verbatim). Prefer the
 				// tab THIS session's tools last drove, then browser foreground, then MRU.
-				var sessionTarget = this.multiSessionWatch && this.sessionId ? this.sessionTargetId : null
-				var activeMarked = sessionTarget ? this.lastList.find(function (s: any) { return s.targetId === sessionTarget }) || null : null
+				const sessionTarget = this.multiSessionWatch && this.sessionId ? this.sessionTargetId : null
+				let activeMarked = sessionTarget ? this.lastList.find(function (s: any) { return s.targetId === sessionTarget }) || null : null
 				if (!activeMarked) activeMarked = this.lastList.find(function (s: any) { return s.active === true })
 				if (!activeMarked && this.lastList.length > 0) {
 					activeMarked = this.lastList.slice().sort(function (a: any, b: any) { return (b.lastActive || 0) - (a.lastActive || 0) })[0]
@@ -5044,14 +5049,14 @@ clearTimeout((panel as any)._dshHideT)
 					currentTargetId = activeMarked.targetId
 					// Same rule as the pinned branch: the newest cached frame wins, so a
 					// re-render can never repaint a stale image over the live one.
-					var cached2 = this.frameCache.get(currentTargetId)
+					const cached2 = this.frameCache.get(currentTargetId)
 					if (cached2) currentSpace.thumbnail = cached2
 				}
 			}
 			this.currentActiveId = currentTargetId
 			// M1–M8 状态行：与浮窗共用 formatSpaceMeta（同一份字符串），这里只负责把
 			// 「这个 targetId 归谁」喂进去。没有当前页就整行空着，不留占位符。
-			var metaLine = currentSpace
+			const metaLine = currentSpace
 				? joinMeta(formatSpaceMeta({ row: currentSpace, owner: self.owners.get(currentTargetId) || null }, Date.now(), wt))
 				: ''
 			// Wiring watchdog: the live <img>/<video> is bound to this controller by a
@@ -5060,8 +5065,8 @@ clearTimeout((panel as any)._dshHideT)
 			// current target and every click/keypress would be silently dropped.
 			// Surface the drift on the badge instead of hiding it.
 			this.wiringStale = currentTargetId != null && this.liveImgTargetId !== currentTargetId
-			var showLogin = hasPage && !captchaHit && !this.dismissedGuides.login
-			var captchaKind = (captchaHit && !this.dismissedGuides.captcha) ? (captchaHit.humanCheck.kind || 'captcha') : null
+			const showLogin = hasPage && !captchaHit && !this.dismissedGuides.login
+			const captchaKind = (captchaHit && !this.dismissedGuides.captcha) ? (captchaHit.humanCheck.kind || 'captcha') : null
 			// T5.21: a tab switch leaves the picker pointing at the wrong page —
 			// exit and strip the injected UI rather than picking into a hidden tab.
 			if (this.pickControl.isEnabled() && currentTargetId !== this._pickTargetId) {
@@ -5097,7 +5102,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype.start = function () {
 			document.addEventListener('visibilitychange', this.onDocumentVisibility)
-			var self = this
+			const self = this
 			// Adopt the host's tracking mode (全模式 / 仅激活) before the first render.
 			fetch(TRACKING_ROUTE, { cache: 'no-store' }).then(function (res) { return res.json().catch(function (): any { return null }) }).then(function (data: any) {
 				if (data && typeof data.all === 'boolean') { self.trackAll = data.all; self._recompute() }
@@ -5115,7 +5120,7 @@ clearTimeout((panel as any)._dshHideT)
 			void setTrackAllRemote(this.trackAll)
 		}
 		LivePreviewController.prototype.togglePick = function () {
-			var targetId = this.currentActiveId
+			const targetId = this.currentActiveId
 			if (this.pickControl.isEnabled()) {
 				this._pickTargetId = null
 				this.pickControl.toggle(targetId)
@@ -5149,9 +5154,9 @@ clearTimeout((panel as any)._dshHideT)
 			}
 		}
 		LivePreviewController.prototype.setVisible = function (v: any) {
-			var changed = this.visible !== v
+			const changed = this.visible !== v
 			this.visible = v
-			var effective = v
+			const effective = v
 			if (effective) {
 				// On becoming visible again, do a one-shot fallback fetch to
 				// re-sync immediately (the SSE `spaces` event will also catch
@@ -5167,7 +5172,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype._requestWatch = function (route: any, body: any) {
 			if (this.watchRequest) return null
-			var self = this
+			const self = this
 			this.watchRequest = postJson(route, body).finally(function () { self.watchRequest = null })
 			return this.watchRequest
 		}
@@ -5175,10 +5180,10 @@ clearTimeout((panel as any)._dshHideT)
 			if (!status || typeof status !== 'object') return
 			if (Number.isFinite(status.generation) && status.generation < this.streamGeneration) return
 			if (status.generation === this.streamGeneration && this.streamState === 'streaming' && status.state === 'starting') return
-			var nextBackend = status.backend || this.backend
-			var nextGeneration = status.generation ?? this.streamGeneration
-			var nextState = status.state || this.streamState
-			var generationChanged = this.streamGeneration !== nextGeneration
+			const nextBackend = status.backend || this.backend
+			const nextGeneration = status.generation ?? this.streamGeneration
+			const nextState = status.state || this.streamState
+			const generationChanged = this.streamGeneration !== nextGeneration
 			this.backend = nextBackend; this.streamState = nextState; this.streamMessage = status.message || status.code || ''; this.streamGeneration = nextGeneration; this.streamMime = status.mime || this.streamMime
 			this.engineUnsupported = status.engineUnsupported === true
 			if (generationChanged || this.backend !== 'ffmpeg') this._destroyVideo()
@@ -5186,15 +5191,15 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype._syncWatch = function (targetId: any) {
 			if (this.disposed || !this.visible || !targetId) return
-			var self = this
+			const self = this
 			if (this.watchStopTimer) { window.clearTimeout(this.watchStopTimer); this.watchStopTimer = null }
-			var route = this.watchStarted ? WATCH_SWITCH_ROUTE : WATCH_START_ROUTE
+			const route = this.watchStarted ? WATCH_SWITCH_ROUTE : WATCH_START_ROUTE
 			if (this.watchStarted && this.watchTargetId === targetId) return
 			// #15 — session-scoped watch bodies: the worker slots per-session focus
 			// from this. Undefined (floating panel) sends nothing, preserving the
 			// 1.13.x global path verbatim.
-			var body = { clientId: this.clientId, targetId: targetId, ...(this.sessionId ? { sessionId: this.sessionId } : {}) }
-			var request = this._requestWatch(route, body)
+			const body = { clientId: this.clientId, targetId: targetId, ...(this.sessionId ? { sessionId: this.sessionId } : {}) }
+			const request = this._requestWatch(route, body)
 			if (!request) { this.watchRequest.finally(function () { self._syncWatch(targetId) }); return }
 			request.then(function (status: any) {
 				self.watchStarted = status && status.ok !== false
@@ -5204,13 +5209,13 @@ clearTimeout((panel as any)._dshHideT)
 				if (!self.visible) self._stopWatch(true)
 			}).catch(function () {})
 			if (!this.watchRenewTimer) this.watchRenewTimer = window.setInterval(function () {
-				if (self.visible && self.watchTargetId) { var renewal = self._requestWatch(WATCH_START_ROUTE, { clientId: self.clientId, targetId: self.watchTargetId }); if (renewal) renewal.then(function (status: any) { self._applyCaptureStatus(status) }).catch(function () {}) ; self._refreshHandoff() }
+				if (self.visible && self.watchTargetId) { const renewal = self._requestWatch(WATCH_START_ROUTE, { clientId: self.clientId, targetId: self.watchTargetId }); if (renewal) renewal.then(function (status: any) { self._applyCaptureStatus(status) }).catch(function () {}) ; self._refreshHandoff() }
 			}, 5000)
 		}
 		LivePreviewController.prototype._stopWatch = function (immediate: any) {
-			var self = this
+			const self = this
 			if (this.watchRenewTimer) { window.clearInterval(this.watchRenewTimer); this.watchRenewTimer = null }
-			var stop = function () {
+			const stop = function () {
 				self.watchStopTimer = null
 				self.watchStarted = false; self.watchTargetId = null
 				postJson(WATCH_STOP_ROUTE, { clientId: self.clientId }).catch(function () {})
@@ -5226,7 +5231,7 @@ clearTimeout((panel as any)._dshHideT)
 			this._destroyVideo()
 			this.liveVideo = video; this.liveImg = video; this.liveImgTargetId = targetId
 			if (!video || this.backend !== 'ffmpeg' || this.streamState !== 'streaming') return
-			var self = this
+			const self = this
 			this.videoCleanup = createMsePlayer(video, this.streamGeneration, this.streamMime, function (message: any) {
 				self.streamState = 'failed'; self.streamMessage = message; self._recompute()
 			})
@@ -5235,7 +5240,7 @@ clearTimeout((panel as any)._dshHideT)
 			this.liveImg = img
 			this.liveImgTargetId = targetId
 			if (img && targetId != null) {
-				var cached = this.frameCache.get(targetId)
+				const cached = this.frameCache.get(targetId)
 				if (cached) {
 					try { img.src = cached } catch (e) {}
 				}
@@ -5246,13 +5251,13 @@ clearTimeout((panel as any)._dshHideT)
 		// list immediately. The authoritative metadata source is the SSE
 		// `spaces` event broadcast by the worker every ~500ms.
 		LivePreviewController.prototype.refresh = function () {
-			var self = this
+			const self = this
 			this._refreshHandoff()
 			void (async function () {
 				try {
-					var res = await fetch(SPACES_ROUTE, { cache: 'no-store' })
+					const res = await fetch(SPACES_ROUTE, { cache: 'no-store' })
 					if (self.disposed || !res.ok) { self._renderEmpty(); return }
-					var data = await res.json()
+					const data = await res.json()
 					if (!data || data.ok !== true) { self._renderEmpty(); return }
 					if (data.link) self.link = data.link
 					self._applyCaptureStatus(data.capture)
@@ -5260,7 +5265,7 @@ clearTimeout((panel as any)._dshHideT)
 					// seed frameCache with the cli-frame route URL (same trick as the FAB
 					// controller) so the existing cached-branch renders a refreshing <img>.
 					if (data.cliFrameMode === true && Array.isArray(data.spaces)) {
-						var cliActive = data.spaces.find(function (s: any) { return s && (s.targetId === data.cliFrameTargetId || s.active === true) }) || data.spaces[0]
+						const cliActive = data.spaces.find(function (s: any) { return s && (s.targetId === data.cliFrameTargetId || s.active === true) }) || data.spaces[0]
 						if (cliActive) self.frameCache.set(cliActive.targetId || CLI_FRAME_TARGET_ID, CLI_FRAME_ROUTE + '?targetId=' + encodeURIComponent(String(cliActive.targetId || '')) + '&t=' + (cliActive.lastActive || Date.now()))
 						self._processSpaces(data.spaces)
 						return
@@ -5275,11 +5280,11 @@ clearTimeout((panel as any)._dshHideT)
 		// 5s 一个节拍与镜头续期同频，不额外开一条轮询链；失败时**保留上一份快照**
 		// （网络抖动不该把「有人正在操作」的横幅闪掉），下一次成功再覆盖。
 		LivePreviewController.prototype._refreshHandoff = function () {
-			var self = this
+			const self = this
 			if (this.disposed) return
 			postJson(HANDOFF_ROUTE, { op: 'status' }).then(function (payload: any) {
 				if (self.disposed) return
-				var lease = payload && payload.lease ? payload.lease : (payload && payload.ok === false ? null : undefined)
+				const lease = payload && payload.lease ? payload.lease : (payload && payload.ok === false ? null : undefined)
 				if (lease === undefined) return
 				self._setHandoff(lease, false)
 			}).catch(function () {})
@@ -5287,7 +5292,7 @@ clearTimeout((panel as any)._dshHideT)
 		// 按钮按下去的路径。`optimistic=true` 时先把结果写进 store —— takeover/release 的
 		// 回包本身就是新快照，所以这就是权威值，不是猜测。
 		LivePreviewController.prototype.requestHandoff = function (op: any) {
-			var self = this
+			const self = this
 			return postJson(HANDOFF_ROUTE, { op: op }).then(function (payload: any): any {
 				if (self.disposed) return null
 				if (payload && payload.lease) self._setHandoff(payload.lease, true)
@@ -5295,14 +5300,14 @@ clearTimeout((panel as any)._dshHideT)
 			}).catch(function (): any { return null })
 		}
 		LivePreviewController.prototype._setHandoff = function (lease: any, force: any): void {
-			var self = this
+			const self = this
 			// 同一个租约重复入库会让 React 每 5s 重渲染一次横幅（倒计时也会跳），
 			// 所以只在「人是不是在驱动 / 剩余秒数」变化时才写 store。
-			var prev = this.handoff || null
-			var prevActive = handoffBarModel(prev).active
-			var nextActive = handoffBarModel(lease).active
-			var prevSecs = handoffBarModel(prev).detailParams.n
-			var nextSecs = handoffBarModel(lease).detailParams.n
+			const prev = this.handoff || null
+			const prevActive = handoffBarModel(prev).active
+			const nextActive = handoffBarModel(lease).active
+			const prevSecs = handoffBarModel(prev).detailParams.n
+			const nextSecs = handoffBarModel(lease).detailParams.n
 			this.handoff = lease
 			if (!force && prevActive === nextActive && prevSecs === nextSecs && prev && prev.owner === lease.owner) return
 			this.store.update(function (s: any) { s.handoff = lease })
@@ -5312,21 +5317,21 @@ clearTimeout((panel as any)._dshHideT)
 		LivePreviewController.prototype._processSpaces = function (spaces: any) {
 			if (this.disposed) return
 			// lastActive 截到秒（spaces 每 ~500ms 一推，毫秒尾数只会白白制造重渲染差异）。
-			var incoming = truncateLastActive(Array.isArray(spaces) ? spaces : [])
+			const incoming = truncateLastActive(Array.isArray(spaces) ? spaces : [])
 			// owners 只留活着的 tab。按 incoming 而不是 this.lastList 剪：仅激活模式下
 			// lastList 只留一行，按它剪会误删其它 tab 的归属。
-			var liveAll = new Set(incoming.map(function (s: any) { return s && s.targetId }))
-			var own = this.owners
+			const liveAll = new Set(incoming.map(function (s: any) { return s && s.targetId }))
+			const own = this.owners
 			own.forEach(function (_: any, id: any) { if (!liveAll.has(id)) own.delete(id) })
 			// 仅激活: the panel renders ONE tab (the browser-active one). 全模式 keeps
 			// the whole inventory so every tab has its own row and picture.
 			this.lastList = this.trackAll ? incoming : incoming.filter(function (s: any) { return s && s.active === true }).slice(0, 1)
 			if (this.lastList.length === 0 && incoming.length === 1) this.lastList = incoming.slice(0, 1)
-			var self = this
-			for (var i = 0; i < this.lastList.length; i++) {
-				var s = this.lastList[i]
-				var prev = this.pageMeta.get(s.targetId) || { targetId: s.targetId }
-			var meta = {
+			const self = this
+			for (let i = 0; i < this.lastList.length; i++) {
+				const s = this.lastList[i]
+				const prev = this.pageMeta.get(s.targetId) || { targetId: s.targetId }
+			const meta = {
 				url: s.url,
 				title: s.title,
 				targetId: s.targetId,
@@ -5337,12 +5342,12 @@ clearTimeout((panel as any)._dshHideT)
 				else if (prev.vh !== undefined) meta.vh = prev.vh
 				this.pageMeta.set(s.targetId, meta)
 			}
-			var liveIds = new Set(this.lastList.map(function (s: any) { return s.targetId }))
-			var pm = this.pageMeta
+			const liveIds = new Set(this.lastList.map(function (s: any) { return s.targetId }))
+			const pm = this.pageMeta
 			pm.forEach(function (_: any, id: any) { if (!liveIds.has(id)) pm.delete(id) })
-			var fc = this.frameCache
+			const fc = this.frameCache
 			fc.forEach(function (_: any, id: any) { if (!liveIds.has(id)) fc.delete(id) })
-			var activeMarked = this.lastList.find(function (s: any) { return s.active === true })
+			const activeMarked = this.lastList.find(function (s: any) { return s.active === true })
 			if (activeMarked) this.agentActiveId = activeMarked.targetId
 			// #15 — remember which row the worker marked as THIS session's driven
 			// tab; _recompute prefers it over the browser foreground.
@@ -5354,8 +5359,8 @@ clearTimeout((panel as any)._dshHideT)
 			// 3 s". `busy` remains the store-facing boolean (the renderer paints one dot), but it is now
 			// DERIVED from the phase instead of from a timestamp: acting means THIS session drove the
 			// page, settling means somebody else did, handoff means a person holds the lease.
-			var focusRec = this.owners.get(this.agentActiveId || '')
-			var phase = sessionPhase({
+			const focusRec = this.owners.get(this.agentActiveId || '')
+			const phase = sessionPhase({
 				sessionId: this.sessionId || null,
 				focusSessionId: (focusRec && focusRec.sessionId) || null,
 				handoffOwner: (this.handoff && this.handoff.owner) || lastLeaseOwner,
@@ -5371,16 +5376,16 @@ clearTimeout((panel as any)._dshHideT)
 		 * 代价在这里被幂等写入吃掉（R6）。
 		 */
 		LivePreviewController.prototype._noteFocus = function (f: any) {
-			var changed = false
+			let changed = false
 			if (!f || typeof f.targetId !== 'string') {
 				// null = focus 被清（tab 没了）：留着旧归属就是撒谎。
 				if (this.owners.size > 0) { this.owners.clear(); changed = true }
 			} else {
-				var next = {
+				const next = {
 					source: typeof f.source === 'string' ? f.source : undefined,
 					sessionId: typeof f.sessionId === 'string' ? f.sessionId : undefined,
 				}
-				var prev = this.owners.get(f.targetId)
+				const prev = this.owners.get(f.targetId)
 				if (!prev || prev.source !== next.source || prev.sessionId !== next.sessionId) {
 					this.owners.set(f.targetId, next)
 					changed = true
@@ -5391,7 +5396,7 @@ clearTimeout((panel as any)._dshHideT)
 		LivePreviewController.prototype.openStream = function () {
 			if (this.disposed || !this.visible) return
 			this.closeStream()
-			var self = this
+			const self = this
 			// spaces 尾部合并（D4）：worker 每个 keepalive tick 推一次全量，连推 5 条只
 			// 落 1 次 store.update。重建前先取消旧的，避免两套计时器同时存在。
 			if (this.spacesCoalescer) this.spacesCoalescer.cancel()
@@ -5402,10 +5407,10 @@ clearTimeout((panel as any)._dshHideT)
 			} catch (e) { return }
 			this.sse.addEventListener('frame', function (ev: any) {
 				try {
-					var m = JSON.parse(ev.data)
+					const m = JSON.parse(ev.data)
 					if (!m || !m.targetId || !m.data) return
 					if (Number.isFinite(m.vw) && Number.isFinite(m.vh)) {
-						var cur = self.pageMeta.get(m.targetId) || { targetId: m.targetId }
+						const cur = self.pageMeta.get(m.targetId) || { targetId: m.targetId }
 						self.pageMeta.set(m.targetId, Object.assign({}, cur, { vw: m.vw, vh: m.vh }))
 					}
 					self.applyFrame(m.targetId, 'data:image/' + (m.fmt === 'png' ? 'png' : 'jpeg') + ';base64,' + m.data, m.vw, m.vh)
@@ -5414,7 +5419,7 @@ clearTimeout((panel as any)._dshHideT)
 			this.sse.addEventListener('spaces', function (ev: any) {
 				if (self.disposed) return
 				try {
-					var list = JSON.parse(ev.data)
+					const list = JSON.parse(ev.data)
 					if (Array.isArray(list)) {
 						// _processSpaces is the authoritative path: it merges
 						// pageMeta, prunes dead tabs from the caches, recomputes
@@ -5437,8 +5442,8 @@ clearTimeout((panel as any)._dshHideT)
 			this.sse.addEventListener('tool-call', function (ev: any) {
 				if (self.disposed) return
 				try {
-					var m = JSON.parse(ev.data)
-					var label = m && m.label
+					const m = JSON.parse(ev.data)
+					const label = m && m.label
 					if (!label || (typeof label.zh !== 'string' && typeof label.en !== 'string')) return
 					self._actionLabel = label
 					self.store.update(function (st: any) { st.actionLabel = label })
@@ -5478,9 +5483,9 @@ clearTimeout((panel as any)._dshHideT)
 			if (this.disposed) return
 			this.frameCache.delete(targetId)
 			this.frameCache.set(targetId, dataUrl)
-			var MAX_CACHED_FRAMES = 12
+			const MAX_CACHED_FRAMES = 12
 			if (this.frameCache.size > MAX_CACHED_FRAMES) {
-				var self = this
+				const self = this
 				this.frameCache.forEach(function (_: any, id: any) {
 					if (self.frameCache.size <= MAX_CACHED_FRAMES) return
 					if (id === targetId || id === self.liveImgTargetId) return
@@ -5488,11 +5493,11 @@ clearTimeout((panel as any)._dshHideT)
 				})
 			}
 			if (Number.isFinite(vw) && Number.isFinite(vh)) {
-				var cur = this.pageMeta.get(targetId) || { targetId: targetId }
+				const cur = this.pageMeta.get(targetId) || { targetId: targetId }
 				this.pageMeta.set(targetId, Object.assign({}, cur, { vw: vw, vh: vh }))
 			}
 			if (this.liveImg && this.liveImgTargetId === targetId) {
-				var self2 = this
+				const self2 = this
 				this.pendingLiveFrame = dataUrl
 				if (!this.liveFlushRaf && !this.disposed) {
 					this.liveFlushRaf = window.requestAnimationFrame(function () {
@@ -5502,13 +5507,13 @@ clearTimeout((panel as any)._dshHideT)
 						// a direct img.src assignment drops the old bitmap while the
 						// new frame decodes. The detached probe decodes off-screen;
 						// a decode() rejection falls back to the direct swap.
-						var frame = self2.pendingLiveFrame
-						var apply = function () {
+						const frame = self2.pendingLiveFrame
+						const apply = function () {
 							if (self2.disposed || !self2.liveImg) return
 							try { self2.liveImg.src = frame } catch (e) {}
 							if (self2.pendingLiveFrame === frame) self2.pendingLiveFrame = null
 						}
-						var probe = new window.Image()
+						const probe = new window.Image()
 						probe.src = frame
 						if (typeof probe.decode === 'function') probe.decode().then(apply, apply)
 						else apply()
@@ -5517,15 +5522,15 @@ clearTimeout((panel as any)._dshHideT)
 				return
 			}
 			if (!this.pinned && this.selectedTabId === null && targetId === this.agentActiveId) {
-				var now = Date.now()
+				const now = Date.now()
 				if (now - this.lastFrameAt >= FRAME_FOLLOW_MIN_MS) {
 					this.lastFrameAt = now
 					if (this.followTimer) window.clearTimeout(this.followTimer)
-					var self3 = this
+					const self3 = this
 					this.followTimer = window.setTimeout(function () {
 						if (self3.disposed || self3.pinned || self3.selectedTabId !== null) return
 						if (self3.liveImg && self3.liveImgTargetId === targetId) return
-						var meta = self3.pageMeta.get(targetId)
+						const meta = self3.pageMeta.get(targetId)
 						if (!meta) return
 						self3.currentActiveId = targetId
 						self3._recompute()
@@ -5534,9 +5539,9 @@ clearTimeout((panel as any)._dshHideT)
 			}
 		}
 		LivePreviewController.prototype.sendInput = function (targetId: any, type: any, params: any) {
-			var targetValid = !!targetId
+			const targetValid = !!targetId
 			if (!targetValid || this.disposed || ((type !== 'mouseReleased' && type !== 'keyUp') && !this.visible)) return
-			var self = this
+			const self = this
 			void fetch(INPUT_ROUTE, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
@@ -5551,21 +5556,21 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype.browserXY = function (e: any) {
 			if (this.liveImgTargetId == null || !this.liveImg) return null
-			var m = this.pageMeta.get(this.liveImgTargetId)
-			var vw = m && m.vw, vh = m && m.vh
+			const m = this.pageMeta.get(this.liveImgTargetId)
+			const vw = m && m.vw, vh = m && m.vh
 			if (!Number.isFinite(vw) || !Number.isFinite(vh)) return null
-			var img = this.liveImg
-			var rect = img.getBoundingClientRect()
-			var natW = img.naturalWidth || img.videoWidth || rect.width
-			var natH = img.naturalHeight || img.videoHeight || rect.height
+			const img = this.liveImg
+			const rect = img.getBoundingClientRect()
+			const natW = img.naturalWidth || img.videoWidth || rect.width
+			const natH = img.naturalHeight || img.videoHeight || rect.height
 			if (!natW || !natH) return null
-			var scale = Math.min(rect.width / natW, rect.height / natH)
-			var contentW = natW * scale
-			var contentH = natH * scale
-			var ox = (rect.width - contentW) / 2
-			var oy = (rect.height - contentH) / 2
-			var rx = e.clientX - rect.left - ox
-			var ry = e.clientY - rect.top - oy
+			const scale = Math.min(rect.width / natW, rect.height / natH)
+			const contentW = natW * scale
+			const contentH = natH * scale
+			const ox = (rect.width - contentW) / 2
+			const oy = (rect.height - contentH) / 2
+			const rx = e.clientX - rect.left - ox
+			const ry = e.clientY - rect.top - oy
 			return { x: (rx / contentW) * vw, y: (ry / contentH) * vh }
 		}
 		LivePreviewController.prototype.pinTo = function (space: any) {
@@ -5593,7 +5598,7 @@ clearTimeout((panel as any)._dshHideT)
 			this._syncWatch(this.selectedTabId || this.currentActiveId)
 		}
 		LivePreviewController.prototype.closeTab = function (targetId: any) {
-			var self = this
+			const self = this
 			void (async function () {
 				try {
 					await fetch(EGO_CLOSE_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ targetId: targetId }) })
@@ -5612,7 +5617,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype.flushLogin = function () {
 			return (async function () {
-				var r = await fetch(FLUSH_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+				const r = await fetch(FLUSH_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
 				return r.json()
 			})()
 		}
@@ -5621,7 +5626,7 @@ clearTimeout((panel as any)._dshHideT)
 			this._zoomHint = txt
 			this._recompute()
 			if (this._zoomHintTimer) window.clearTimeout(this._zoomHintTimer)
-			var self = this
+			const self = this
 			this._zoomHintTimer = window.setTimeout(function () {
 				self._zoomHint = null
 				self._recompute()
@@ -5636,7 +5641,7 @@ clearTimeout((panel as any)._dshHideT)
 			this.wiringStale = false
 			if (this._wiredRecomputeQueued) return
 			this._wiredRecomputeQueued = true
-			var self = this
+			const self = this
 			Promise.resolve().then(function () {
 				self._wiredRecomputeQueued = false
 				if (!self.disposed) self._recompute()
@@ -5649,7 +5654,7 @@ clearTimeout((panel as any)._dshHideT)
 			if (targetId == null) return
 			if (!Number.isFinite(width) || !Number.isFinite(height)) return
 			if (width <= 0 || height <= 0) return
-			var meta = this.pageMeta.get(targetId) || {}
+			const meta = this.pageMeta.get(targetId) || {}
 			meta.vw = width
 			meta.vh = height
 			this.pageMeta.set(targetId, meta)
@@ -5660,7 +5665,7 @@ clearTimeout((panel as any)._dshHideT)
 		// recompute → re-render → ref callback re-fires → the view rebinds, so the
 		// NEXT click already works (self-healing through the retry).
 		LivePreviewController.prototype._signalUnwired = function () {
-			var now = Date.now()
+			const now = Date.now()
 			if (now - this._lastUnwiredAt < 5e3) return
 			this._lastUnwiredAt = now
 			try { console.warn('[dsh-browser-cdp] live view not wired (liveImgTargetId=' + this.liveImgTargetId + ', current=' + this.currentActiveId + ') — input dropped') } catch (e) {}
@@ -5681,9 +5686,9 @@ clearTimeout((panel as any)._dshHideT)
 			e.stopPropagation()
 			if (e.ctrlKey || e.metaKey) {
 				if (!this.liveImg) return
-				var rect = this.liveImg.getBoundingClientRect()
-				var mx = e.clientX - rect.left, my = e.clientY - rect.top
-				var next = Math.min(8, Math.max(1, this.zoomState.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))
+				const rect = this.liveImg.getBoundingClientRect()
+				const mx = e.clientX - rect.left, my = e.clientY - rect.top
+				const next = Math.min(8, Math.max(1, this.zoomState.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)))
 				if (next <= 1) { this.resetZoom(); return }
 				this.zoomState.tx = mx - (mx - this.zoomState.tx) * (next / this.zoomState.scale)
 				this.zoomState.ty = my - (my - this.zoomState.ty) * (next / this.zoomState.scale)
@@ -5692,7 +5697,7 @@ clearTimeout((panel as any)._dshHideT)
 				this._showHint(wt('hintPan'))
 				return
 			}
-			var p = this.browserXY(e)
+			const p = this.browserXY(e)
 			if (p && this.liveImgTargetId) {
 				this.sendInput(this.liveImgTargetId, 'mouseWheel', {
 					x: p.x, y: p.y,
@@ -5708,7 +5713,7 @@ clearTimeout((panel as any)._dshHideT)
 			// T5.1b: while picking, a click on the live image IS the pick — the
 			// coordinates go to the hit-test fallback instead of the browser.
 			if (this.pickControl.isEnabled()) {
-				var pp = this.browserXY(e)
+				const pp = this.browserXY(e)
 				if (pp) this.pickControl.clickAt(pp.x, pp.y, this.liveImgTargetId)
 				return
 			}
@@ -5728,7 +5733,7 @@ clearTimeout((panel as any)._dshHideT)
 			this._pointerState.browserDrag = true
 			this.keyboardProxy.focusAt(e, this._pointerState.targetId)
 			this._pointerState.downButtons = 1
-			var p = this.browserXY(e)
+			const p = this.browserXY(e)
 			if (p) {
 				this._pointerState.lastDragPos = p
 				this.sendInput(this._pointerState.targetId, 'mousePressed', { x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 })
@@ -5738,7 +5743,7 @@ clearTimeout((panel as any)._dshHideT)
 		}
 		LivePreviewController.prototype.handlePointerMove = function (e: any) {
 			if (!this._pointerState) {
-				var p = this.browserXY(e)
+				const p = this.browserXY(e)
 				if (p) this.sendInput(this.liveImgTargetId, 'mouseMoved', { x: p.x, y: p.y, buttons: 0 })
 				return
 			}
@@ -5749,7 +5754,7 @@ clearTimeout((panel as any)._dshHideT)
 				return
 			}
 			if (this._pointerState.browserDrag) {
-				var p2 = this.browserXY(e)
+				const p2 = this.browserXY(e)
 				if (p2) {
 					this.sendInput(this._pointerState.targetId, 'mouseMoved', { x: p2.x, y: p2.y, buttons: this._pointerState.downButtons })
 					this._pointerState.lastDragPos = p2
@@ -5784,18 +5789,18 @@ clearTimeout((panel as any)._dshHideT)
 		// controller holds a direct ref to the <img> so SSE frames swap src at rAF
 		// cadence without triggering React re-renders per frame.
 		function EgoBrowserTab(props: any) {
-			var visible = props.visible
-			var ctx = props.ctx
+			const visible = props.visible
+			const ctx = props.ctx
 			// #15 — scope.sessionId scopes this panel's watch: the worker prefers
 			// this session's driven tab over the browser foreground.
-			var scope = props.scope || {}
-			var sessionScopeId = typeof scope.sessionId === 'string' && scope.sessionId !== '' ? scope.sessionId : undefined
-			var controllerRef = React.useRef(null)
+			const scope = props.scope || {}
+			const sessionScopeId = typeof scope.sessionId === 'string' && scope.sessionId !== '' ? scope.sessionId : undefined
+			const controllerRef = React.useRef(null)
 			if (controllerRef.current === null) controllerRef.current = new (LivePreviewController as any)(ctx, sessionScopeId)
-			var controller = controllerRef.current
+			const controller = controllerRef.current
 
 			// Create the snapshot hook once per controller instance
-			var useSnapshotRef = React.useRef(null)
+			const useSnapshotRef = React.useRef(null)
 			if (useSnapshotRef.current === null) {
 				useSnapshotRef.current = bindSnapshotSelector(controller.store)
 			}
@@ -5803,71 +5808,71 @@ clearTimeout((panel as any)._dshHideT)
 			// function arg (it uses useSyncExternalStoreWithSelector internally).
 			// Calling it with no args → "w is not a function" (w is the minified
 			// selector param). Pass identity selector to get the whole snapshot.
-			var state = useSnapshotRef.current(function (s: any) { return s })
+			const state = useSnapshotRef.current(function (s: any) { return s })
 
-			var imgRef = React.useRef(null)
-			var videoRef = React.useRef(null)
-			var stageRef = React.useRef(null)
+			const imgRef = React.useRef(null)
+			const videoRef = React.useRef(null)
+			const stageRef = React.useRef(null)
 
 			// ── size sync / presets / maximize (tasks 19–21) ──────────────────
-			var sizeSyncRef = React.useRef(null)
+			const sizeSyncRef = React.useRef(null)
 			if (sizeSyncRef.current === null) {
 				sizeSyncRef.current = createWindowSizeSync()
 				sizeSyncRef.current.setEnabled(sizeSyncStored())
 			}
-			var sizeSync = sizeSyncRef.current
-			var sizeSyncState = React.useState(sizeSync.isEnabled())
-			var sizeSyncOn = sizeSyncState[0]
-			var setSizeSyncOn = sizeSyncState[1]
-			var presetState = React.useState(false)
-			var presetOpen = presetState[0]
-			var setPresetOpen = presetState[1]
-			var noticeState = React.useState('')
-			var sizeNotice = noticeState[0]
-			var setSizeNotice = noticeState[1]
+			const sizeSync = sizeSyncRef.current
+			const sizeSyncState = React.useState(sizeSync.isEnabled())
+			const sizeSyncOn = sizeSyncState[0]
+			const setSizeSyncOn = sizeSyncState[1]
+			const presetState = React.useState(false)
+			const presetOpen = presetState[0]
+			const setPresetOpen = presetState[1]
+			const noticeState = React.useState('')
+			const sizeNotice = noticeState[0]
+			const setSizeNotice = noticeState[1]
 
 			// Surface a host/client version mismatch instead of failing silently:
 			// the client bundle can be newer than the running host process.
-			var noteSizeResult = function (status: any, parsed: any) {
+			const noteSizeResult = function (status: any, parsed: any) {
 				if (status === 400 || status === 404) setSizeNotice(wt('sizeApiOutdated'))
 				else if (parsed && parsed.ok === true) setSizeNotice('')
 			}
-			var noteViewport = function (targetId: any, parsed: any) {
+			const noteViewport = function (targetId: any, parsed: any) {
 				if (parsed && parsed.ok === true && parsed.viewport) {
 					controller.noteViewport(targetId, parsed.viewport.width, parsed.viewport.height)
 				}
 			}
-			var applyPreset = function (ratio: any) {
+			const applyPreset = function (ratio: any) {
 				setPresetOpen(false)
-				var targetId = state.currentTargetId
+				const targetId = state.currentTargetId
 				panelWindowSize({ aspect: ratio }).then(function (parsed: any) {
 					noteSizeResult(200, parsed)
 					noteViewport(targetId, parsed)
 					if (parsed && parsed.ok === true) controller.refresh()
 				}).catch(function () { setSizeNotice(wt('actionFailed')) })
 			}
-			var openUrlInPanel = function () {
-				var current = state.currentSpace
-				var entered = window.prompt(wt('openUrlPrompt'), (current && current.url) || 'https://')
+			const openUrlInPanel = function () {
+				const current = state.currentSpace
+				const entered = window.prompt(wt('openUrlPrompt'), (current && current.url) || 'https://')
 				if (entered === null) return
-				var url = normalizeUrlInput(entered)
+				const url = normalizeUrlInput(entered)
 				if (url === '') return
-				var targetId = state.currentTargetId
+				const targetId = state.currentTargetId
 				setSizeNotice('')
 				panelNavigate(url, false).then(function (parsed: any) {
 					if (parsed && parsed.ok === true) { setSizeNotice(''); noteViewport(targetId, parsed); controller.refresh() }
 					else setSizeNotice((parsed && parsed.error) || wt('actionFailed'))
 				}).catch(function () { setSizeNotice(wt('actionFailed')) })
 			}
-			var reloadPage = function () {
+			const reloadPage = function () {
 				setSizeNotice('')
 				panelNavigate('', true).then(function (parsed: any) {
 					if (parsed && parsed.ok === true) { setSizeNotice(''); controller.refresh() }
 					else setSizeNotice((parsed && parsed.error) || wt('actionFailed'))
 				}).catch(function () { setSizeNotice(wt('actionFailed')) })
 			}
-			var maximizeWindow = function () {
-				var targetId = state.currentTargetId
+			const maximizeWindow = function () {
+				const targetId = state.currentTargetId
 				setSizeNotice('')
 				panelWindowSize({ maximize: true }).then(function (parsed: any) {
 					noteSizeResult(200, parsed)
@@ -5883,19 +5888,19 @@ clearTimeout((panel as any)._dshHideT)
 			// Resize handles over the live stage: dragging the right/bottom edge or
 			// the corner resizes the REAL browser window, independent of the lock
 			// (the lock only governs whether sidebar-width changes follow).
-			var beginResize = function (axis: any) {
+			const beginResize = function (axis: any) {
 				return function (event: any) {
 					event.preventDefault()
 					event.stopPropagation()
-					var startX = event.clientX
-					var startY = event.clientY
-					var sentX = 0
-					var sentY = 0
-					var lastAt = 0
-					var inFlight = false
-					var targetId = state.currentTargetId
-					var sendStep = function (stepX: number, stepY: number) {
-						var payload: any = {}
+					const startX = event.clientX
+					const startY = event.clientY
+					let sentX = 0
+					let sentY = 0
+					let lastAt = 0
+					let inFlight = false
+					const targetId = state.currentTargetId
+					const sendStep = function (stepX: number, stepY: number) {
+						const payload: any = {}
 						if (Math.abs(stepX) >= 1) payload.delta = Math.round(stepX)
 						if (Math.abs(stepY) >= 1) payload.dy = Math.round(stepY)
 						if (payload.delta === undefined && payload.dy === undefined) return
@@ -5904,13 +5909,13 @@ clearTimeout((panel as any)._dshHideT)
 							noteViewport(targetId, parsed)
 						}).catch(function (): any { return null }).then(function () { inFlight = false })
 					}
-					var onMove = function (ev: any) {
-						var dxTotal = axis === 'y' ? 0 : ev.clientX - startX
-						var dyTotal = axis === 'x' ? 0 : ev.clientY - startY
-						var stepX = dxTotal - sentX
-						var stepY = dyTotal - sentY
+					const onMove = function (ev: any) {
+						const dxTotal = axis === 'y' ? 0 : ev.clientX - startX
+						const dyTotal = axis === 'x' ? 0 : ev.clientY - startY
+						const stepX = dxTotal - sentX
+						const stepY = dyTotal - sentY
 						if (Math.abs(stepX) < 3 && Math.abs(stepY) < 3) return
-						var now = Date.now()
+						const now = Date.now()
 						if (inFlight || now - lastAt < 120) return
 						inFlight = true
 						lastAt = now
@@ -5918,7 +5923,7 @@ clearTimeout((panel as any)._dshHideT)
 						sentY = dyTotal
 						sendStep(stepX, stepY)
 					}
-					var onUp = function () {
+					const onUp = function () {
 						document.removeEventListener('pointermove', onMove)
 						document.removeEventListener('pointerup', onUp)
 						document.removeEventListener('pointercancel', onUp)
@@ -5936,7 +5941,7 @@ clearTimeout((panel as any)._dshHideT)
 			// moment, so the effect never wires it: liveImgTargetId stays null and
 			// every click/keypress is silently dropped. A ref callback fires on every
 			// attach, so the wiring cannot be missed regardless of mount order.
-			var bindLiveImg = function (el: any) {
+			const bindLiveImg = function (el: any) {
 				imgRef.current = el
 				if (el && state.currentTargetId != null &&
 					(controller.liveImg !== el || controller.liveImgTargetId !== state.currentTargetId)) {
@@ -5945,7 +5950,7 @@ clearTimeout((panel as any)._dshHideT)
 				}
 				if (sizeSyncOn) sizeSync.attach(stageRef.current || el)
 			}
-			var bindLiveVideo = function (el: any) {
+			const bindLiveVideo = function (el: any) {
 				videoRef.current = el
 				if (el && state.currentTargetId != null &&
 					(controller.liveImg !== el || controller.liveImgTargetId !== state.currentTargetId)) {
@@ -5985,20 +5990,20 @@ clearTimeout((panel as any)._dshHideT)
 
 			// Native wheel listener (React onWheel is passive, can't preventDefault)
 			React.useEffect(function () {
-				var img = imgRef.current || videoRef.current
+				const img = imgRef.current || videoRef.current
 				if (!img) return
-				var handler = function (e: any) { controller.handleWheel(e) }
+				const handler = function (e: any) { controller.handleWheel(e) }
 				img.addEventListener('wheel', handler, { passive: false })
 				return function () { img.removeEventListener('wheel', handler) }
 			}, [controller, state.currentTargetId, state.backend, state.streamGeneration])
 
-			var h = React.createElement
-			var icon = function (svg: any) {
+			const h = React.createElement
+			const icon = function (svg: any) {
 				return h('span', { style: { display: 'inline-flex', alignItems: 'center' }, dangerouslySetInnerHTML: { __html: svg } })
 			}
 
 			// Header
-			var header = h('div', { className: 'dsh-ego-side-head' },
+			const header = h('div', { className: 'dsh-ego-side-head' },
 				h('span', { className: 'dsh-ego-side-title' },
 					h('span', { dangerouslySetInnerHTML: { __html: ICON_GLOBE } }),
 					h('span', { style: { marginLeft: '5px' } }, state.busy ? wt('titleLive') : wt('title')),
@@ -6039,7 +6044,7 @@ clearTimeout((panel as any)._dshHideT)
 
 			// History overlay: covers the body area
 			if (state.historyOpen) {
-				var sorted = state.spaces.slice().sort(function (a: any, b: any) { return (a.lastActive || 0) - (b.lastActive || 0) })
+				const sorted = state.spaces.slice().sort(function (a: any, b: any) { return (a.lastActive || 0) - (b.lastActive || 0) })
 				return h('div', { className: 'dsh-ego-side-root' },
 					header,
 					h('div', { className: 'dsh-ego-side-history' },
@@ -6070,7 +6075,7 @@ clearTimeout((panel as any)._dshHideT)
 											title: wt('atQuote'),
 											onClick: function (ev: any) {
 												ev.stopPropagation()
-												var el = ev.currentTarget
+												const el = ev.currentTarget
 												if (el) el.className = 'dsh-ego-side-hat busy'
 												deliverTabReport(ctx, s).then(function (r: any) {
 													if (!el) return
@@ -6087,7 +6092,7 @@ clearTimeout((panel as any)._dshHideT)
 			}
 
 			// Guide strips
-			var guides = []
+			const guides = []
 			if (state.showLoginGuide) {
 				guides.push(h(EgoLoginGuide, { key: 'login', controller: controller, link: state.link }))
 			}
@@ -6096,7 +6101,7 @@ clearTimeout((panel as any)._dshHideT)
 			}
 			// 接管横幅。它排在最前：一行字说清「谁在驱动这个页面」，比登录/验证码提示
 			// 都紧急——它解释的是为什么 agent 停了。
-			var handoffBar = handoffBarModel(state.handoff)
+			const handoffBar = handoffBarModel(state.handoff)
 			if (handoffBar.show) {
 				guides.unshift(h(EgoHandoffGuide, { key: 'handoff', controller: controller, bar: handoffBar }))
 			}
@@ -6104,25 +6109,25 @@ clearTimeout((panel as any)._dshHideT)
 			// Tab strip
 			// Window numbering: only when more than one window is present, numbered by first
 			// appearance. Two Tabbit windows with the same pages otherwise read as duplicates.
-			var sideWinIds: number[] = []
+			const sideWinIds: number[] = []
 			state.spaces.forEach(function (s: any) {
-				var id = Number(s && s.windowId) || 0
+				const id = Number(s && s.windowId) || 0
 				if (sideWinIds.indexOf(id) < 0) sideWinIds.push(id)
 			})
-			var sideWinLabel = function (raw: any): string {
+			const sideWinLabel = function (raw: any): string {
 				if (sideWinIds.length < 2) return ''
-				var idx = sideWinIds.indexOf(Number(raw) || 0)
+				const idx = sideWinIds.indexOf(Number(raw) || 0)
 				return idx >= 0 ? ('W' + (idx + 1)) : ''
 			}
-			var tabsEl = state.spaces.length > 0
+			const tabsEl = state.spaces.length > 0
 				? h('div', {
 					className: 'dsh-ego-side-tabs',
 					// Inline too: a host stylesheet can win against the class.
 					style: { display: 'flex', flexWrap: 'wrap', alignContent: 'flex-start', overflowX: 'hidden', overflowY: 'auto', maxHeight: '96px', width: '100%', minWidth: '0', boxSizing: 'border-box' },
 				},
 					state.spaces.map(function (s: any) {
-						var isActive = s.targetId === state.selectedTabId || (state.selectedTabId === null && s.targetId === state.currentTargetId)
-						var badge = sideWinLabel(s.windowId)
+						const isActive = s.targetId === state.selectedTabId || (state.selectedTabId === null && s.targetId === state.currentTargetId)
+						const badge = sideWinLabel(s.windowId)
 						return h('div', {
 							key: s.targetId,
 							className: 'dsh-ego-side-tab' + (isActive ? ' active' : '') + (s.active === true ? ' is-live' : ''),
@@ -6151,8 +6156,8 @@ clearTimeout((panel as any)._dshHideT)
 				)
 				: null
 			// Main live view
-			var body
-			var currentSpace = state.currentSpace
+			let body
+			const currentSpace = state.currentSpace
 			if (!currentSpace) {
 				body = h('div', { className: 'dsh-ego-side-body' },
 					h('div', { className: 'dsh-ego-side-empty' },
@@ -6161,7 +6166,7 @@ clearTimeout((panel as any)._dshHideT)
 					)
 				)
 			} else {
-				var liveImg = state.backend === 'ffmpeg'
+				const liveImg = state.backend === 'ffmpeg'
 					? h('video', {
 						ref: bindLiveVideo, key: 'livevideo-' + state.streamGeneration, className: 'dsh-ego-side-liveimg', muted: true, autoPlay: true, playsInline: true,
 						onPointerDown: function (e: any) { controller.handlePointerDown(e) }, onPointerMove: function (e: any) { controller.handlePointerMove(e) }, onPointerUp: function (e: any) { controller.handlePointerUp(e) }, onPointerCancel: function (e: any) { controller.handlePointerUp(e) }, onDoubleClick: function (e: any) { controller.handleDoubleClick(e) },
@@ -6204,7 +6209,7 @@ clearTimeout((panel as any)._dshHideT)
 								className: 'dsh-ego-side-back', type: 'button',
 								title: wt('openExternal'),
 								onClick: function () {
-									var url = currentSpace.url
+									const url = currentSpace.url
 									if (url && !url.startsWith('about:') && !url.startsWith('chrome://')) window.open(url, '_blank', 'noopener')
 								},
 							}, wt('openExternal')),
@@ -6243,7 +6248,7 @@ clearTimeout((panel as any)._dshHideT)
 								className: 'dsh-ego-side-back' + (sizeSyncOn ? ' on' : ''), type: 'button',
 								title: wt('sizeSyncHint'),
 								onClick: function () {
-									var next = !sizeSyncOn
+									const next = !sizeSyncOn
 									setSizeSyncOn(next)
 									sizeSync.setEnabled(next)
 									if (next) sizeSync.attach(stageRef.current || imgRef.current || videoRef.current)
@@ -6286,15 +6291,15 @@ clearTimeout((panel as any)._dshHideT)
 		}
 
 		function EgoLoginGuide(props: any) {
-			var controller = props.controller
-			var h = React.createElement
-			var noteState = React.useState('')
-			var note = noteState[0], setNote = noteState[1]
-			var savingState = React.useState(false)
-			var saving = savingState[0], setSaving = savingState[1]
+			const controller = props.controller
+			const h = React.createElement
+			const noteState = React.useState('')
+			const note = noteState[0], setNote = noteState[1]
+			const savingState = React.useState(false)
+			const saving = savingState[0], setSaving = savingState[1]
 			// Headless engines have no window to sign in to, and ego CLI / Tabbit keep
 			// the login in their own profiles — no "save login" action for those.
-			var canFlush = linkFlushable(props.link)
+			const canFlush = linkFlushable(props.link)
 			return h('div', { className: 'dsh-ego-side-login' },
 				h('span', { className: 'dsh-ego-side-login-txt' },
 					linkLoginLine(props.link)
@@ -6322,9 +6327,9 @@ clearTimeout((panel as any)._dshHideT)
 		}
 
 		function EgoCaptchaGuide(props: any) {
-			var controller = props.controller
-			var kind = props.kind
-			var h = React.createElement
+			const controller = props.controller
+			const kind = props.kind
+			const h = React.createElement
 			return h('div', { className: 'dsh-ego-side-captcha' },
 				h('span', { className: 'dsh-ego-side-captcha-txt' },
 					h('b', null, wt('captchaTitle')),
@@ -6341,9 +6346,9 @@ clearTimeout((panel as any)._dshHideT)
 		// 「谁在驱动这个页面」——面板上唯一由人按的租约开关。文案与按钮都由
 		// handoff-bar 的模型给出（纯函数，单测已钉住），这里只负责画与转发点击。
 		function EgoHandoffGuide(props: any) {
-			var controller = props.controller
-			var bar = props.bar
-			var h = React.createElement
+			const controller = props.controller
+			const bar = props.bar
+			const h = React.createElement
 			return h('div', { className: 'dsh-ego-side-handoff' + (bar.active ? ' live' : '') },
 				h('span', { className: 'dsh-ego-side-handoff-txt' },
 					h('b', null, wt(bar.titleKey)),
@@ -6366,18 +6371,18 @@ clearTimeout((panel as any)._dshHideT)
 		function mountSidebarTab(ctx: any, betterSidebar: any) {
 			if (!betterSidebar) return function () {}
 			// Inject Tab CSS once (cleaned up on dispose)
-			var styleEl = document.createElement('style')
+			const styleEl = document.createElement('style')
 			styleEl.textContent = TAB_CSS
 			document.head.appendChild(styleEl)
 
-			var disposeTab = betterSidebar.registerTab({
+			const disposeTab = betterSidebar.registerTab({
 				id: 'dsh-browser-cdp:watch',
 				title: function () { return wt('title') },
 				// 引导页卡片两样都不能缺：宿主契约里 descriptor 没有 icon 就画占位方块，
 				// 没有 description 就只剩标题（同屏其它卡都是图标 + 一行说明）。
 				description: function () { return wt('tabDesc') },
 				icon: function (size: any) {
-					var s = size || 16
+					const s = size || 16
 					return React.createElement('span', {
 						style: { display: 'inline-flex', width: s + 'px', height: s + 'px', alignItems: 'center', justifyContent: 'center' },
 						dangerouslySetInnerHTML: { __html: ICON_TAB_BROWSER(s) },
@@ -6410,15 +6415,15 @@ clearTimeout((panel as any)._dshHideT)
 			// happens to be looking at. The one-shot guard is therefore per
 			// session, and the probe stream stays open (a later session must
 			// still be able to auto-open).
-			var probeDisposed = false
-			var baseline: any = null // null = not yet observed; set on first fetch
+			let probeDisposed = false
+			let baseline: any = null // null = not yet observed; set on first fetch
 			// Sessions whose sidebar already auto-opened this page load. Keyed PER
 			// SESSION: each conversation gets its own one-shot, and the open is scoped to
 			// the CALLING session, so a background conversation's tool call opens the Tab
 			// in ITS OWN sidebar instead of the one the user is looking at.
-			var autoOpened: Record<string, boolean> = {}
-			var openWatchTab = function (sessionId: any) {
-				var key = sessionId || ''
+			const autoOpened: Record<string, boolean> = {}
+			const openWatchTab = function (sessionId: any) {
+				const key = sessionId || ''
 				if (autoOpened[key] === true) return
 				autoOpened[key] = true
 				try {
@@ -6432,9 +6437,9 @@ clearTimeout((panel as any)._dshHideT)
 			void (async function () {
 				if (probeDisposed) return
 				try {
-					var res = await fetch(SPACES_ROUTE, { cache: 'no-store' })
+					const res = await fetch(SPACES_ROUTE, { cache: 'no-store' })
 					if (!res.ok) return
-					var data = await res.json()
+					const data = await res.json()
 					if (data && typeof data.toolCallCount === 'number') {
 						baseline = data.toolCallCount
 					}
@@ -6443,15 +6448,15 @@ clearTimeout((panel as any)._dshHideT)
 			// Listen for tool-call events on the shared SSE stream. The probe
 			// opens its OWN EventSource so it works even before the Tab is
 			// mounted (the Tab's controller only connects after the Tab opens).
-			var probeSse: any = null
+			let probeSse: any = null
 			try { probeSse = new EventSource(bcdpRoute('/api/bcdp/stream')) } catch (e) {}
 			if (probeSse) {
 				probeSse.addEventListener('tool-call', function (ev: any) {
 					if (probeDisposed) return
 					try {
-						var m = JSON.parse(ev.data)
+						const m = JSON.parse(ev.data)
 						if (!m || typeof m.count !== 'number') return
-						var sid = typeof m.sessionId === 'string' && m.sessionId !== '' ? m.sessionId : undefined
+						const sid = typeof m.sessionId === 'string' && m.sessionId !== '' ? m.sessionId : undefined
 						if (baseline === null) {
 							// Event arrived before the baseline fetch resolved —
 							// treat this count as the baseline (it's the first

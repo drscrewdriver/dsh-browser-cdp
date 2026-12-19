@@ -1,3 +1,18 @@
+## [Unreleased]
+
+**修复 issue #50：本地受管通道（cdpMode=local）上点击 / 按键触发的原生弹窗被孤儿化，以及 `bcdp_dialog` 在楔死标签页上漏报。**
+
+- 现象：`bcdp_click { dialog: "accept" }` 触发 alert 后报 `CDP request timed out: Input.dispatchMouseEvent` / `ego-browser exited with code 1`，该标签页此后所有 CDP 操作超时；随后 `bcdp_dialog` 得到快速错误 `No dialog is showing` → `wedged:false` + 提示重跑触发动作 → 死循环。
+- 修法四条：
+  1. **探针无条件执行**（`src/index.ts` `bcdp_dialog.buildScript`）：失败路径删掉 `__slow`（仅超时）门控，任何未处置错误都补跑 `Page.enable` + `Runtime.evaluate`（各 2s 有界）；双超时判 `wedged:true`，`hint` 指向 `bcdp_tab op=close` 重建。正常页仍 `wedged:false` + ownership hint。
+  2. **settle 显式带事件 sessionId**（`runtime/ego-browser/dist/out/index.js`）：新增 `anyPendingDialogEntry()` 返回 `{ sessionId, params }`（`pendingDialog()` / `anyPendingDialog()` 保留兼容）；`settlePendingDialog()` 以弹窗事件到达的 sessionId 直接发 `Page.handleJavaScriptDialog`，不再经 `ensureSession()`；`ensureSession()` 快路径在存在挂起弹窗时也复用当前会话（`Date.now() - state.sessionAt < SESSION_TTL_MS || anyPendingDialog()`），弹窗未处置期间不重挂会话。
+  3. **本地传输转发 dialog 事件**（`runtime/ego-linux/src/transport.mjs`）：抽出导出纯函数 `routeIncomingEvent(data, shimSessions)`；claimed shim 会话上的 `Page.javascriptDialogOpening` / `Page.javascriptDialogClosed` 先交 shim 回调、再转发给 harness（`runtime?.onCDPMessage?.(text)`）；其余 shim 会话事件（screencast 等）仍不转发。
+  4. **诊断开关**：`BCDP_DIALOG_DEBUG=1` 时 harness 向 stderr 打印 dialog 事件与 settle 决策（默认关）。
+- 范围不变：`dialogPolicyFor` 仍只覆盖 `bcdp_click` / `bcdp_key`；`bcdp_js` / `bcdp_navigate` 定时器弹窗、tabbit / lightpanda / 远端 Chrome 通道未改。
+- 验证：`npm run typecheck`、`npm run build` 通过；`tests/dialog-contract.test.ts`(17) / `tests/dialog-settle.test.ts`(6) / `tests/dialog-policy.test.ts`(12) / `tests/ego-linux-transport-dialog.test.ts`(8) 共 43 passed / 0 failed / 0 skipped；本地受管 headless Chrome 159 真机：`bcdp_click` 返回 `lastDialog={type:"alert",message:"I am a JS Alert",accept:true,handled:true}`，后续 `bcdp_js "1+1"` → 2、`bcdp_page_info` 正常；无弹窗 `bcdp_dialog` → `wedged:false` + ownership hint；人为留下未处置弹窗 → `wedged:true` + `bcdp_tab op=close` hint。
+
+**English:** Fix local-channel JS dialogs being orphaned (issue #50): `bcdp_dialog` runs both bounded probes on every unhandled failure (`wedged = !__enable && !__live`), the harness settles a pending dialog on the session that received the opening event (and keeps that session alive while a dialog is pending), and the ego-linux transport forwards dialog lifecycle events from shim-claimed sessions to the harness.
+
 ## 1.33.0 (2026-12-16)
 
 **浮动观察窗面板可调尺寸、动作条可换行（issue #37，PR #52）**：`.dsh-ego-livebadge` 允许换行（`flex-wrap:wrap; row-gap:5px; min-width:0`），中文按钮不再被压成一字竖列；面板内 `[hidden]` 以 `display:none !important` 生效，尺寸预设行与动作药丸的显隐恢复；`setTitle` 改为按 id 取标题标签，标题不再被动作药丸顶掉；面板新增右侧/底部/右下角三个拖拽把手（最小 340×240，视口 16px 边距钳制），尺寸持久化在 `localStorage` 的 `dsh.ego.watch.panelSize`；`snapPanelToFab` 用真实 `offsetWidth` 钳制。

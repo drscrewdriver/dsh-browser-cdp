@@ -25,6 +25,14 @@ type FakeOptions = {
   /** false = the page never shows a dialog (plain timeout path). */
   dialog?: boolean;
   dialogParams?: Record<string, unknown>;
+  /**
+   * Issue #50: when the dialog opens, advance Date.now() past SESSION_TTL_MS
+   * and report a different active tab (a popup/new tab appeared on the click).
+   * That is the state in which ensureSession() used to re-attach mid-dialog.
+   */
+  dialogSkewMs?: number;
+  /** Make Page.handleJavaScriptDialog fail with this error text. */
+  handleError?: string;
 };
 
 const TABS = [{ targetId: "T1", url: "https://example.test/", title: "t", active: true }];
@@ -40,20 +48,32 @@ function installFakeEgo(options: FakeOptions = {}) {
   const sent: SentCdp[] = [];
   const handled: Record<string, unknown>[] = [];
   const ego: Record<string, unknown> = {};
+  let attachCount = 0;
+  let shifted = false;
+  let clockOffset = 0;
+  const realNow = Date.now;
+  if (options.dialogSkewMs !== undefined) {
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset);
+  }
 
   const deliver = (payload: unknown) => {
     (ego.onCDPMessage as ((raw: string) => void) | undefined)?.(JSON.stringify(payload));
   };
   const respond = (id: number, result: unknown) => deliver({ id, result });
 
-  ego.listTabs = async () => ({ tabs: TABS });
+  ego.listTabs = async () => ({
+    tabs: shifted
+      ? [{ ...TABS[0], active: false }, { targetId: "T2", url: "https://example.test/two", title: "t2", active: true }]
+      : TABS,
+  });
 
   ego.sendCDPMessage = (raw: string) => {
     const msg = JSON.parse(raw) as SentCdp;
     sent.push(msg);
     switch (msg.method) {
       case "Target.attachToTarget":
-        respond(msg.id, { sessionId: "S1" });
+        attachCount += 1;
+        respond(msg.id, { sessionId: `S${attachCount}` });
         return;
       case "Page.enable":
       case "Network.enable":
@@ -61,7 +81,14 @@ function installFakeEgo(options: FakeOptions = {}) {
         return;
       case "Page.handleJavaScriptDialog":
         handled.push(msg.params);
-        respond(msg.id, {});
+        if (options.handleError !== undefined) {
+          deliver({ id: msg.id, error: { message: options.handleError } });
+        } else {
+          respond(msg.id, {});
+          // Settled: the page is responsive again and no extra tab is active.
+          clockOffset = 0;
+          shifted = false;
+        }
         return;
       case "Runtime.evaluate": {
         const expression = String(msg.params.expression ?? "");
@@ -97,6 +124,10 @@ function installFakeEgo(options: FakeOptions = {}) {
           sessionId: msg.sessionId ?? "S1",
           params: dialogParams,
         });
+        if (options.dialogSkewMs !== undefined) {
+          clockOffset = options.dialogSkewMs;
+          shifted = true;
+        }
         return;
       }
       default:
@@ -138,6 +169,7 @@ afterEach(() => {
   if (originalText === undefined) delete process.env.BCDP_DIALOG_TEXT;
   else process.env.BCDP_DIALOG_TEXT = originalText;
   delete (globalThis as { ego?: unknown }).ego;
+  vi.restoreAllMocks();
 });
 
 describe("click() settles the dialog it triggers", () => {
@@ -205,5 +237,44 @@ describe("press() settles the dialog it triggers", () => {
 
     const info = await harness.pageInfo();
     expect(info.lastDialog).toMatchObject({ type: "confirm", handled: true, accept: false });
+  });
+});
+
+describe("settle answers on the event's session (issue #50)", () => {
+  it("uses the event sessionId explicitly and never re-attaches past the session TTL", async () => {
+    // The dialog opens ~1s before settle runs; the clock is pushed past the 2s
+    // session TTL and a new tab is now active. Without an explicit sessionId the
+    // handle goes through ensureSession(), which re-attaches to the new target
+    // (and in real Chrome its Page.enable then hangs on the open dialog).
+    const fake = installFakeEgo({ dialogSkewMs: 2500 });
+    const harness = await loadHarness();
+
+    await expect(harness.click([10, 10])).resolves.toBeUndefined();
+
+    const attachCalls = fake.sent.filter((m) => m.method === "Target.attachToTarget");
+    expect(attachCalls).toHaveLength(1);
+    const handleCalls = fake.sent.filter((m) => m.method === "Page.handleJavaScriptDialog");
+    expect(handleCalls).toHaveLength(1);
+    expect(handleCalls[0]!.sessionId).toBe("S1");
+    expect(fake.handled[0]).toEqual({ accept: false });
+  });
+
+  it("reuses the current session while a dialog is pending, even past the TTL", async () => {
+    // The handle fails for a non-"no dialog" reason, so the dialog stays pending
+    // and the click probe afterwards asks for a session again. The pending dialog
+    // must pin the existing session: no second Target.attachToTarget.
+    const fake = installFakeEgo({
+      dialogSkewMs: 2500,
+      handleError: "Internal error while handling dialog",
+    });
+    const harness = await loadHarness();
+
+    await expect(harness.click([10, 10])).rejects.toThrow(
+      "CDP request timed out: Input.dispatchMouseEvent",
+    );
+
+    const attachCalls = fake.sent.filter((m) => m.method === "Target.attachToTarget");
+    expect(attachCalls).toHaveLength(1);
+    expect(fake.handled).toHaveLength(1);
   });
 });

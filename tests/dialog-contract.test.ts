@@ -17,6 +17,9 @@ import {
   DIALOG_WEDGED_HINT,
 } from "../src/index.ts";
 import { FAILURE_HINTS } from "../src/errors.ts";
+import { SENTINEL } from "../src/util.ts";
+import type { SpawnReq, ToolHandle } from "./_mount-harness.ts";
+import type { EgoContext } from "../src/types.ts";
 
 const { apply } = await import("../src/index.ts");
 const { makeHarness } = await import("./_mount-harness.ts");
@@ -28,6 +31,52 @@ const mount = () => {
 };
 
 const warn = (text: string) => ({ ok: false, error: text, stdout: "", stderr: "" });
+
+/**
+ * Capture the heredoc a tool hands to `ego-browser nodejs` without starting a
+ * browser: the fake subprocess records stdin and answers with a sentinel
+ * payload so `execute()` resolves and the generated script can be asserted on.
+ */
+const mountCapturing = () => {
+  let lastScript = "";
+  const handles = new Map<string, ToolHandle>();
+  const reader = (text: string) => ({
+    readFrom: () => ({ text, nextOffset: text.length, lossy: false }),
+  });
+  const ctx = {
+    tools: {
+      register: (tool: ToolHandle) => {
+        handles.set(tool.name, tool);
+        return () => {};
+      },
+    },
+    subprocess: {
+      spawn: (req: SpawnReq) => {
+        lastScript = req?.stdio?.stdin?.data ?? "";
+        const text = SENTINEL + JSON.stringify({ ok: true, handled: false });
+        return {
+          done: Promise.resolve({ exitCode: 0, signal: null }),
+          collected: { stdout: reader(text), stderr: reader("") },
+        };
+      },
+    },
+    on: () => () => {},
+    effect: (fn: () => unknown) => {
+      try {
+        fn();
+      } catch {
+        /* stand-in: sub-module mounts may fail without hurting the capture */
+      }
+    },
+    logger: { info() {}, warn() {}, error() {} },
+  } as unknown as EgoContext;
+  apply(ctx, { toolInjection: "always" } as never);
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const value = await handles.get(name)!.execute(args, {});
+    return { script: lastScript, value };
+  };
+  return { run, handles };
+};
 
 describe("dialog policy -> harness env", () => {
   it("injects BCDP_DIALOG_POLICY / BCDP_DIALOG_TEXT for the call", () => {
@@ -144,5 +193,29 @@ describe("tab-stuck signature for a dialog-wedged tab", () => {
     ]) {
       expect(TAB_STUCK_RE.test(sample)).toBe(true);
     }
+  });
+});
+
+describe("bcdp_dialog wedged probe (issue #50)", () => {
+  it("probes on EVERY unhandled failure — no __slow timeout-only gate", async () => {
+    const { run } = mountCapturing();
+    const { script } = await run("bcdp_dialog", { accept: true });
+
+    // A fast "No dialog is showing" from a wedged tab must still be probed:
+    // the timeout-text gate is gone, not merely renamed.
+    expect(script).not.toContain("__slow");
+    expect(script).not.toMatch(/\/timed out\|timeout\/i/);
+
+    // Both probes run unconditionally and stay bounded at 2s each.
+    expect(script).toContain(
+      'const __enable = await cdp("Page.enable", {}, undefined, 2000).then(() => true).catch(() => false)',
+    );
+    expect(script).toContain(
+      'const __live = await cdp("Runtime.evaluate", { expression: "1+1", returnByValue: true }, undefined, 2000).then(() => true).catch(() => false)',
+    );
+    expect(script).toContain("__out.wedged = !__enable && !__live");
+
+    // The two hints are still wired to the verdict.
+    expect(script).toContain(`__out.hint = __out.wedged ? ${JSON.stringify(DIALOG_WEDGED_HINT)} : ${JSON.stringify(DIALOG_OWNERSHIP_HINT)}`);
   });
 });

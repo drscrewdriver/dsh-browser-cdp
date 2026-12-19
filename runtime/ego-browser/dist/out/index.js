@@ -429,7 +429,13 @@ async function browserCdp(method, params = {}, sessionId = undefined, timeoutMs 
 // makes Page.enable hang; with the 15s default the caller never reached its own
 // reporting before the host grace killed the process.
 async function ensureSession(timeoutMs = RESPONSE_TIMEOUT_MS) {
-    if (state.sessionId && Date.now() - state.sessionAt < SESSION_TTL_MS) {
+    // [local patch, see runtime/PATCHES.md] Issue #50: a pending dialog keeps the
+    // current session alive past its TTL. Re-attaching while a dialog blocks the
+    // renderer makes the fresh session's Page.enable hang until timeout.
+    if (state.sessionId && (Date.now() - state.sessionAt < SESSION_TTL_MS || anyPendingDialog())) {
+        if (pendingDialogs.size > 0) {
+            dialogDebug("ensureSession:reuse", { reason: anyPendingDialog() ? "pending-dialog" : "ttl", sessionId: state.sessionId, ageMs: Date.now() - state.sessionAt });
+        }
         return state.sessionId;
     }
     if (state.sessionInflight) {
@@ -451,6 +457,7 @@ async function ensureSession(timeoutMs = RESPONSE_TIMEOUT_MS) {
                 const attached = await rawCdp("Target.attachToTarget", { targetId, flatten: true }, undefined);
                 state.sessionId = attached.result?.sessionId || attached.sessionId;
                 state.sessionTargetId = targetId;
+                dialogDebug("ensureSession:attached", { targetId, sessionId: state.sessionId, pendingDialogs: pendingDialogs.size });
             }
             await enablePageEvents(state.sessionId, timeoutMs);
             state.sessionAt = Date.now();
@@ -525,32 +532,54 @@ const DIALOG_TEXT = process.env.BCDP_DIALOG_TEXT || '';
 const DIALOG_SETTLE_WAIT_MS = 400;
 const DIALOG_SETTLE_POLL_MS = 50;
 const DIALOG_HANDLE_TIMEOUT_MS = 3000;
-function anyPendingDialog() {
+// [local patch, see runtime/PATCHES.md] Issue #50 diagnostic switch: BCDP_DIALOG_DEBUG=1
+// traces dialog events and settle decisions to stderr; off by default.
+const DIALOG_DEBUG = process.env.BCDP_DIALOG_DEBUG === "1";
+function dialogDebug(scope, fields) {
+    if (!DIALOG_DEBUG)
+        return;
+    try {
+        process.stderr.write(`[bcdp-dialog] ${scope} ${JSON.stringify(fields)}\n`);
+    }
+    catch {
+        // stderr unavailable: diagnostics must never break the action
+    }
+}
+function anyPendingDialogEntry() {
     // Prefer the default session, then accept any session that saw the event:
     // the click may have dispatched on an explicitly attached target.
-    const preferred = pendingDialog();
-    if (preferred) {
-        return preferred;
+    if (state.sessionId && pendingDialogs.has(state.sessionId)) {
+        return { sessionId: state.sessionId, params: { ...pendingDialogs.get(state.sessionId) } };
     }
-    for (const params of pendingDialogs.values()) {
-        return { ...params };
+    for (const [sessionId, params] of pendingDialogs.entries()) {
+        return { sessionId, params: { ...params } };
     }
     return null;
 }
+function anyPendingDialog() {
+    const entry = anyPendingDialogEntry();
+    return entry ? entry.params : null;
+}
 async function settlePendingDialog(options = {}) {
     if (DIALOG_POLICY === "ignore") {
+        dialogDebug("settle:skip", { reason: "policy=ignore", pendingDialogs: pendingDialogs.size });
         return false;
     }
     const waitMs = Number.isFinite(options.waitMs) ? options.waitMs : DIALOG_SETTLE_WAIT_MS;
     const deadline = Date.now() + waitMs;
-    let dialog = anyPendingDialog();
-    while (!dialog && Date.now() < deadline) {
+    let entry = anyPendingDialogEntry();
+    const entrySessionId = state.sessionId;
+    const entrySessionAt = state.sessionAt;
+    dialogDebug("settle:enter", { dialog: entry ? entry.params : null, eventSessionId: entry ? entry.sessionId : null, stateSessionId: state.sessionId, sessionAgeMs: state.sessionAt ? Date.now() - state.sessionAt : null, pendingDialogs: pendingDialogs.size });
+    while (!entry && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, DIALOG_SETTLE_POLL_MS));
-        dialog = anyPendingDialog();
+        entry = anyPendingDialogEntry();
     }
-    if (!dialog) {
+    if (!entry) {
+        dialogDebug("settle:exit", { handled: false, reason: "no pending dialog within wait", waitMs, pendingDialogs: pendingDialogs.size });
         return false;
     }
+    const dialog = entry.params;
     const decision = decideDialogAction({
         policy: DIALOG_POLICY,
         text: DIALOG_TEXT,
@@ -561,17 +590,24 @@ async function settlePendingDialog(options = {}) {
         params.promptText = decision.promptText;
     }
     let handled = false;
+    let handleError = null;
     try {
-        await browserCdp("Page.handleJavaScriptDialog", params, undefined, DIALOG_HANDLE_TIMEOUT_MS);
+        // [local patch, see runtime/PATCHES.md] Issue #50: answer on the session
+        // the opening event arrived on. Passing undefined here went through
+        // ensureSession(), which could re-attach while the dialog was blocking
+        // the renderer; an explicit sessionId skips that handshake entirely.
+        await browserCdp("Page.handleJavaScriptDialog", params, entry.sessionId, DIALOG_HANDLE_TIMEOUT_MS);
         handled = true;
     }
     catch (error) {
+        handleError = error instanceof Error ? error.message : String(error ?? "");
         // "No dialog is showing" means it is gone already (another session
         // answered it, or the page dismissed it): the click did land, so treat
         // it as settled. Any other failure leaves the dialog blocking the page,
         // so the caller keeps its timeout error instead of faking success.
-        handled = /no dialog is showing/i.test(error instanceof Error ? error.message : String(error ?? ""));
+        handled = /no dialog is showing/i.test(handleError);
     }
+    dialogDebug("settle:exit", { handled, handleError, reattached: state.sessionId !== entrySessionId || state.sessionAt !== entrySessionAt, stateSessionId: state.sessionId, pendingDialogs: pendingDialogs.size });
     state.lastDialog = shapeDialogResult(dialog, decision, { handled });
     if (handled) {
         pendingDialogs.clear();
@@ -661,12 +697,14 @@ function handleMessage(message) {
         if (sessionId) {
             pendingDialogs.set(sessionId, data.params || {});
         }
+        dialogDebug("event:opening", { eventSessionId: data.sessionId ?? null, stateSessionId: state.sessionId ?? null, pendingDialogs: pendingDialogs.size });
     }
     else if (data.method === "Page.javascriptDialogClosed") {
         const sessionId = data.sessionId || state.sessionId;
         if (sessionId) {
             pendingDialogs.delete(sessionId);
         }
+        dialogDebug("event:closed", { eventSessionId: data.sessionId ?? null, stateSessionId: state.sessionId ?? null, pendingDialogs: pendingDialogs.size });
     }
     let deliveredToSubscriber = false;
     for (const subscriber of eventSubscribers) {

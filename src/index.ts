@@ -6856,12 +6856,13 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           `  const __tabs = await browser.listTabs().catch(() => [])\n` +
           `  const __active = __tabs.find((t) => t.active === true) || __tabs[0] || null\n` +
           `  __out.target = __active ? { targetId: __active.targetId, url: __active.url } : null\n` +
-          // Only a timeout can mean "wedged": a plain "No dialog is showing"
-          // must not pay for two more CDP round trips.
-          `  const __slow = /timed out|timeout/i.test(String(__out.error || ""))\n` +
-          `  const __enable = __slow ? await cdp("Page.enable", {}, undefined, 2000).then(() => true).catch(() => false) : true\n` +
-          `  const __live = __slow ? await cdp("Runtime.evaluate", { expression: "1+1", returnByValue: true }, undefined, 2000).then(() => true).catch(() => false) : true\n` +
-          `  __out.wedged = __slow && !__enable && !__live\n` +
+          // Issue #50: a wedged tab can answer the dialog handle with a FAST
+          // error ("No dialog is showing") instead of a timeout, so the probes
+          // run on every unhandled failure — never gated on the error text.
+          // Both probes are bounded (2s each) to stay inside the host grace.
+          `  const __enable = await cdp("Page.enable", {}, undefined, 2000).then(() => true).catch(() => false)\n` +
+          `  const __live = await cdp("Runtime.evaluate", { expression: "1+1", returnByValue: true }, undefined, 2000).then(() => true).catch(() => false)\n` +
+          `  __out.wedged = !__enable && !__live\n` +
           `  __out.hint = __out.wedged ? ${j(DIALOG_WEDGED_HINT)} : ${j(DIALOG_OWNERSHIP_HINT)}\n` +
           `}\n` +
           `console.log('${SENTINEL}' + JSON.stringify(__out))\n`

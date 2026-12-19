@@ -23,6 +23,39 @@ const OPEN_TIMEOUT_MS = 10000;
 const CALL_TIMEOUT_MS = 30000;
 const INTERNAL_ID_BASE = 1_000_000;
 
+// [local patch, see runtime/PATCHES.md] Issue #50: dialog lifecycle events must
+// reach the harness even when they arrive on a session the shim claimed for its
+// own reads (cast pool / cursor watcher). Everything else on a claimed session
+// stays private to the shim.
+const DIALOG_LIFECYCLE_METHODS = new Set([
+  "Page.javascriptDialogOpening",
+  "Page.javascriptDialogClosed",
+]);
+
+/**
+ * Decide where one incoming CDP message goes.
+ *
+ * - 'internal' — a response to the shim's own request
+ * - 'shim' — an event on a session the shim claimed: shim callback only
+ * - 'shim+dialog-forward' — a dialog lifecycle event on a claimed session: the
+ *   shim callback AND the harness
+ * - 'forward' — everything else goes to the harness
+ *
+ * @param {{ id?: number, method?: string, sessionId?: string }} data
+ * @param {Set<string>} shimSessions
+ * @returns {'internal' | 'shim' | 'shim+dialog-forward' | 'forward'}
+ */
+export function routeIncomingEvent(data, shimSessions) {
+  if (typeof data?.id === "number" && data.id >= INTERNAL_ID_BASE) {
+    return "internal";
+  }
+  const claimed = Boolean(data?.sessionId) && shimSessions?.has?.(data.sessionId) === true;
+  if (!claimed) {
+    return "forward";
+  }
+  return DIALOG_LIFECYCLE_METHODS.has(data.method) ? "shim+dialog-forward" : "shim";
+}
+
 export async function connectCdp(wsUrl) {
   const socket = new WebSocket(wsUrl);
   socket.binaryType = "arraybuffer";
@@ -128,7 +161,9 @@ export async function connectCdp(wsUrl) {
       return;
     }
 
-    if (typeof data.id === "number" && data.id >= INTERNAL_ID_BASE) {
+    const route = routeIncomingEvent(data, shimSessions);
+
+    if (route === "internal") {
       const entry = internalPending.get(data.id);
       if (!entry) return;
       internalPending.delete(data.id);
@@ -144,10 +179,11 @@ export async function connectCdp(wsUrl) {
     // Events from a session the shim opened are the shim's business. Forwarding
     // them would push them into the harness's event buffer, where drainEvents()
     // hands them to the agent — a screencast alone would bury a task's real
-    // events under dozens of frames a second.
-    if (data.sessionId && shimSessions.has(data.sessionId)) {
+    // events under dozens of frames a second. Dialog lifecycle events are the
+    // exception (issue #50): the harness has to see them to settle the dialog.
+    if (route === "shim" || route === "shim+dialog-forward") {
       shimEvents.get(data.method)?.(data.params || {}, data.sessionId);
-      return;
+      if (route === "shim") return;
     }
 
     runtime?.onCDPMessage?.(text);

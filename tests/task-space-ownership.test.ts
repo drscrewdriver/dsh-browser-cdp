@@ -34,7 +34,7 @@ describe("task-space reconciliation by browser ownership", () => {
   });
 
   async function reconcile(ownsBrowser: boolean) {
-    // @ts-ignore — vendored runtime .mjs is excluded from tsconfig.
+    // @ts-expect-error — vendored runtime .mjs is excluded from tsconfig.
     const { createTaskSpacesApi } = await import("../runtime/ego-linux/src/task-spaces.mjs");
     const call = vi.fn(async (method: string, _params?: { targetId: string }) => {
       if (method === "Target.getTargets") return { targetInfos: [restoredTab, unclaimedTab] };

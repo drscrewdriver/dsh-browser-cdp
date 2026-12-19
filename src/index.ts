@@ -57,7 +57,7 @@ import { Config as ConfigSchema, resolveConfig, judgeSettingsOf, EGO_CLI_BLOCKED
 import { installSettingsAuto, registerSettingsBridge } from './settings.ts'
 import { judgeConfigured, tierOfTool, tierOpen, toolAllowed, unknownTieredTools, type TierPolicy } from './toolTiers.ts'
 import { kindSupportsTool } from './toolKinds.ts'
-import { anyUnlocked, createGateState, depthOfSession, describeGate, gateAllows, hostScopedRegistries, hostSupportsWhen, namesAtDepth, pruneSessions, pulseSession, type GateAgent, type GatePolicy } from './toolGate.ts'
+import { anyUnlocked, createGateState, describeGate, gateAllows, hostScopedRegistries, hostSupportsWhen, namesAtDepth, pruneSessions, pulseSession, type GateAgent, type GatePolicy } from './toolGate.ts'
 import { createToolSink, pulseAgent, safeAgents, type SinkCtx, type ToolSink } from './toolSink.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
@@ -2543,7 +2543,14 @@ const viewportPrelude = (spec: ViewportSpec): string => {
   return `if (__real) { try { await cdp('Emulation.setDeviceMetricsOverride', { width: ${width}, height: ${height}, deviceScaleFactor: ${scale}, mobile: false }) } catch {} }\n`
 }
 const ensureRealTab = (): string =>
-  `const __tabs = await browser.listTabs()\n` +
+  `let __tabs = []\n` +
+  `try { __tabs = await browser.listTabs() } catch (__e) { if (!/Not allowed|Managed Pages/i.test(String(__e?.message ?? __e))) throw __e }\n` +
+  `if (!Array.isArray(__tabs)) __tabs = []\n` +
+  `if (__tabs.length === 0) {\n` +
+  `  if (typeof browser.newTab === 'function') await browser.newTab('about:blank')\n` +
+  `  else await browser.openOrReuseTab('about:blank', { wait: false })\n` +
+  `  __tabs = await browser.listTabs()\n` +
+  `}\n` +
   `const __blank = (u) => /^(about:|chrome:|chrome-extension:|edge:|devtools:|data:)/.test(String(u || ''))\n` +
   `const __real = __tabs.find(t => t.active === true && !__blank(t.url))\n` +
   `  ?? __tabs.find(t => !__blank(t.url))\n` +

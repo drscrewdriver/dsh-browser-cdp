@@ -309,7 +309,9 @@ describe("bcdp_wait script assembly (merged 5→1)", () => {
     // 表达式必须在页内被 safeEvalWrap 包裹，否则 DOM/window 返回值会撞 SDK 的
     // "Object reference chain is too long"。
     expect(script).toContain("expression never became truthy");
-    expect(script).not.toMatch(/try\s*\{[\s\S]*waitForFunction/);
+    // The preamble now has its own try/catch (empty-task-space create-page branch, #53),
+    // so only reject a try block that directly encloses waitForFunction.
+    expect(script).not.toMatch(/try\s*\{[^{}]*waitForFunction/);
     // preserveFalsy：包装后仍要保留假值原样返回，否则 __v === false 分支失效。
     // 这行守卫只出现在 preserveFalsy=true 的包裹里，正好锁住"不许退回默认包裹"。
     expect(script).toContain("if (!__v) return __v;");

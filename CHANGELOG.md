@@ -1,3 +1,13 @@
+## 1.33.2 (2026-12-19)
+
+**修复 issue #54 的路由鉴权 401 与 issue #53 的空任务空间首次调用 `Not allowed`。**
+
+- **#54**：DSH 0.2.3+ 移除了 `connection.requestRejection`，改由宿主 WebServer 在分发前按路由 `auth` 策略裁决；旧逻辑调用缺失方法后落入 `dsh-auth-*` cookie 判断，Desktop 的 `dsh-desktop-session` 因此被误判 401。现在按 `connection` 的运行时形状选 `host` / `pass` / `loopback` 三档（`BCDP_TRUST_FENCE_MODE` 可强制），每次请求重新探测（connection 晚挂载会自动切档）；所有 `/api/bcdp/*` 注册都注入 `auth: opts.auth ?? 'required'`。新宿主 `pass` 档不再二次自检，旧宿主 `host` 档仍调用 `requestRejection` 并透传 401/403，抛错或无 `connection` 时回退到只认 cookie 的兜底。
+- **#53**：vendored ego SDK 的 `createBrowserFacade()` 暴露 `newTab`；`ensureRealTab()` 对 `listTabs()` 的 `Not allowed` / `Managed Pages` 特征容错，空列表时调用 `browser.newTab('about:blank')` 并重新列 tab，随后沿用 active/非 blank 选择与 viewport 逻辑。已有 tab 不会多开页，其它错误原样抛出；`verbatim:true` 语义不变。
+- **验证**：`tests/cast-server-trust-fence.test.ts` 9 passed、`tests/cast-server.test.ts` 2 passed、`tests/empty-task-space-preamble.test.ts` 7 passed、`tests/ego-surface.test.ts` 26 passed；真机 bundled `ego-browser nodejs`（headless）：新任务空间直接 `page.info()` 返回 `about:blank` 且无 `Not allowed`，`goto https://example.com` 返回 `Example Domain`，`browser.newTab` 为 function 且 tab 数 1→2。
+
+**English:** Fix the route-auth 401 (issue #54) and the empty-task-space first-call `Not allowed` failure (issue #53). On DSH 0.2.3+ the plugin now detects the host trust shape (`host` / `pass` / `loopback`, override with `BCDP_TRUST_FENCE_MODE`), probes the connection per request so a late mount switches modes, and registers every `/api/bcdp/*` route with `auth: 'required'`; old hosts still use `requestRejection`, and a missing or throwing fence falls back to the closed cookie check. The vendored ego SDK exposes `browser.newTab`, and the preamble tolerates `Not allowed` / `Managed Pages` from `listTabs()` and creates an `about:blank` page when the task space has none, without opening extra tabs in a populated space.
+
 ## 1.33.1 (2026-12-19)
 
 **修复 issue #50：本地受管通道（cdpMode=local）上点击 / 按键触发的原生弹窗被孤儿化，以及 `bcdp_dialog` 在楔死标签页上漏报。**

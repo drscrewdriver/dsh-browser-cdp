@@ -99,6 +99,8 @@ describe('覆盖层接线：哪些工具带前缀、哪些刻意不带', () => {
     const { run } = mountCapturing()
     const script = await run('bcdp_wait', { op: 'function', expression: '1===1' })
     expect(script).not.toContain('__dsh_overlay__')
-    expect(script).not.toMatch(/try\s*\{[\s\S]*waitForFunction/)
+    // The preamble now has its own try/catch (#53); only reject a try block that
+    // directly encloses waitForFunction.
+    expect(script).not.toMatch(/try\s*\{[^{}]*waitForFunction/)
   })
 })

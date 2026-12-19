@@ -1,11 +1,11 @@
 # @bdd-source: src/cast-server.ts
+# @bdd-anchor: ConnectionTrust
+# @bdd-anchor: FenceMode
+# @bdd-anchor: detectFenceMode
+# @bdd-anchor: hostFence
 # @bdd-anchor: getCliPollStatus
 # @bdd-anchor: setAttachEndpoint
-# @bdd-anchor: getAttachEndpoint
-# @bdd-anchor: getAttachEngine
-# @bdd-anchor: recycleWorker
-# @bdd-anchor: EGO_SPACES_ROUTE
-# @bdd-hash: 6a6eb699b106
+# @bdd-hash: 659d58b891db
 
 Feature: cast-server
   作为本仓维护者
@@ -14,7 +14,7 @@ Feature: cast-server
 
   Scenario: 【现状】cast-server 的导出面与锚点一致
     Given 源码文件 "src/cast-server.ts" 存在于当前工作树
-    And 其导出面包含 `getCliPollStatus`、`setAttachEndpoint`、`getAttachEndpoint`、`getAttachEngine`、`recycleWorker`、`EGO_SPACES_ROUTE`
+    And 其导出面包含 `ConnectionTrust`、`FenceMode`、`detectFenceMode`、`hostFence`、`getCliPollStatus`、`setAttachEndpoint`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/src/cast-server.feature 的锚点与源码导出一一对应
 

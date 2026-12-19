@@ -43,8 +43,50 @@ const WORKER_BIN = fileURLToPath(new URL('../bin/cdp-cast-worker.mjs', import.me
  * composes the Host/Origin fence with whichever browser-authentication owner
  * the deployment installed. Typed locally so no peer dependency is added.
  */
-interface ConnectionTrust {
-  requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+export interface ConnectionTrust {
+  /** Removed in DSH 0.2.3+; still present on the older host lines. */
+  requestRejection?(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+}
+
+/**
+ * Which authority decides whether a request may reach an /api/bcdp/* route.
+ *
+ * - `host`: the old host still exposes `connection.requestRejection`; ask it.
+ * - `pass`: the new host removed that method and admits the route itself via
+ *   the `auth: 'required'` policy registered below, so do not check twice.
+ * - `loopback`: no connection service is mounted (bare tests / very old
+ *   hosts); keep the cookie carry-over as a closed fallback.
+ */
+export type FenceMode = 'host' | 'pass' | 'loopback'
+
+const FENCE_MODES: readonly FenceMode[] = ['host', 'pass', 'loopback']
+
+/** 401/403 unless the legacy `dsh-auth-*` cookie carry-over is present. */
+function legacyTrusted(req: IncomingMessage): boolean {
+  return /(?:^|;\s*)dsh-auth-[^=]+=/.test(String(req.headers.cookie ?? ''))
+}
+
+/** Probe the host's trust shape; `BCDP_TRUST_FENCE_MODE` is the escape hatch. */
+export function detectFenceMode(connection: ConnectionTrust | null | undefined): FenceMode {
+  const forced = String(process.env['BCDP_TRUST_FENCE_MODE'] ?? '').toLowerCase()
+  if ((FENCE_MODES as readonly string[]).includes(forced)) return forced as FenceMode
+  if (connection === undefined || connection === null) return 'loopback'
+  if (typeof connection.requestRejection === 'function') return 'host'
+  return 'pass'
+}
+
+/** Apply one fence mode; a throwing host fence degrades to the closed cookie check. */
+export function hostFence(mode: FenceMode, req: IncomingMessage, connection?: ConnectionTrust | null): 401 | 403 | undefined {
+  if (mode === 'pass') return undefined
+  if (mode === 'host' && typeof connection?.requestRejection === 'function') {
+    try {
+      return connection.requestRejection({ headers: req.headers })
+    } catch {
+      // A fence that throws is not a licence to open up: fall through to the
+      // cookie carry-over, which still refuses a cross-site caller.
+    }
+  }
+  return legacyTrusted(req) ? undefined : 401
 }
 
 // ── R1: activated CDP endpoint for the watch/stream worker ────────────────
@@ -1074,40 +1116,23 @@ export function initCastServer(
   // the cookie test it replaces: the host VERIFIES the cookie instead of only
   // noticing that one is present.
   //
-  // Fallback for engines older than that service surface: the host issues a
-  // `dsh-auth-<processKey>` cookie that is HttpOnly AND SameSite=Strict, so a
-  // cross-site page (CSRF drive-by) never carries it and requiring its mere
-  // presence still closes the remote surface. That is a carry-over, not a
-  // substitute — it cannot tell a forged cookie from a real session — which is
-  // exactly why the host service is preferred whenever it exists.
-  const legacyTrusted = (req: IncomingMessage): boolean =>
-    /(?:^|;\s*)dsh-auth-[^=]+=/.test(String(req.headers.cookie ?? ''))
-  // Resolved lazily, not once at init: the connection plugin may mount after
-  // this one, and a load-order snapshot would then freeze the legacy path in
-  // place forever. `ctx.get` answers undefined until the service exists.
-  let trustOf: ConnectionTrust | undefined
-  const hostTrust = (): ConnectionTrust | undefined => {
-    if (trustOf === undefined || typeof trustOf.requestRejection !== 'function') {
-      try {
-        trustOf = (ctx as EgoContext).get?.('connection') as ConnectionTrust | undefined
-      } catch {
-        trustOf = undefined
-      }
+  // DSH 0.2.3+ removed `connection.requestRejection`: its WebServer now
+  // enforces the route's `auth` policy before dispatch. Older lines ignore
+  // `auth` and keep the requestRejection fence. Probe the live service on
+  // every request so a connection that mounts after this plugin is picked up.
+  // When neither authority is available, the legacy dsh-auth-* cookie check
+  // is the closed fallback (see legacyTrusted above).
+  const connectionOf = (): ConnectionTrust | undefined => {
+    try {
+      return (ctx as EgoContext).get?.('connection') as ConnectionTrust | undefined
+    } catch {
+      return undefined
     }
-    return trustOf
   }
   /** 401/403 when the request may not reach this plugin's routes, else undefined. */
   const rejectionOf = (req: IncomingMessage): 401 | 403 | undefined => {
-    const trust = hostTrust()
-    if (trust !== undefined) {
-      try {
-        return trust.requestRejection({ headers: req.headers })
-      } catch {
-        // A fence that throws is not a licence to open up: fall through to the
-        // cookie carry-over, which still refuses a cross-site caller.
-      }
-    }
-    return legacyTrusted(req) ? undefined : 401
+    const trust = connectionOf()
+    return hostFence(detectFenceMode(trust), req, trust)
   }
   const guardHandler = (handler: NonNullable<RegisterRouteOptions['handler']>) =>
     async (req: unknown, resRaw: unknown) => {
@@ -1128,6 +1153,9 @@ export function initCastServer(
   const server = Object.assign(Object.create(Object.getPrototypeOf(rawServer)), rawServer, {
     register: (opts: RegisterRouteOptions) => rawRegister({
       ...opts,
+      // Old hosts ignore `auth`; new hosts require it explicitly. Keeping the
+      // policy on every route is what makes the `pass` fence mode safe.
+      auth: opts.auth ?? 'required',
       handler: opts.handler ? guardHandler(opts.handler) : opts.handler,
     }),
   })

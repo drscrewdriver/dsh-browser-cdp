@@ -5928,6 +5928,7 @@ function createBrowserFacade() {
         listTabs: listTabs,
         currentTab: currentTab,
         switchTab: switchTab,
+        newTab: newTab,
         openOrReuseTab: openOrReuseTab,
         closeTab: closeTab,
         ensureRealTab: ensureRealTab,

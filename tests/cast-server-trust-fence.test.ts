@@ -28,15 +28,22 @@ class MockRes {
 
 interface Handlers { [path: string]: (req: unknown, res: unknown) => Promise<void> }
 
+interface RegisteredRoute {
+  path: string
+  handler: (req: unknown, res: unknown) => Promise<void>
+  auth?: string
+}
+
 const offPoller = { isRunning: () => false, getFrame: () => null } as unknown as CliFramePoller
 
 /** Mount with a host `connection` service getter (the issue-#21 seam). */
-function mount(connection: unknown | (() => unknown)): Handlers {
+function mount(connection: unknown | (() => unknown), registered?: RegisteredRoute[]): Handlers {
   const handlers: Handlers = {}
   const connectionOf = typeof connection === "function" ? connection as () => unknown : () => connection
   const webServer = {
-    register: (opts: { path: string; handler: (req: unknown, res: unknown) => Promise<void> }) => {
+    register: (opts: RegisteredRoute) => {
       handlers[opts.path] = opts.handler
+      registered?.push(opts)
       return () => {}
     },
   }
@@ -121,5 +128,47 @@ describe("cast-server trust fence asks the host connection service (#21)", () =>
     const after = new MockRes()
     await h[EGO_SPACES_ROUTE](ANON, after)
     expect(after.statusCode).toBe(200) // host verdict now wins
+  })
+
+  it("passes anonymous requests on the new host shape and registers every route as auth required", async () => {
+    const registered: RegisteredRoute[] = []
+    // DSH 0.2.3+: connection exists but requestRejection is gone; the host
+    // WebServer admits the route before dispatch via the auth policy.
+    const h = mount({ authentication: { provider: "desktop" } }, registered)
+    const res = new MockRes()
+    await h[EGO_SPACES_ROUTE](ANON, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.json().ok).toBe(false)
+    expect(registered.length).toBeGreaterThan(20)
+    expect(registered.every((route) => route.auth === "required")).toBe(true)
+  })
+
+  it("switches from loopback to pass when a new-shape connection mounts late", async () => {
+    let host: unknown = undefined
+    const h = mount(() => host)
+    const before = new MockRes()
+    await h[EGO_SPACES_ROUTE](ANON, before)
+    expect(before.statusCode).toBe(401)
+    host = { authentication: { provider: "desktop" } }
+    const after = new MockRes()
+    await h[EGO_SPACES_ROUTE](ANON, after)
+    expect(after.statusCode).toBe(200)
+  })
+
+  it("BCDP_TRUST_FENCE_MODE=loopback forces the cookie carry-over on a new host", async () => {
+    const previous = process.env.BCDP_TRUST_FENCE_MODE
+    process.env.BCDP_TRUST_FENCE_MODE = "loopback"
+    try {
+      const h = mount({ authentication: { provider: "desktop" } })
+      const denied = new MockRes()
+      await h[EGO_SPACES_ROUTE](ANON, denied)
+      expect(denied.statusCode).toBe(401)
+      const allowed = new MockRes()
+      await h[EGO_SPACES_ROUTE](AUTHED, allowed)
+      expect(allowed.statusCode).toBe(200)
+    } finally {
+      if (previous === undefined) delete process.env.BCDP_TRUST_FENCE_MODE
+      else process.env.BCDP_TRUST_FENCE_MODE = previous
+    }
   })
 })

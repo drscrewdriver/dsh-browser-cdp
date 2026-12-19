@@ -81,6 +81,11 @@ export interface RouteHandler {
 export interface RegisterRouteOptions {
   kind: string
   path: string
+  /**
+   * Host admission policy. DSH 0.2.3+ consumes it before dispatch; older hosts
+   * ignore the field and keep using `connection.requestRejection`.
+   */
+  auth?: 'anonymous' | 'required' | 'deny'
   handler: (req: unknown, res: unknown) => void | Promise<void>
 }
 

@@ -14,8 +14,7 @@
  */
 import { fileURLToPath } from 'node:url'
 import { appendFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dshHomePath } from './dsh-home.ts'
 import { request, type ClientRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { EgoContext, RegisterRouteOptions, ResolvedConfig, WebServerLike } from './types.ts'
 import type { SettingsBridge } from './settings.ts'
@@ -1439,8 +1438,7 @@ export function initCastServer(
         // an expired web token and a renderer we cannot inspect. One line per
         // build, appended, so it is also a history of what loaded when.
         try {
-          const dir = join(homedir(), '.dsh')
-          appendFileSync(join(dir, 'bcdp-panel-build.log'), `${new Date().toISOString()} panel=${build} host=${CLIENT_BUILD}\n`)
+          appendFileSync(dshHomePath('bcdp-panel-build.log'), `${new Date().toISOString()} panel=${build} host=${CLIENT_BUILD}\n`)
         } catch { /* read-only home: the two channels above still apply */ }
       }
       return sendJson(res, 200, { ok: true, hostBuild: CLIENT_BUILD, matches: build === CLIENT_BUILD })

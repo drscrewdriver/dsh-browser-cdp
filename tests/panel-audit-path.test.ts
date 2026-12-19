@@ -6,11 +6,15 @@
 // The rule therefore has two halves, both asserted here:
 //   1. the paths differ (different directory, different file name);
 //   2. inside this plugin exactly ONE module opens the file (one writer, not a convention).
-import { describe, expect, it } from 'vitest'
-import { join, sep } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { join, resolve, sep } from 'node:path'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { panelAuditPath } from '../src/cast/panel-audit.ts'
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url))
 /** This plugin's log, as a suffix: `.dsh/cache/dsh-browser-cdp/panel-audit.log`. */
@@ -43,6 +47,11 @@ describe('panel audit path', () => {
     // The path is joined onto the home, never resolved against the CWD: a daemon whose cwd changes
     // must still write one file.
     expect(panelAuditPath('/home/u')).toBe(join('/home/u', OUR_SUFFIX))
+  })
+
+  it('defaults to the plugin cache under $DSH_HOME', () => {
+    vi.stubEnv('DSH_HOME', '/srv/dsh')
+    expect(panelAuditPath()).toBe(join(resolve('/srv/dsh'), 'cache', 'dsh-browser-cdp', 'panel-audit.log'))
   })
 })
 

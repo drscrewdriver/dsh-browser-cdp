@@ -23,6 +23,7 @@ import { createServer } from 'node:net'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pluginCacheRoot } from '../dsh-home.ts'
 import { obscuraFontArgv, resolveObscuraFontPlan, type FontProbe } from '../fonts.ts'
 import type { MoliLayout } from '../types.ts'
 
@@ -435,7 +436,7 @@ export function discoverLightpandaBinary(explicit: string, platform: string, exi
     `/usr/local/bin/lightpanda`,
     `/usr/bin/lightpanda`,
     join(home, '.local', 'bin', 'lightpanda'),
-    join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'bin', 'lightpanda'),
+    join(pluginCacheRoot(), 'bin', 'lightpanda'),
   ]) {
     if (exists(candidate)) return candidate
   }
@@ -490,13 +491,13 @@ export function discoverObscuraBinary(explicit: string, platform: string, exists
       ? [
           'C:/Program Files/opt/obscura-x86_64-windows-stealth/obscura.exe',
           join(process.env.LOCALAPPDATA ?? '', 'obscura', 'obscura.exe'),
-          join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'bin', 'obscura.exe'),
+          join(pluginCacheRoot(), 'bin', 'obscura.exe'),
         ]
       : [
           '/usr/local/bin/obscura',
           '/usr/bin/obscura',
           join(home, '.local', 'bin', 'obscura'),
-          join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'bin', 'obscura'),
+          join(pluginCacheRoot(), 'bin', 'obscura'),
         ]
   for (const candidate of candidates) {
     if (candidate !== '' && exists(candidate)) return candidate
@@ -569,7 +570,7 @@ export function buildObscuraServeArgs(options: {
 
 /** Default profile dir for a managed obscura serve (never a user profile). */
 export function defaultObscuraStorageDir(): string {
-  return join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'obscura-profile')
+  return join(pluginCacheRoot(), 'obscura-profile')
 }
 
 // ── Moli serve engine (managed, native on every platform) ───────────────────
@@ -631,13 +632,13 @@ export function discoverMoliBinary(
       ? [
           join(process.env.LOCALAPPDATA ?? '', 'Programs', 'moli', 'moli.exe'),
           'C:/Program Files/moli/moli.exe',
-          join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'bin', 'moli.exe'),
+          join(pluginCacheRoot(), 'bin', 'moli.exe'),
         ]
       : [
           '/usr/local/bin/moli',
           '/opt/homebrew/bin/moli',
           join(home, '.local', 'bin', 'moli'),
-          join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'bin', 'moli'),
+          join(pluginCacheRoot(), 'bin', 'moli'),
         ]
   for (const candidate of candidates) {
     if (candidate !== '' && exists(candidate)) return candidate
@@ -647,7 +648,7 @@ export function discoverMoliBinary(
 
 /** Default profile dir for a managed moli serve (never a user profile). */
 export function defaultMoliStorageDir(): string {
-  return join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'moli-profile')
+  return join(pluginCacheRoot(), 'moli-profile')
 }
 
 /**
@@ -753,12 +754,12 @@ function asLaunchEngine(value: unknown): LaunchEngine {
 }
 
 export function defaultLauncherStatePath(): string {
-  return join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'launcher.json')
+  return join(pluginCacheRoot(), 'launcher.json')
 }
 
 export function defaultManagedProfileDir(): string {
   // T2.15: never the user's daily Chrome profile.
-  return join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'chrome-profile')
+  return join(pluginCacheRoot(), 'chrome-profile')
 }
 
 function readRecord(path: string, io: ReturnType<typeof defaultIo>): LauncherRecord | null {

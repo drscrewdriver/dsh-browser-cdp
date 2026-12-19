@@ -5,7 +5,7 @@
 # @bdd-anchor: REASON_MAX
 # @bdd-anchor: panelAuditPath
 # @bdd-anchor: auditLine
-# @bdd-hash: 1a4232134c5c
+# @bdd-hash: 78a60e9a26ef
 
 Feature: cast/panel-audit
   作为本仓维护者

@@ -16,8 +16,8 @@
 // logging bug become a usability outage.
 
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path'
+import { pluginCacheRoot } from '../dsh-home.ts';
 
 /** The field set the two plugins agree on. Additive changes only; readers must tolerate unknown keys. */
 export interface PanelAuditEntry {
@@ -64,8 +64,11 @@ export const REASON_MAX = 240;
  * binaries) because that directory is already the plugin's state root; no new convention is
  * invented for the log.
  */
-export function panelAuditPath(home: string = homedir()): string {
-  return join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'panel-audit.log');
+export function panelAuditPath(home?: string): string {
+  // An explicit `home` is the OS home and keeps its historical layout; the
+  // default follows `$DSH_HOME` (blank = unset) like every other plugin state.
+  if (home !== undefined) return join(home, '.dsh', 'cache', 'dsh-browser-cdp', 'panel-audit.log');
+  return join(pluginCacheRoot(), 'panel-audit.log');
 }
 
 /** Truncate with an explicit marker so a reader can tell "short value" from "cut value". */

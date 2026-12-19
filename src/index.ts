@@ -61,6 +61,7 @@ import { anyUnlocked, createGateState, describeGate, gateAllows, hostScopedRegis
 import { createToolSink, pulseAgent, safeAgents, type SinkCtx, type ToolSink } from './toolSink.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
+import { dshHomePath } from './dsh-home.ts'
 import { mintSnapId, remember as rememberGeneration, isKnown as isKnownSnapId, deltaBetween, renderDelta } from './ref-generations.ts'
 import { FAILURE_PROPS, normalizeFailure, withFailureProps } from './errors.ts'
 import { CROSS_LAYER_CONFLICT, CROSS_LAYER_WRITES, crossLayerVerdict, desktopAuditPath, readPeerActivity } from './support/cross-layer.ts'
@@ -1874,10 +1875,9 @@ export function parseStatusFacades(stdout: string): StatusFacades | undefined {
  * fight over the same task spaces, and that plugin's handoff API has no
  * ownership check. A warning is the honest limit of what we can do here.
  */
-export function findUpstreamPluginInstall(
-  home: string = process.env.HOME || process.env.USERPROFILE || homedir(),
-): string {
-  const profiles = `${home}/.dsh/profiles`
+export function findUpstreamPluginInstall(home: string = dshHomePath()): string {
+  // `home` is the harness home (not the OS home): `$DSH_HOME` when set, else `~/.dsh`.
+  const profiles = join(home, 'profiles')
   try {
     for (const profile of readdirSync(profiles)) {
       const dir = `${profiles}/${profile}/node_modules/dsh-ego-browser`
@@ -4188,7 +4188,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         coveredLast30min: covered.map((c) => c.targetId),
         receipts: describeReceipts(tabbitReceipts, _tabbitLastTaskName),
       }
-      appendFileSync(join(homedir(), '.dsh', 'bcdp-panel-stats.json'), `${JSON.stringify(payload)}\n`)
+      appendFileSync(dshHomePath('bcdp-panel-stats.json'), `${JSON.stringify(payload)}\n`)
     } catch { /* diagnostics must never break the poller */ }
   }
 

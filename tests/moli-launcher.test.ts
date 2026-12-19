@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import {
   buildMoliServeArgs,
@@ -9,6 +9,10 @@ import {
   MOLI_BLOCKED_ARGS,
   moliBinaryVersion,
 } from '../src/cdp/launcher.ts'
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 /**
  * The managed `moli serve` argv is a contract, not a preference list: the port
@@ -95,7 +99,16 @@ describe('moli binary discovery', () => {
   })
 
   it('uses the managed profile dir by default, never a user profile', () => {
+    vi.stubEnv('DSH_HOME', undefined)
     expect(defaultMoliStorageDir()).toBe(join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'moli-profile'))
+  })
+
+  it('follows $DSH_HOME for the managed profile and the cached binary', () => {
+    vi.stubEnv('DSH_HOME', '/srv/dsh')
+    const cache = join(resolve('/srv/dsh'), 'cache', 'dsh-browser-cdp')
+    expect(defaultMoliStorageDir()).toBe(join(cache, 'moli-profile'))
+    const cached = join(cache, 'bin', process.platform === 'win32' ? 'moli.exe' : 'moli')
+    expect(discoverMoliBinary('', process.platform, existsFor([cached]), '')).toBe(cached)
   })
 })
 

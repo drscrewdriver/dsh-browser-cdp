@@ -5,7 +5,7 @@
 # @bdd-anchor: darwinChromeCandidates
 # @bdd-anchor: POSIX_CHROME_BINS
 # @bdd-anchor: posixChromeCandidates
-# @bdd-hash: dca581a23403
+# @bdd-hash: 71cad8adb00b
 
 Feature: cdp/launcher
   作为本仓维护者

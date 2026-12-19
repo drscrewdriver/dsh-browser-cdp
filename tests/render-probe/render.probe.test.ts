@@ -28,9 +28,10 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dshHomePath } from '../../src/dsh-home.ts'
 
 const WORKER = fileURLToPath(new URL('../../bin/cdp-render-worker.mjs', import.meta.url))
-const LAUNCHER_STATE = join(homedir(), '.dsh', 'cache', 'dsh-browser-cdp', 'launcher.json')
+const LAUNCHER_STATE = dshHomePath('cache', 'dsh-browser-cdp', 'launcher.json')
 
 const enabled = process.env.BCDP_RENDER_PROBE === '1'
 const log = (step: string, detail: string): void => {

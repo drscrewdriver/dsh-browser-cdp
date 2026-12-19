@@ -28,21 +28,25 @@ import { initCastServer, EGO_CLOSE_ROUTE, EGO_INPUT_ROUTE } from '../src/cast-se
 // somewhere that can never hold one so a live worker cannot answer for the test.
 process.env.EGO_LINUX_STATE_DIR = join(tmpdir(), `bcdp-panel-audit-state-${Date.now()}`)
 
-// The audit root is resolved as `HOME || USERPROFILE || homedir()` (src/cast-server.ts),
-// so BOTH variables have to move: on a Linux CI runner `HOME` is already set and
-// wins over USERPROFILE, which is why pointing USERPROFILE alone left the log in the
-// runner's real home and made every read below ENOENT.
-const ORIGINAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+// The audit root is resolved from `$DSH_HOME` (blank = unset) by src/dsh-home.ts,
+// so it has to move too: inheriting the developer's or CI runner's real DSH_HOME
+// would leave the log outside the temp home and make every read below ENOENT.
+const ORIGINAL = {
+  HOME: process.env.HOME,
+  USERPROFILE: process.env.USERPROFILE,
+  DSH_HOME: process.env.DSH_HOME,
+}
 let home = ''
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'bcdp-panel-audit-'))
   process.env.USERPROFILE = home
   process.env.HOME = home
+  process.env.DSH_HOME = join(home, '.dsh')
 })
 
 afterEach(() => {
-  for (const [key, original] of Object.entries(ORIGINAL) as Array<['HOME' | 'USERPROFILE', string | undefined]>) {
+  for (const [key, original] of Object.entries(ORIGINAL) as Array<['HOME' | 'USERPROFILE' | 'DSH_HOME', string | undefined]>) {
     if (original === undefined) delete process.env[key]
     else process.env[key] = original
   }
@@ -246,6 +250,7 @@ describe('a failed write degrades honestly', () => {
     writeFileSync(blocker, 'x')
     process.env.USERPROFILE = blocker
     process.env.HOME = blocker
+    process.env.DSH_HOME = join(blocker, '.dsh')
 
     const h = mount({ closeCliTab: async () => ({ ok: true, reason: 'closed' }) })
     const res = new MockRes()

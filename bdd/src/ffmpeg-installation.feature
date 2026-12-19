@@ -5,7 +5,7 @@
 # @bdd-anchor: FfmpegCandidate
 # @bdd-anchor: FfmpegStatus
 # @bdd-anchor: FfmpegInstallationManagerOptions
-# @bdd-hash: 720c4176cdea
+# @bdd-hash: 4417462b98f2
 
 Feature: ffmpeg-installation
   作为本仓维护者

@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 123,
-    "mirrors": 123,
-    "anchors": 607
+    "files": 124,
+    "mirrors": 124,
+    "anchors": 610
   },
   "mirrors": [
     {
@@ -216,6 +216,10 @@
     {
       "src": "src/download-source.ts",
       "mirror": "bdd/src/download-source.feature"
+    },
+    {
+      "src": "src/dsh-home.ts",
+      "mirror": "bdd/src/dsh-home.feature"
     },
     {
       "src": "src/errors.ts",

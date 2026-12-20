@@ -1,7 +1,8 @@
 import z from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cosmokit'
 import type { HeadlessMode, JudgeSettings, LinkBase, RawConfig, ResolvedConfig } from './types.ts'
-import { sanitizeLinks } from './cdp-targets.ts'
+import { findLink, sanitizeLinks } from './cdp-targets.ts'
+import { formsOfLink } from './cdp/window-form.ts'
 
 // ── 跨代际 volatile 能力守卫（0.1.0-rc.2 → 0.2.x）────────────────────────
 // Config schema 用 `.volatile()` 把字段投影进 0.1.7+ 声明式设置页。`.volatile()`
@@ -228,6 +229,10 @@ export const Config = z.object({
     }),
   ])).description('Ordered connection sequence: CDP endpoints and (at most one) local ego CLI link. The ACTIVATED entry receives every bcdp_* call; if the activation points at a disabled or removed entry, the FIRST enabled link in this order takes over (logged and shown by bcdp_doctor). Order IS the priority order.').volatile(),
   activeTargetId: z.string().description('Id of the activated entry in links. Empty = nothing activated (no silent adoption). A disabled/removed entry here falls back to the first enabled link in order.').volatile(),
+  // P1-B (T4): the split reservation slots. Both empty = derive from the legacy
+  // `activeTargetId` alias; written alone they keep the other side derived.
+  activeTargetIdHeaded: z.string().description('Id of the entry the HEADED reservation names. Empty = derived from the legacy activeTargetId alias. Shown by bcdp_doctor as activation: split|legacy.').volatile(),
+  activeTargetIdHeadless: z.string().description('Id of the entry the HEADLESS reservation names. Empty = derived from the legacy activeTargetId alias. Shown by bcdp_doctor as activation: split|legacy.').volatile(),
   cdpMode: cdpMode.description('auto = use the activated target and never start a local browser silently; remote = only ever connect to the activated target; local = always use local browser control.').volatile(),
   cdpProbeTimeoutMs: z.number().min(200).max(30000).step(100).description('Timeout for one CDP endpoint probe (http endpoints answer /json/version).'),
   // ── R4: screenshot material ─────────────────────────────────────────────
@@ -614,6 +619,31 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     : selectedProfile === 'high'
       ? { fps: 30, width: 1600, bitrateKbps: 8000 }
       : { fps: 20, width: 1280, bitrateKbps: 4000 }
+  // ── P1-B (T4): split activation + legacy alias projection ───────────────
+  // The alias `activeTargetId` is still what every pre-1.34 consumer reads, so
+  // resolution is bidirectional: legacy → both slots (only the forms its link
+  // can actually serve — a headless-only row must not claim the headed slot),
+  // and slots → legacy (headed wins) so a writer that clears the alias cannot
+  // blank the single-id consumers before T5 threads the pair through
+  // resolveEffectiveLink.
+  const resolvedLinks = sanitizeLinks(config.links ?? (config as Record<string, unknown>).cdpTargets)
+    .links.map(normalizeProbeState)
+  const legacyTargetId = typeof config.activeTargetId === 'string' ? config.activeTargetId : ''
+  const headedSlot = typeof config.activeTargetIdHeaded === 'string' ? config.activeTargetIdHeaded : ''
+  const headlessSlot = typeof config.activeTargetIdHeadless === 'string' ? config.activeTargetIdHeadless : ''
+  const legacyLink = legacyTargetId === '' ? null : findLink(resolvedLinks, legacyTargetId)
+  const legacyForms = legacyLink === null ? [] : formsOfLink(legacyLink)
+  const legacyServesHeadless = legacyForms.includes('headless') || legacyForms.includes('headless-shell')
+  const activeTargetIdHeaded = headedSlot !== ''
+    ? headedSlot
+    : legacyForms.includes('headed') ? legacyTargetId : ''
+  const activeTargetIdHeadless = headlessSlot !== ''
+    ? headlessSlot
+    : legacyServesHeadless ? legacyTargetId : ''
+  const activationSource: 'split' | 'legacy' = headedSlot !== '' || headlessSlot !== '' ? 'split' : 'legacy'
+  const activeTargetId = legacyTargetId !== ''
+    ? legacyTargetId
+    : activeTargetIdHeaded !== '' ? activeTargetIdHeaded : activeTargetIdHeadless
   return {
     chromePath: typeof config.chromePath === 'string' ? config.chromePath : '',
     captureBackend: oneOf(config.captureBackend, ['auto', 'cdp', 'ffmpeg'], 'auto'),
@@ -678,7 +708,11 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     links: sanitizeLinks(
       config.links ?? (config as Record<string, unknown>).cdpTargets,
     ).links.map(normalizeProbeState),
-    activeTargetId: typeof config.activeTargetId === 'string' ? config.activeTargetId : '',
+    activeTargetId,
+    // P1-B (T4) — the split reservation slots + where the activation came from.
+    activeTargetIdHeaded,
+    activeTargetIdHeadless,
+    activationSource,
     cdpMode: oneOf(config.cdpMode, ['auto', 'local', 'remote'], 'auto'),
     cdpProbeTimeoutMs: finiteIn(config.cdpProbeTimeoutMs, 200, 30000) ? config.cdpProbeTimeoutMs : 3000,
     cursorHud: config.cursorHud === undefined ? true : Boolean(config.cursorHud),

@@ -33,7 +33,7 @@ describe("dual capture config", () => {
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
-      links: [], activeTargetId: "", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
+      links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
       cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       // 探测冷启动闸门默认关：挂载探测绝不拉起浏览器。
       allowProbeColdStart: false,
@@ -59,7 +59,7 @@ describe("dual capture config", () => {
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
-      links: [], activeTargetId: "", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
+      links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
       cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       allowProbeColdStart: false,
       cliFramePollEnabled: true,
@@ -503,5 +503,46 @@ describe('link window forms (P1-A)', () => {
     const row = coerceLink({ kind: 'ego-cli', id: 'c', cliPath: '' })
     expect(Object.prototype.hasOwnProperty.call(row!, 'windows')).toBe(false)
   })
-})
 
+describe("P1-B split activation + legacy alias projection (T4)", () => {
+  const desktop = coerceLink({ kind: "cdp", id: "desk", endpoint: "http://127.0.0.1:9222", enabled: true })!
+  const windowless = coerceLink({ kind: "lightpanda", id: "lp", servePath: "/bin/lightpanda", enabled: true })!
+
+  it("projects a legacy id onto both slots when its link serves both forms", () => {
+    const cfg = resolveConfig({ links: [desktop], activeTargetId: "desk" })
+    expect(cfg.activeTargetId).toBe("desk")
+    expect(cfg.activeTargetIdHeaded).toBe("desk")
+    expect(cfg.activeTargetIdHeadless).toBe("desk")
+    expect(cfg.activationSource).toBe("legacy")
+  })
+
+  it("projects a headless-only legacy id onto the headless slot only", () => {
+    const cfg = resolveConfig({ links: [windowless], activeTargetId: "lp" })
+    expect(cfg.activeTargetIdHeaded).toBe("")
+    expect(cfg.activeTargetIdHeadless).toBe("lp")
+    expect(cfg.activeTargetId).toBe("lp")
+    expect(cfg.activationSource).toBe("legacy")
+  })
+
+  it("projects the split slots back onto the legacy alias (headed first)", () => {
+    const cfg = resolveConfig({ links: [desktop, windowless], activeTargetId: "", activeTargetIdHeaded: "desk", activeTargetIdHeadless: "lp" })
+    expect(cfg.activeTargetId).toBe("desk")
+    expect(cfg.activationSource).toBe("split")
+  })
+
+  it("keeps a headless-only split write usable after the writer clears the alias", () => {
+    const cfg = resolveConfig({ links: [windowless], activeTargetId: "", activeTargetIdHeadless: "lp" })
+    expect(cfg.activeTargetId).toBe("lp")
+    expect(cfg.activeTargetIdHeaded).toBe("")
+    expect(cfg.activeTargetIdHeadless).toBe("lp")
+    expect(cfg.activationSource).toBe("split")
+  })
+
+  it("leaves the other side derived when only one slot is written", () => {
+    const cfg = resolveConfig({ links: [desktop], activeTargetIdHeaded: "desk" })
+    expect(cfg.activeTargetIdHeaded).toBe("desk")
+    expect(cfg.activeTargetIdHeadless).toBe("")
+    expect(cfg.activationSource).toBe("split")
+  })
+})
+})

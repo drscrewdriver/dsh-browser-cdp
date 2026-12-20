@@ -398,6 +398,16 @@ export interface ResolvedConfig {
   links: BrowserLink[]
   /** Id of the single activated entry; '' = nothing activated. */
   activeTargetId: string
+  /** P1-B — the entry the HEADED reservation names; '' = derived from the legacy alias. */
+  activeTargetIdHeaded: string
+  /** P1-B — the entry the HEADLESS reservation names; '' = derived from the legacy alias. */
+  activeTargetIdHeadless: string
+  /**
+   * P1-B — where the activation came from: 'split' when either new slot carries
+   * a value (the writer then clears the legacy alias), 'legacy' when both slots
+   * were projected from `activeTargetId`.
+   */
+  activationSource: 'split' | 'legacy'
   cdpMode: CdpMode
   cdpProbeTimeoutMs: number
   /**

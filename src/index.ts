@@ -1953,6 +1953,10 @@ interface EgoRuntimeConfig {
    */
   readonly egoArgvPrefix: string[]
   readonly activeTargetId: string
+  /** P1-B (T4) — the entry each reservation names ('' = derived from the alias). */
+  readonly activeTargetIdHeaded: string
+  readonly activeTargetIdHeadless: string
+  readonly activationSource: 'split' | 'legacy'
   readonly cdpMode: CdpMode
   readonly cdpProbeTimeoutMs: number
   // ── R4: screenshot material toggles ─────────────────────────────────────
@@ -3658,6 +3662,11 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
       return [process.execPath, this.egoBin]
     },
     get activeTargetId() { return resolveConfig(bridge.source() as RawConfig).activeTargetId },
+    // P1-B (T4) — the split slots are read live like the alias above; T5 threads
+    // them through resolveEffectiveLink, the doctor already reports the source.
+    get activeTargetIdHeaded() { return resolveConfig(bridge.source() as RawConfig).activeTargetIdHeaded },
+    get activeTargetIdHeadless() { return resolveConfig(bridge.source() as RawConfig).activeTargetIdHeadless },
+    get activationSource() { return resolveConfig(bridge.source() as RawConfig).activationSource },
     get cdpMode() { return resolveConfig(bridge.source() as RawConfig).cdpMode },
     get cdpProbeTimeoutMs() { return resolveConfig(bridge.source() as RawConfig).cdpProbeTimeoutMs },
     get cursorHud() { return resolveConfig(bridge.source() as RawConfig).cursorHud },
@@ -4040,7 +4049,10 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
           const list = Array.isArray(raw) ? raw : ((raw as { namespaces?: unknown[] } | null)?.namespaces ?? [])
           const hit = (list as Array<{ ns?: string; revision?: number }>).find((entry) => entry.ns === 'dsh-browser-cdp')
           if (hit === undefined) return { ok: false, reason: '设置节 dsh-browser-cdp 不在 profile 文档里' }
-          await settings.update('dsh-browser-cdp', { activeTargetId: targetId }, hit.revision ?? 0)
+          // P1-B (T4): write the split slots and clear the legacy alias, so the
+          // doctor can tell a split activation from a legacy one. Both slots get
+          // the id until T6 gives each reservation its own dropdown.
+          await settings.update('dsh-browser-cdp', { activeTargetIdHeaded: targetId, activeTargetIdHeadless: targetId, activeTargetId: '' }, hit.revision ?? 0)
           // 切完立即重探一次通道，让下一次 /bcdp status 看到新链路。
           await cfg.refreshAttach?.()
           return { ok: true }
@@ -7157,6 +7169,8 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
           lines.push(tiers.gateLine())
         }
         // Automatic sources: the panel's failure mode is "nothing happens and
+        // P1-B (T4): which activation the config resolved and where it came from.
+        lines.push(`activation: ${cfg.activationSource} (headed=${cfg.activeTargetIdHeaded || 'none'} headless=${cfg.activeTargetIdHeadless || 'none'})`)
         // nobody can say why", so the doctor quotes the counters and names the
         // most common skip reason instead of leaving the user with a still
         // picture. `consistent: false` means a timer forgot a terminal reason.

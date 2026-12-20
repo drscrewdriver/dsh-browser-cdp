@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 128,
-    "mirrors": 128,
-    "anchors": 630
+    "files": 130,
+    "mirrors": 130,
+    "anchors": 638
   },
   "mirrors": [
     {
@@ -148,6 +148,14 @@
     {
       "src": "src/client/family-host.ts",
       "mirror": "bdd/src/client/family-host.feature"
+    },
+    {
+      "src": "src/client/fit-locale.ts",
+      "mirror": "bdd/src/client/fit-locale.feature"
+    },
+    {
+      "src": "src/client/fit.ts",
+      "mirror": "bdd/src/client/fit.feature"
     },
     {
       "src": "src/client/gen1-gate.ts",

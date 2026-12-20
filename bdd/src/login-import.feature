@@ -1,11 +1,11 @@
 # @bdd-source: src/login-import.ts
 # @bdd-anchor: SystemBrowser
+# @bdd-anchor: darwinChromiumCandidates
 # @bdd-anchor: chromiumCandidates
 # @bdd-anchor: detectSystemBrowsers
 # @bdd-anchor: BrowserProfile
 # @bdd-anchor: profilesFromLocalState
-# @bdd-anchor: cookieMatchesDomains
-# @bdd-hash: 9eb458cb4f0f
+# @bdd-hash: d2f50c557e8c
 
 Feature: login-import
   作为本仓维护者
@@ -14,7 +14,7 @@ Feature: login-import
 
   Scenario: 【现状】login-import 的导出面与锚点一致
     Given 源码文件 "src/login-import.ts" 存在于当前工作树
-    And 其导出面包含 `SystemBrowser`、`chromiumCandidates`、`detectSystemBrowsers`、`BrowserProfile`、`profilesFromLocalState`、`cookieMatchesDomains`
+    And 其导出面包含 `SystemBrowser`、`darwinChromiumCandidates`、`chromiumCandidates`、`detectSystemBrowsers`、`BrowserProfile`、`profilesFromLocalState`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/src/login-import.feature 的锚点与源码导出一一对应
 

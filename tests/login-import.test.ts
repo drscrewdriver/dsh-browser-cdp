@@ -233,3 +233,35 @@ describe("importLoginCookies early-exit forensics (issue #1-②)", () => {
     }
   }, 20_000);
 });
+import { DARWIN_CHROME_BUNDLES, darwinChromeCandidates } from "../src/cdp/launcher.ts";
+
+describe("darwin candidates delegate to the launcher (T15)", () => {
+  const env = { HOME: "/Users/tester" } as NodeJS.ProcessEnv;
+
+  it("is literally the launcher's set — same bundles, same two roots, same order", () => {
+    const fromImport = chromiumCandidates(env, "darwin").map((b) => b.exePath);
+    expect(fromImport).toEqual(darwinChromeCandidates(env));
+    expect(fromImport.length).toBe(2 * DARWIN_CHROME_BUNDLES.length);
+    expect(new Set(fromImport).size).toBe(fromImport.length);
+  });
+
+  it("without HOME only the system root remains (no per-user root invented)", () => {
+    const fromImport = chromiumCandidates({} as NodeJS.ProcessEnv, "darwin").map((b) => b.exePath);
+    expect(fromImport).toEqual(darwinChromeCandidates({} as NodeJS.ProcessEnv));
+    expect(fromImport.every((p) => p.startsWith("/Applications/"))).toBe(true);
+  });
+
+  it("every bundle the launcher knows has a profile row (drift guard)", () => {
+    const fromImport = chromiumCandidates(env, "darwin");
+    for (const bundle of DARWIN_CHROME_BUNDLES) {
+      expect(fromImport.some((b) => b.exePath.endsWith(`/${bundle}`)), bundle).toBe(true);
+    }
+  });
+
+  it("every candidate carries a profile dir under the home (the Local State probe needs it)", () => {
+    for (const b of chromiumCandidates(env, "darwin")) {
+      expect(b.userDataDir.startsWith("/Users/tester/Library/Application Support/")).toBe(true);
+      expect(b.exePath.includes("/Contents/MacOS/")).toBe(true);
+    }
+  });
+});

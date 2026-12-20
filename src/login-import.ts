@@ -38,6 +38,7 @@ import { execFile as execFileCb } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
+import { darwinChromeCandidates } from './cdp/launcher.ts'
 import { CdpClient } from './worker/cdp-client.ts'
 
 const execFile = promisify(execFileCb)
@@ -49,6 +50,46 @@ export interface SystemBrowser {
   label: string
   exePath: string
   userDataDir: string
+}
+
+/**
+ * macOS profile dirs for the Chrome-family bundles the LAUNCHER discovers.
+ * Keyed by the `.app` bundle name so the delegation below cannot drift from
+ * `DARWIN_CHROME_BUNDLES`: a bundle added there without a row here is a test
+ * failure (not a silent skip) — see the drift guard in the login-import suite.
+ */
+const DARWIN_BUNDLE_PROFILES: Readonly<Record<string, { id: SystemBrowser['id']; label: string; dir: string }>> = {
+  'Google Chrome.app': { id: 'chrome', label: 'Google Chrome', dir: 'Google/Chrome' },
+  'Chromium.app': { id: 'chrome', label: 'Chromium', dir: 'Chromium' },
+  'Microsoft Edge.app': { id: 'edge', label: 'Microsoft Edge', dir: 'Microsoft Edge' },
+  'Brave Browser.app': { id: 'brave', label: 'Brave', dir: 'BraveSoftware/Brave-Browser' },
+  'Tungsten Edge.app': { id: 'edge', label: 'Tungsten Edge', dir: 'Tungsten Edge' },
+}
+
+/**
+ * darwin candidates — DELEGATED to the launcher's discovery (T15), so the
+ * cookie importer and the browser launcher can never again disagree about
+ * where Chrome lives: one bundle list, the same two `/Applications` roots,
+ * the same order. The old hardcoded pair (Chrome + Edge, system root only)
+ * silently stopped seeing Brave/Chromium and every per-user install.
+ */
+export function darwinChromiumCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+): SystemBrowser[] {
+  const home = env.HOME || ''
+  const out: SystemBrowser[] = []
+  for (const exePath of darwinChromeCandidates(env)) {
+    const bundle = exePath.split('/Contents/')[0]?.split('/').pop() ?? ''
+    const profile = DARWIN_BUNDLE_PROFILES[bundle]
+    if (profile === undefined) continue
+    out.push({
+      id: profile.id,
+      label: profile.label,
+      exePath,
+      userDataDir: `${home}/Library/Application Support/${profile.dir}`,
+    })
+  }
+  return out
 }
 
 /** All candidate (exe, profile) pairs for the platform — existence NOT checked. */
@@ -65,13 +106,7 @@ export function chromiumCandidates(env: NodeJS.ProcessEnv = process.env, platfor
       { id: 'brave', label: 'Brave', exePath: `${pf}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe`, userDataDir: `${la}\\BraveSoftware\\Brave-Browser\\User Data` },
     ]
   }
-  if (platform === 'darwin') {
-    const home = env.HOME || ''
-    return [
-      { id: 'chrome', label: 'Google Chrome', exePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', userDataDir: `${home}/Library/Application Support/Google/Chrome` },
-      { id: 'edge', label: 'Microsoft Edge', exePath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', userDataDir: `${home}/Library/Application Support/Microsoft Edge` },
-    ]
-  }
+  if (platform === 'darwin') return darwinChromiumCandidates(env)
   const home = env.HOME || ''
   return [
     { id: 'chrome', label: 'Google Chrome', exePath: '/usr/bin/google-chrome', userDataDir: `${home}/.config/google-chrome` },

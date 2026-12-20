@@ -1520,6 +1520,136 @@ export async function maybeUpgradeToHeaded(
   return { promoted: true }
 }
 
+/**
+ * T12 (P1-D) — the tools that carry an explicit `headed?: boolean`.
+ *
+ * Deliberately the 12 that a human actually LOOKS AT or VERIFIES. Every other
+ * tool keeps its schema free of the flag: an instance promoted for a call nobody
+ * watches is a window that steals focus for nothing, and the schema bytes are
+ * paid by every request. `bcdp_space` already carries `headed` for `op=window`
+ * (the legacy form switch), so the gate below never re-interprets it.
+ */
+export const HEADED_GATED_TOOLS: readonly string[] = [
+  'bcdp_navigate',
+  'bcdp_snapshot',
+  'bcdp_screenshot',
+  'bcdp_read_element',
+  'bcdp_click',
+  'bcdp_fill',
+  'bcdp_key',
+  'bcdp_scroll',
+  'bcdp_captcha',
+  'bcdp_page_info',
+  'bcdp_wait_for_human',
+]
+
+/** The shared `headed` parameter spec (one object, so the wording cannot drift). */
+export const headedParam = {
+  type: 'boolean' as const,
+  description: 'Visible window: promote the managed browser before this call (idempotent; overrode:"headless" when pinned).',
+}
+
+/**
+ * D1 decision, made pure so the shape can be tested without a browser: an
+ * EXPLICIT `headed:true` is the human's own request, so it outranks every
+ * setting that only governs IMPLICIT promotion (`autoHeadedOnHuman=false`),
+ * and it overrides a pinned `headlessMode` while SAYING SO (`overrode`).
+ *
+ * It still cannot conjure a display, cannot re-promote an already-headed
+ * instance, and has nothing to do on a channel that is already visible.
+ */
+export function shouldPromoteExplicitly(
+  cfg: Pick<EgoRuntimeConfig, 'headlessMode' | 'localHeadless'>,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { promote: boolean; skipped?: string; overrode?: 'headless' } {
+  if (isHeadlessDetected(platform, env)) return { promote: false, skipped: 'no display to draw a window on' }
+  if (effectiveLocalHeadless(cfg, platform, env) !== true) return { promote: false, skipped: 'already headed' }
+  return { promote: true, ...(cfg.headlessMode === 'headless' ? { overrode: 'headless' as const } : {}) }
+}
+
+export type ExplicitHeadedReceipt = { promoted: boolean; skipped?: string; overrode?: 'headless' }
+
+type OpenWindowFn = (ctx: EgoContext, cfg: EgoRuntimeConfig) => Promise<{ ok: boolean; error?: string }>
+
+/**
+ * Promote for an explicit `headed:true`. Never throws: a window that cannot be
+ * opened degrades to `{promoted:false, skipped}` — the call still runs, exactly
+ * like the human-step path (a failed promotion is worth a log line, not a
+ * failed tool call).
+ */
+export async function promoteExplicitly(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  openWindow: OpenWindowFn = openAgentWindow,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ExplicitHeadedReceipt> {
+  if (effectiveChannel(cfg).effective?.link.kind === EGO_CLI_KIND) {
+    return { promoted: false, skipped: 'ego-cli: the window is already visible' }
+  }
+  const decision = shouldPromoteExplicitly(cfg, platform, env)
+  if (!decision.promote) return { promoted: false, skipped: decision.skipped }
+  const opened = await openWindow(ctx, cfg)
+  if (!opened.ok) {
+    ctx.logger?.info?.(`dsh-browser-cdp: explicit headed: could not promote: ${opened.error ?? 'unknown error'}`)
+    return { promoted: false, skipped: opened.error ?? 'could not open a window' }
+  }
+  setHeadlessRuntimeOverride(false)
+  ctx.logger?.info?.('dsh-browser-cdp: explicit headed: promoted the managed browser to a visible window')
+  return { promoted: true, ...(decision.overrode ? { overrode: decision.overrode } : {}) }
+}
+
+/**
+ * The decorator (D1, T12): promote on an explicit request, then run the call,
+ * and put the receipt in the result so the model can tell "I asked for a window"
+ * from "a window was already there". Calls without `headed:true` are untouched
+ * — no extra branch on the hot path, no promotion for an invisible call.
+ */
+export function withHeadedGate<
+  A extends Record<string, unknown>,
+  R,
+>(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  handler: (args: A, exec: never) => Promise<R>,
+  deps: { openWindow?: OpenWindowFn; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
+): (args: A, exec: never) => Promise<R | (R & ExplicitHeadedReceipt)> {
+  return async (args: A, exec: never) => {
+    if (args.headed !== true) return handler(args, exec)
+    const receipt = await promoteExplicitly(ctx, cfg, deps.openWindow, deps.platform, deps.env)
+    const out = await handler(args, exec)
+    if (out === null || typeof out !== 'object' || Array.isArray(out)) return out
+    return {
+      ...(out as Record<string, unknown>),
+      promoted: receipt.promoted,
+      ...(receipt.skipped ? { promoteSkipped: receipt.skipped } : {}),
+      ...(receipt.overrode ? { overrode: receipt.overrode } : {}),
+    } as R & ExplicitHeadedReceipt
+  }
+}
+
+/**
+ * Registration-time gate: give a listed tool the shared `headed` parameter and
+ * wrap its `execute`. Done on a COPY so the original handle (and the unit tests
+ * that inspect it) keep the shape they were built with.
+ */
+export function gateToolForHeaded(ctx: EgoContext, cfg: EgoRuntimeConfig, tool: ToolHandle): ToolHandle {
+  const name = String((tool as { name?: unknown }).name ?? '')
+  if (!HEADED_GATED_TOOLS.includes(name)) return tool
+  const original = tool as unknown as {
+    parameters?: Record<string, unknown>
+    execute?: (args: Record<string, unknown>, exec: never) => Promise<unknown>
+  }
+  const execute = original.execute
+  if (typeof execute !== 'function') return tool
+  return {
+    ...(tool as unknown as Record<string, unknown>),
+    parameters: { ...(original.parameters ?? {}), headed: headedParam },
+    execute: withHeadedGate(ctx, cfg, execute.bind(original)),
+  } as unknown as ToolHandle
+}
+
 /** Anything that is not a real page. Restoring one of these is pointless. */
 const isBlankPageUrl = (url: string): boolean =>
   url === '' || /^(about:|chrome:|chrome-extension:|edge:|devtools:|data:)/.test(url)
@@ -4040,14 +4170,17 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     ctx.effect?.(() => dispose)
   }
   const reg = (tool: ToolHandle): void => {
-    toolHandles.set(tool.name, tool)
-    registerTool(tool)
+    // T12: the explicit-headed gate is applied at the ONE registration funnel,
+    // so a gated tool cannot be registered without it (no per-site drift).
+    const gated = gateToolForHeaded(ctx, cfg, tool)
+    toolHandles.set(gated.name, gated)
+    registerTool(gated)
     // T8.5: optional ego_* aliases for scripts written before the bcdp_*
     // rename. Off by default; the old names collide with the upstream
     // ego-browser plugin, so enabling this IS the opt-in to that conflict.
     // The alias follows its bcdp_* twin's tier (tierOfTool is prefix-agnostic).
     if (cfg.legacyEgoToolNames && typeof tool.name === 'string' && tool.name.startsWith('bcdp_')) {
-      const alias = { ...tool, name: 'ego_' + tool.name.slice('bcdp_'.length) } as ToolHandle
+      const alias = { ...gated, name: 'ego_' + gated.name.slice('bcdp_'.length) } as ToolHandle
       try {
         registerTool(alias)
       } catch (error) {

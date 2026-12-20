@@ -80,3 +80,133 @@ describe("bcdp_captcha: promote only when a challenge was DETECTED (T11)", () =>
     expect(src).toContain("promotedWhy: promotion.skipped ?? promotion.error");
   });
 });
+
+/**
+ * T12 (P1-D) — the explicit-headed gate. An explicit `headed:true` is the
+ * human's own request: it outranks `autoHeadedOnHuman=false`, it overrides a
+ * pinned headless mode while SAYING SO, and it never re-promotes or throws.
+ */
+import {
+  HEADED_GATED_TOOLS,
+  gateToolForHeaded,
+  headedParam,
+  promoteExplicitly,
+  shouldPromoteExplicitly,
+  withHeadedGate,
+} from "../src/index.ts";
+
+afterEach(() => { resetHeadlessRuntimeOverride(); });
+
+describe("shouldPromoteExplicitly: an explicit request vs the settings (T12)", () => {
+  it("promotes a headless instance, and says nothing about overriding", () => {
+    expect(shouldPromoteExplicitly(makeCfg())).toEqual({ promote: true });
+  });
+
+  it("wins over autoHeadedOnHuman=false (an explicit request IS the human's intent)", () => {
+    expect(shouldPromoteExplicitly(makeCfg({ autoHeadedOnHuman: false })).promote).toBe(true);
+  });
+
+  it("promotes on a pinned headlessMode and reports overrode:'headless'", () => {
+    expect(shouldPromoteExplicitly(makeCfg({ headlessMode: "headless" }))).toEqual({ promote: true, overrode: "headless" });
+  });
+
+  it("is a no-op when the instance is already headed", () => {
+    expect(shouldPromoteExplicitly(makeCfg({ localHeadless: false })).skipped).toBe("already headed");
+  });
+
+  it("cannot conjure a display", () => {
+    const out = shouldPromoteExplicitly(makeCfg(), "linux", { DISPLAY: "" } as NodeJS.ProcessEnv);
+    expect(out.promote).toBe(false);
+    expect(out.skipped).toBe("no display to draw a window on");
+  });
+});
+
+describe("promoteExplicitly: the effect (T12)", () => {
+  it("opens exactly one window, then the state makes it a no-op", async () => {
+    const { calls, open } = counter();
+    const first = await promoteExplicitly(ctx, makeCfg(), open);
+    expect(first.promoted).toBe(true);
+    expect(calls.length).toBe(1);
+    const again = await promoteExplicitly(ctx, makeCfg(), open);
+    expect(again.promoted).toBe(false);
+    expect(again.skipped).toBe("already headed");
+    expect(calls.length).toBe(1);
+  });
+
+  it("reports overrode:'headless' when the config pinned headless", async () => {
+    const { calls, open } = counter();
+    const out = await promoteExplicitly(ctx, makeCfg({ headlessMode: "headless" }), open);
+    expect(out).toEqual({ promoted: true, overrode: "headless" });
+    expect(calls.length).toBe(1);
+  });
+
+  it("a failed open is a receipt, not an error", async () => {
+    const { open } = counter({ ok: false, error: "no window server" });
+    const out = await promoteExplicitly(ctx, makeCfg(), open);
+    expect(out.promoted).toBe(false);
+    expect(out.skipped).toBe("no window server");
+  });
+});
+
+describe("withHeadedGate: the decorator (T12)", () => {
+  it("runs the handler untouched when headed is absent (zero side effects)", async () => {
+    const { calls, open } = counter();
+    const gated = withHeadedGate(ctx, makeCfg(), async () => ({ ok: true }), { openWindow: open });
+    const out = await gated({} as Record<string, unknown>, {} as never);
+    expect(out).toEqual({ ok: true });
+    expect(calls.length).toBe(0);
+  });
+
+  it("promotes BEFORE the call and merges the receipt into the result", async () => {
+    const order: string[] = [];
+    const open = async () => { order.push("promote"); return { ok: true }; };
+    const gated = withHeadedGate(ctx, makeCfg(), async () => { order.push("run"); return { ok: true } }, { openWindow: open });
+    const out = await gated({ headed: true }, {} as never) as Record<string, unknown>;
+    expect(order).toEqual(["promote", "run"]);
+    expect(out).toEqual({ ok: true, promoted: true });
+  });
+
+  it("leaves a non-object result alone instead of spreading it", async () => {
+    const gated = withHeadedGate(ctx, makeCfg(), async () => "plain text" as unknown as { ok: boolean }, { openWindow: async () => ({ ok: true }) });
+    expect(await gated({ headed: true }, {} as never)).toBe("plain text");
+  });
+});
+
+describe("the gate is applied at the registration funnel (T12)", () => {
+  const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+
+  it("lists the 11 gated tools that a human can actually see", () => {
+    expect(HEADED_GATED_TOOLS.length).toBe(11);
+    for (const name of ["bcdp_navigate", "bcdp_snapshot", "bcdp_screenshot", "bcdp_read_element", "bcdp_click", "bcdp_fill", "bcdp_key", "bcdp_scroll", "bcdp_captcha", "bcdp_page_info", "bcdp_wait_for_human"]) {
+      expect(HEADED_GATED_TOOLS).toContain(name);
+    }
+    // bcdp_space already has `headed` for op=window — it must NOT be gated.
+    expect(HEADED_GATED_TOOLS).not.toContain("bcdp_space");
+  });
+
+  it("adds the shared parameter and wraps execute on a copy", async () => {
+    const executed: string[] = [];
+    const tool = {
+      name: "bcdp_click",
+      parameters: { selector: { type: "string", required: true } },
+      execute: async (args: Record<string, unknown>) => { executed.push(String(args.selector)); return { ok: true } },
+    };
+    const gated = gateToolForHeaded(ctx, makeCfg(), tool as never) as unknown as {
+      parameters: Record<string, unknown>;
+      execute: (a: Record<string, unknown>, e: never) => Promise<Record<string, unknown>>;
+    };
+    expect(gated.parameters.headed).toEqual(headedParam);
+    expect(gated).not.toBe(tool);
+    const out = await gated.execute({ selector: "#go", headed: true }, {} as never);
+    expect(executed).toEqual(["#go"]);
+    // The receipt is always present on an explicit request; whether a window
+    // actually opens is a property of the machine, not of the decorator.
+    expect(typeof out.promoted).toBe("boolean");
+  });
+
+  it("wires the gate in reg, the one funnel every tool passes through", () => {
+    expect(src).toContain("const gated = gateToolForHeaded(ctx, cfg, tool)");
+    expect(src).toContain("toolHandles.set(gated.name, gated)");
+    expect(src).toContain("registerTool(gated)");
+  });
+});

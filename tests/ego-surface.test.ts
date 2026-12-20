@@ -93,7 +93,13 @@ describe("schema budget (the ≤+15% gate from the plan)", () => {
   // 页面自己抛的错此前完全不可达，唯一替代是 bcdp_js 手写 window.__err 捕获再赌
   // 错误已经发生过；一次猜错的往返就比这 577 字符贵。描述已压到最短可用形态。
   // 抬到「实测 + 约 0.9% 余量」，后续再加描述仍然会撞天花板。
-  const CEILING = 28_400;
+  // P1-D（显式 headed，T12）**故意**再上调一次，差额有账：28,400 → 30,092（+1,692）。
+  // 差额 = 11 个「人眼会看」的工具各新增一个 headed 参数（名字 + 类型 + 一句话
+  // 描述 + JSON 开销，每个 ≈ +154）；bcdp_space 早已自带 headed（op=window 的
+  // 旧布尔），所以只加了 11 个。这不是「顺手加一句」：没有它，模型只能先调
+  // bcdp_space 切窗口再调工具，两次往返，而且切完的形态会被下一次调用丢掉。
+  // 描述已压到一句话，抬到「实测 + 约 1% 余量」，后续再加描述仍然会撞天花板。
+  const CEILING = 30_400;
   const schemaChars = (t: Record<string, unknown>) =>
     String(t?.description ?? "").length + JSON.stringify(t?.parameters ?? {}).length;
 

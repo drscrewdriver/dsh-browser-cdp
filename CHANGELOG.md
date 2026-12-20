@@ -1,3 +1,15 @@
+## 1.33.5-rc.13 (2026-12-20)
+
+**RC 13/23 — bcdp_scroll 动作前记 __s0。**
+
+### 本轮细分
+- 第 13 个 rc：bcdp_scroll 动作前记 __s0。承接 1.33.4 已封顶的四条修复（#143/#125/#110/#108），本次只做发版节奏上的极致细分，不改动 1.33.4 的代码，也不触碰线上 latest 与 dsh-* 线标签。
+
+### 兼容性
+rc 通道预发布，不影响 latest / dsh-* 线标签 / Latest 徽标；正式版 1.33.5 最后封顶。
+
+**English:** RC 13/23 — bcdp_scroll 动作前记 __s0. Published to the rc dist-tag; latest and dsh-* line tags are untouched.
+
 ## 1.33.5-rc.12 (2026-12-20)
 
 **RC 12/23 — killDarwinProfileOwners 清 Singleton*。**

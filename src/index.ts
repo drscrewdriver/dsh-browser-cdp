@@ -897,6 +897,11 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   if (env.EGO_LINUX_CHROME === undefined && configChrome) {
     env.EGO_LINUX_CHROME = configChrome
   }
+  // P1-F (T17) — the settings switch and the ambient variable are ORed: either one
+  // turns the diagnostic on. darwin only, because chrome.mjs gates the flag there.
+  if (platform === 'darwin' && cfg?.mockKeychain === true) {
+    env.EGO_LINUX_USE_MOCK_KEYCHAIN = '1'
+  }
   // Root / Docker / CI: Chrome refuses to run without --no-sandbox. The
   // wrapper execs the real binary with --no-sandbox (EGO_LINUX_CHROME takes a
   // bare path, so a wrapper is required). Never override a user-set value.
@@ -2247,6 +2252,8 @@ interface EgoRuntimeConfig {
   readonly headlessShell: boolean
   /** P1-E (T14) — warm the first locally launchable instance at the first unlock. */
   readonly prewarmFirst: boolean
+  /** P1-F (T17) — darwin diagnostic: pass --use-mock-keychain (weakens at-rest encryption). */
+  readonly mockKeychain: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   readonly localLaunchPolicy: LocalLaunchPolicy
   readonly remoteEnabled: boolean
@@ -3960,6 +3967,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get localLaunchPolicy() { return resolveConfig(bridge.source() as RawConfig).localLaunchPolicy },
     // P1-E (T14) — 暖实例开关；读 live，改设置即时生效。
     get prewarmFirst() { return resolveConfig(bridge.source() as RawConfig).prewarmFirst },
+  get mockKeychain() { return resolveConfig(bridge.source() as RawConfig).mockKeychain },
     get remoteEnabled() { return resolveConfig(bridge.source() as RawConfig).remoteEnabled },
     get localUserDataDir() { return resolveConfig(bridge.source() as RawConfig).localUserDataDir },
     get lightpandaArgs() { return resolveConfig(bridge.source() as RawConfig).lightpandaArgs },

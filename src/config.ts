@@ -294,6 +294,16 @@ export const Config = z.object({
       'Warm the first locally launchable instance in the background at the first tool unlock, so the first page action does not pay the cold start. Never blocks a call. Skipped when localLaunchPolicy=manual, when the current form has no locally launchable channel, or when that instance is already running (ready, no second spawn). Off = start only when a call really needs the page.',
     )
     .volatile(),
+  // P1-F (T17) — darwin diagnostic: launch Chrome with --use-mock-keychain. Default
+  // OFF because it weakens the at-rest cookie encryption; the same switch exists as
+  // the EGO_LINUX_USE_MOCK_KEYCHAIN env var and either one is enough.
+  mockKeychain: z
+    .boolean()
+    .default(false)
+    .description(
+      'Diagnostic, darwin only: launch Chrome with --use-mock-keychain so its cookie jar uses the test keychain instead of the login keychain (issue #93, Chrome 156 leaving Default/Cookies empty). Weakens the at-rest encryption strength, so it stays off unless a cookie problem needs reproducing. ORed with the EGO_LINUX_USE_MOCK_KEYCHAIN environment variable: either one turns it on.',
+    )
+    .volatile(),
   // 1.22.0 F1/R2 — auto only. Default ON: a human step exists because somebody
   // must SEE the window, which a headless instance cannot offer them. The
   // opposite polarity (`undefined` = on) matches guideSection: only an explicit
@@ -773,6 +783,12 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     // lesson above): absent / 'true' = on, only an explicit false turns it off.
     prewarmFirst:
       config.prewarmFirst === undefined ? true : !explicitFalse(config.prewarmFirst as unknown),
+    // P1-F (T17) — default OFF: raw-read so a hand-edited YAML ('true') agrees with
+    // the schema default; only an explicit truthy value opts in.
+    mockKeychain: (() => {
+      const raw = (config as Record<string, unknown>).mockKeychain
+      return raw === true || raw === 'true' || raw === 1
+    })(),
     // R2 — auto-only human-step promotion. Default-on polarity: only an explicit
     // false / 'false' turns it off.
     autoHeadedOnHuman:

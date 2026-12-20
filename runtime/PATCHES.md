@@ -46,6 +46,7 @@
 | `runtime/ego-browser/dist/out/index.js` `createBrowserFacade()` | 暴露 `newTab: newTab`（内部已有 `newTab(url='about:blank')` → `browserEgo().createTab(url)`） | issue #53：空任务空间没有 managed Page，`listTabs()` 为空/抛 `Not allowed`；preamble 需要直接建页的入口，不能依赖先列 tab 的 `openOrReuseTab` |
 | `runtime/ego-linux/src/chrome.mjs` `launchFlagsForPlatform()` | 把 `LAUNCH_FLAGS` 改为 `launchFlagsForPlatform(platform = process.platform)` 工厂产出；darwin 不含 `--force-device-scale-factor=1`，其余平台保留；`LAUNCH_FLAGS` 消费点不变，导出工厂供测试注入 | issue #143：DPR 被钉成 1 会让 Retina Mac 的 Chrome UI 半分辨率模糊；macOS 原生按 point 布局不需要该 flag，Linux/Windows HiDPI 桌面仍需它避免 1280 窗口被算成 853 CSS px |
 | `runtime/ego-linux/src/chrome.mjs` darwin 进程清理 | 新增 `listDarwinProcesses()`（`ps -ww -Ao pid=,command=`，10s 上限、失败返空）、纯函数 `matchProfileOwner()`（`--user-data-dir=` 边界正则 + 转义元字符）；`ownsOurProfile()` / `reapOrphanedBrowsers()` / `clearProfileLock()` 加 darwin 分支，后者调新增的 `killDarwinProfileOwners()` 后清 `Singleton*` | issue #125：macOS 无 `/proc`，三处依赖它导致孤儿 Chrome 的 profile 锁清不掉、profile 永久锁死；完整边界匹配避免误杀用户个人 Chrome，不用截断命令避免漏长路径 |
+| `runtime/ego-linux/src/chrome.mjs` `launchFlagsForPlatform()` darwin 分支 | 保留收窄的 `--use-mock-keychain` 分支（仅 `platform === "darwin" && EGO_LINUX_USE_MOCK_KEYCHAIN === "1"` 才加）；插件设置项 `mockKeychain` 在 `resolveEgoEnv` 里与同名环境变量**取或**后写入该变量，插件侧不直接拼 flag | issue #93 + P1-F/T17：Chrome 156 会把 cookie jar 留在内存、`Default/Cookies` 为空，mock keychain 是唯一可复现的诊断开关；但它会削弱静态加密强度，故默认关、只作诊断，且必须与用户手设的 env 变量取或而非覆盖 |
 | （其余 runtime 文件）| 与 vendoring 时一致 | 无后续本地改动 |
 
 ## 说明

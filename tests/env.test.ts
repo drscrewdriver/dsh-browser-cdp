@@ -664,3 +664,43 @@ describe("runtime paths.mjs (macOS cookie paths)", () => {
     expect(src.includes("Library")).toBeTruthy();
   });
 });
+// ─── resolveEgoEnv: mockKeychain → EGO_LINUX_USE_MOCK_KEYCHAIN (T17) ───────
+
+describe("resolveEgoEnv (mockKeychain diagnostic)", () => {
+  it("turns the diagnostic on for darwin when the setting is on", () => {
+    const env = resolveEgoEnv(
+      { mockKeychain: true },
+      { platform: "darwin", baseEnv: { HOME: "/Users/x" } },
+    );
+    expect(env.EGO_LINUX_USE_MOCK_KEYCHAIN).toBe("1");
+  });
+
+  it("leaves it absent when the setting is off and never overrides the env var", () => {
+    const off = resolveEgoEnv(
+      { mockKeychain: false },
+      { platform: "darwin", baseEnv: { HOME: "/Users/x" } },
+    );
+    expect(off.EGO_LINUX_USE_MOCK_KEYCHAIN).toBe(undefined);
+    const userSet = resolveEgoEnv(
+      {},
+      { platform: "darwin", baseEnv: { HOME: "/Users/x", EGO_LINUX_USE_MOCK_KEYCHAIN: "1" } },
+    );
+    expect(userSet.EGO_LINUX_USE_MOCK_KEYCHAIN).toBe("1");
+  });
+
+  it("stays off on the other platforms (the flag is darwin-only)", () => {
+    const win = resolveEgoEnv(
+      { mockKeychain: true },
+      { platform: "win32", baseEnv: { LOCALAPPDATA: "C:/Users/x/AppData/Local" } },
+    );
+    expect(win.EGO_LINUX_USE_MOCK_KEYCHAIN).toBe(undefined);
+  });
+
+  it("records the mock-keychain branch in the runtime patch ledger", async () => {
+    const ledger = await import("node:fs/promises").then((fs) =>
+      fs.readFile(new URL("../runtime/PATCHES.md", import.meta.url), "utf8"),
+    );
+    expect(ledger).toMatch(/EGO_LINUX_USE_MOCK_KEYCHAIN/);
+    expect(ledger).toMatch(/`mockKeychain`/);
+  });
+});

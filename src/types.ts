@@ -466,6 +466,12 @@ export interface ResolvedConfig {
    * off, so a hand-edited YAML with `'false'` still means off.
    */
   prewarmFirst: boolean
+  /**
+   * P1-F (T17) — darwin diagnostic: launch Chrome with `--use-mock-keychain` (its
+   * test keychain instead of the login keychain). Default FALSE; ORed with the
+   * `EGO_LINUX_USE_MOCK_KEYCHAIN` environment variable.
+   */
+  mockKeychain: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   localLaunchPolicy: LocalLaunchPolicy
   localUserDataDir: string

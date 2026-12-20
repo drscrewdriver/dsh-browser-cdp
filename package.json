@@ -91,7 +91,6 @@
   "peerDependencies": {
     "@deepseek-ai/dsh-client-locale": ">=0.1.0-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-client-store": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-client-ui-settings-plugins": ">=0.1.0-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-client-ui-slots": ">=0.1.0-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-settings": ">=0.1.0-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-skill": ">=0.1.0-rc.2 <0.4.0-0",
@@ -104,9 +103,6 @@
       "optional": true
     },
     "@deepseek-ai/dsh-client-store": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-client-ui-settings-plugins": {
       "optional": true
     },
     "@deepseek-ai/dsh-client-ui-slots": {

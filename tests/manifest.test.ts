@@ -123,3 +123,33 @@ describe("manifest version-line discipline", () => {
     }
   });
 });
+
+// Removed-peer hygiene (plan bcdp-dual-reserve-faces S1/T1): the client peer
+// `@deepseek-ai/dsh-client-ui-settings-plugins` was deleted from this plugin;
+// a stale declaration in ANY of the three manifest surfaces (client inject,
+// peerDependencies, peerDependenciesMeta) would resurrect an optional peer the
+// host never ships. Reverting the deletion must turn this red.
+const REMOVED_PEER = "@deepseek-ai/dsh-client-ui-settings-plugins";
+
+describe("removed client peer stays removed", () => {
+  it("inject / peerDependencies / peerDependenciesMeta union excludes it", () => {
+    const inject: string[] = pkg?.dsh?.client?.inject ?? [];
+    const union = [
+      ...inject,
+      ...Object.keys(pkg?.peerDependencies ?? {}),
+      ...Object.keys(pkg?.peerDependenciesMeta ?? {}),
+    ];
+    expect(union).not.toContain(REMOVED_PEER);
+  });
+
+  it("dsh-plugin.json carries no reference to it", () => {
+    expect(JSON.stringify(pluginJson)).not.toContain(REMOVED_PEER);
+  });
+
+  it("remaining optional client peers are untouched", () => {
+    for (const kept of ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-store", "@deepseek-ai/dsh-client-ui-slots"]) {
+      expect(pkg.peerDependencies?.[kept]).toBeTruthy();
+      expect(pkg.peerDependenciesMeta?.[kept]?.optional).toBe(true);
+    }
+  });
+});

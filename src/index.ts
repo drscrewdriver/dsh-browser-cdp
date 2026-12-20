@@ -35,6 +35,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromeCandidatesFor } from './cdp/launcher.ts'
+import { discoverHeadlessShellBinary, headlessShellCandidates } from './cdp/launcher.ts'
 import { importLoginCookies, resolveEgoStateDir } from './login-import.ts'
 import { TOOL_ACTION_LABELS, initCastServer, markEgoToolCall, getLastEgoActivity, onEgoActivity, setAttachEndpoint, recycleWorker, getCliPollStatus, getAttachEndpoint, broadcastCliFrames, broadcastCliSpaces, getCliTrackAll, pushFocus, panelWatcherCount, getWatchCounters } from './cast-server.ts'
 import { CliFramePoller, buildFrameScript, FRAME_SENTINEL } from './cast/cli-frame-poller.ts'
@@ -850,7 +851,23 @@ export function applyDialogPolicy(
   return next
 }
 
-export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process.platform, baseEnv = process.env }: { platform?: NodeJS.Platform; baseEnv?: NodeJS.ProcessEnv } = {}, dialogPolicy?: DialogPolicySpec): NodeJS.ProcessEnv {
+/**
+ * Find chrome-headless-shell with the same exists() discipline as
+ * `findChromeBinary`. A separate probe because the canonical chain ranks
+ * desktop browsers first (a user's daily Chrome must win by default); this one
+ * is consulted only when `headlessShell` explicitly asks for the kernel.
+ */
+export function findHeadlessShellBinary(): string | undefined {
+  for (const candidate of headlessShellCandidates(process.platform, process.env)) {
+    try {
+      if (existsSync(candidate)) return candidate
+    } catch {
+      // fall through
+    }
+  }
+  return undefined
+}
+export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process.platform, baseEnv = process.env, findShell = findHeadlessShellBinary }: { platform?: NodeJS.Platform; baseEnv?: NodeJS.ProcessEnv; findShell?: () => string | undefined } = {}, dialogPolicy?: DialogPolicySpec): NodeJS.ProcessEnv {
   if (AUTO_ADAPT_OFF) {
     // New switch explicitly disabled: original behavior, inherit verbatim.
     // The dialog policy is NOT part of the adaptation surface (it must work in
@@ -866,6 +883,10 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
     env.ELECTRON_RUN_AS_NODE = '1'
   }
   const chrome = findChromeBinary()
+  // P1-C (T7) — ONE place decides whether this spawn is headless; the binary
+  // choice below and the EGO_LINUX_HEADLESS write both read it.
+  const headlessIntent = isHeadlessDetected(platform, env) ||
+    (headlessRuntimeOverride ?? cfg?.localHeadless === true)
   // Settings-configured chrome path (highest priority after user-set env).
   // An empty string means "auto-detect" — skip so the platform branches below
   // can run.
@@ -878,6 +899,15 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   // bare path, so a wrapper is required). Never override a user-set value.
   if (env.EGO_LINUX_CHROME === undefined && isPosixRoot(platform) && chrome) {
     env.EGO_LINUX_CHROME = BUNDLED_WRAPPER
+  }
+  // P1-C (T7): `headlessShell` swaps the AUTO-DETECTED binary for Chrome's own
+  // no-UI kernel. It is a BINARY choice, not a fourth launch shape: only a
+  // headless spawn consults it, and it lands exactly where auto-detection would
+  // have — AFTER the user env, the settings chromePath and the root wrapper, and
+  // BEFORE the win32/darwin auto branch. '' (kernel absent) changes nothing.
+  if (env.EGO_LINUX_CHROME === undefined && headlessIntent && cfg?.headlessShell === true) {
+    const shell = findShell()
+    if (shell !== undefined && shell !== '') env.EGO_LINUX_CHROME = shell
   }
   // Windows: no --no-sandbox needed (Windows Chrome has no sandbox gate), and
   // the bundled wrapper is a POSIX shell script that cannot run here. Pass the
@@ -903,8 +933,7 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   // from `bcdp_space op=window` this session) > config. `cfg` here is a
   // Partial<ResolvedConfig>, which no longer carries `headlessMode` (that is a
   // HOST-side field), so `effectiveLocalHeadless` reads the override directly.
-  const wantsHeadless = isHeadlessDetected(platform, env) ||
-    (headlessRuntimeOverride ?? cfg?.localHeadless === true)
+  const wantsHeadless = headlessIntent
   if (env.EGO_LINUX_HEADLESS === undefined && wantsHeadless) {
     env.EGO_LINUX_HEADLESS = '1'
   }
@@ -1971,6 +2000,8 @@ interface EgoRuntimeConfig {
   readonly headlessMode: HeadlessMode
   /** 1.22.0 R2 — auto mode only: promote to a visible window on a human step. */
   readonly autoHeadedOnHuman: boolean
+  /** P1-C (T7) — headless spawns prefer chrome-headless-shell when installed. */
+  readonly headlessShell: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   readonly localLaunchPolicy: LocalLaunchPolicy
   readonly remoteEnabled: boolean
@@ -3328,6 +3359,7 @@ async function ensureManagedBrowser(
       chromePath: cfg.chromePath,
       chromeArgs: cfg.chromeArgs,
       localHeadless: cfg.localHeadless,
+      headlessShell: cfg.headlessShell,
       userDataDir: cfg.localUserDataDir,
     },
     // 这次是我们决定要起 —— 闸门已在上面判过，这里必须放行。
@@ -3679,6 +3711,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     // other volatile field, so a settings edit takes effect on the next spawn.
     get headlessMode() { return resolveConfig(bridge.source() as RawConfig).headlessMode },
     get autoHeadedOnHuman() { return resolveConfig(bridge.source() as RawConfig).autoHeadedOnHuman },
+    get headlessShell() { return resolveConfig(bridge.source() as RawConfig).headlessShell },
     get localLaunchPolicy() { return resolveConfig(bridge.source() as RawConfig).localLaunchPolicy },
     get remoteEnabled() { return resolveConfig(bridge.source() as RawConfig).remoteEnabled },
     get localUserDataDir() { return resolveConfig(bridge.source() as RawConfig).localUserDataDir },
@@ -4652,6 +4685,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
             chromePath: resolved.chromePath,
             chromeArgs: resolved.chromeArgs,
             localHeadless: resolved.localHeadless,
+            headlessShell: resolved.headlessShell,
             userDataDir: resolved.localUserDataDir,
           },
           remoteEnabled: resolved.remoteEnabled,

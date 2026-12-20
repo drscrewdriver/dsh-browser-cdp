@@ -273,6 +273,18 @@ export const Config = z.object({
       'Launch shape of the locally launched browser. auto (default) = follow the platform: headed on Windows/macOS, headless on Linux without DISPLAY/WAYLAND_DISPLAY; on a human step (bcdp_wait_for_human / bcdp_space op=handoff) auto can promote the window when autoHeadedOnHuman is on. headless = always headless. headed = always visible. Windows headless falls back to software rendering, so the watch panel drops to roughly 1 fps while screenshots / read / click stay unaffected; for a fully silent browser prefer an obscura / lightpanda target.',
     )
     .volatile(),
+  // P1-C (T7) — form-aware binary choice for the ZERO-window path. `localHeadless`
+  // stays a three-state SHAPE (auto/headless/headed); this boolean only says
+  // WHICH binary serves a headless shape. Kept separate because a shape cannot
+  // describe a binary and because a boolean cannot express 'auto'. Default off =
+  // every existing machine keeps desktop Chrome.
+  headlessShell: z
+    .boolean()
+    .default(false)
+    .description(
+      "Headless form only: prefer chrome-headless-shell (Chrome's own no-UI kernel) over the auto-detected desktop Chrome. Same CDP, same engines, no window — and unlike the desktop binary under --headless=new it renders with the real compositor, so screenshots are not software-rendered. Ignored when the launch shape is headed; a user-set EGO_LINUX_CHROME or chromePath still wins. Install it with `puppeteer browsers install chrome-headless-shell` (Windows also probes the chrome-headless-shell folder under LOCALAPPDATA; every platform probes PATH). Falls back to desktop Chrome when the kernel is absent.",
+    )
+    .volatile(),
   // 1.22.0 F1/R2 — auto only. Default ON: a human step exists because somebody
   // must SEE the window, which a headless instance cannot offer them. The
   // opposite polarity (`undefined` = on) matches guideSection: only an explicit
@@ -742,6 +754,12 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     // the runtime switch so neither has to re-derive it from the boolean.
     headlessMode,
     localHeadless: headlessModeToBoolean(headlessMode),
+    // P1-C (T7) — raw-read so a hand-edited YAML ('true') agrees with the schema
+    // default; only an explicit truthy value opts in.
+    headlessShell: (() => {
+      const raw = (config as Record<string, unknown>).headlessShell
+      return raw === true || raw === 'true' || raw === 1
+    })(),
     // R2 — auto-only human-step promotion. Default-on polarity: only an explicit
     // false / 'false' turns it off.
     autoHeadedOnHuman:

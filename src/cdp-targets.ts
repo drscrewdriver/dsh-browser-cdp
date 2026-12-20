@@ -897,6 +897,8 @@ export interface RefreshInput {
     chromePath?: string
     chromeArgs?: string
     localHeadless?: boolean
+    /** P1-C (T7) — headless spawns may prefer the chrome-headless-shell kernel. */
+    headlessShell?: boolean
     userDataDir?: string
   }
   /** T2.18 — master switch: remote attach off WITHOUT deleting the sequence. */
@@ -1067,6 +1069,7 @@ export async function refreshAttach(input: RefreshInput): Promise<AttachState> {
         chromePath: input.fallback?.chromePath,
         chromeArgs: input.fallback?.chromeArgs,
         localHeadless: input.fallback?.localHeadless,
+        headlessShell: input.fallback?.headlessShell,
         userDataDir: input.fallback?.userDataDir,
       }, input.launcherIo as never)
       if (launch.ok) {

@@ -1,6 +1,6 @@
 # @bdd-source: src/client/headless-locale.ts
 # @bdd-anchor: HEADLESS_COPY
-# @bdd-hash: 8549574bff1f
+# @bdd-hash: ab7a01f4cf67
 
 Feature: client/headless-locale
   作为本仓维护者

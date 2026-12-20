@@ -61,6 +61,7 @@ async function probe({ input, cache, suggested, link, now }: ProbeContext): Prom
       chromePath: input.fallback.chromePath,
       chromeArgs: input.fallback.chromeArgs,
       localHeadless: input.fallback.localHeadless,
+      headlessShell: input.fallback.headlessShell,
       userDataDir: input.fallback.userDataDir,
     })
     if (launch.ok) {

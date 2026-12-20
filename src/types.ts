@@ -451,6 +451,14 @@ export interface ResolvedConfig {
    * whole point of a human step is that somebody has to see the window.
    */
   autoHeadedOnHuman: boolean
+  /**
+   * P1-C (T7) — chrome-headless-shell opt-in. A BINARY choice, not a fourth
+   * launch shape: only a headless shape consults it (`headlessMode ===
+   * 'headless'`, or `auto` that resolved headless), and it then swaps the
+   * AUTO-DETECTED backing binary for Chrome's own no-UI kernel. A headed launch
+   * ignores it; a user-set `EGO_LINUX_CHROME` / `chromePath` still wins.
+   */
+  headlessShell: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   localLaunchPolicy: LocalLaunchPolicy
   localUserDataDir: string

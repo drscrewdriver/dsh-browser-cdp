@@ -76,7 +76,7 @@ const ALLOWED_KEYS = new Set<string>([
   // 1.22.0 — `localHeadless` became a three-state value and gained a companion
   // switch; both are settings-panel fields, so the `set` endpoint must accept
   // them or the card would silently discard the write.
-  'autoHeadedOnHuman',
+  'autoHeadedOnHuman', 'headlessShell',
   // ── Lightpanda backend: managed-serve extra args (the link row carries its
   // own servePath; --host/--port stay managed). ──
   'lightpandaArgs',

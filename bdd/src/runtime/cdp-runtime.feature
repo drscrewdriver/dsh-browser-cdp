@@ -1,6 +1,6 @@
 # @bdd-source: src/runtime/cdp-runtime.ts
 # @bdd-anchor: cdpRuntime
-# @bdd-hash: c3b2c7d3ef57
+# @bdd-hash: 1caa6bc28ab6
 
 Feature: runtime/cdp-runtime
   作为本仓维护者

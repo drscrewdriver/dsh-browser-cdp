@@ -182,6 +182,64 @@ describe('launcher lifecycle', () => {
     expect(f.spawned[0]!.args).toContain('--remote-debugging-port=9444')
   })
 
+  it('headlessShell opt-in makes the KERNEL the auto-detected binary (T7)', async () => {
+    // Discovery-level wiring: the opt-in must change WHICH binary is spawned,
+    // not just the argv flags. LOCALAPPDATA\chrome-headless-shell is the
+    // kernel's fixed Windows home, so the fake filesystem can hold both
+    // binaries while only the kernel is offered.
+    const local = process.env.LOCALAPPDATA ?? 'C:/fake/localappdata'
+    const shell = local + '\\chrome-headless-shell\\chrome-headless-shell.exe'
+    const state: Record<string, string> = {}
+    const spawned: { bin: string, args: readonly string[] }[] = []
+    const io = {
+      exists: (p: string) => p === shell,
+      readFile: (p: string) => state[p]!,
+      writeFile: (p: string, d: string) => { state[p] = d },
+      removeFile: (p: string) => { delete state[p] },
+      isAlive: () => true,
+      killTree: () => undefined,
+      spawn: (bin: string, args: readonly string[]) => { spawned.push({ bin, args }); return { pid: 4242 } },
+      fetchVersion: async () => ({ ok: true }),
+      now: () => 1000,
+      sleep: async () => undefined,
+      makePort: async () => 9444,
+    }
+    const out = await launchLocalBrowser(
+      { headlessShell: true, localHeadless: true, statePath: 'C:/fake/launcher.json', platform: 'win32' },
+      io as never,
+    )
+    expect(out.ok).toBe(true)
+    expect(spawned[0]!.bin).toBe(shell)
+    expect(spawned[0]!.args).toContain('--remote-debugging-port=9444')
+    expect(spawned[0]!.args).not.toContain('--headless=new')
+  })
+
+  it('a HEADED launch ignores the kernel opt-in (a window needs a browser that draws)', async () => {
+    const local = process.env.LOCALAPPDATA ?? 'C:/fake/localappdata'
+    const shell = local + '\\chrome-headless-shell\\chrome-headless-shell.exe'
+    const desktop = 'C:/x/chrome.exe'
+    const state: Record<string, string> = {}
+    const spawned: { bin: string, args: readonly string[] }[] = []
+    const io = {
+      exists: (p: string) => p === shell || p === desktop,
+      readFile: (p: string) => state[p]!,
+      writeFile: (p: string, d: string) => { state[p] = d },
+      removeFile: (p: string) => { delete state[p] },
+      isAlive: () => true,
+      killTree: () => undefined,
+      spawn: (bin: string, args: readonly string[]) => { spawned.push({ bin, args }); return { pid: 4242 } },
+      fetchVersion: async () => ({ ok: true }),
+      now: () => 1000,
+      sleep: async () => undefined,
+      makePort: async () => 9444,
+    }
+    const out = await launchLocalBrowser(
+      { headlessShell: true, localHeadless: false, chromePath: desktop, statePath: 'C:/fake/launcher.json', platform: 'win32' },
+      io as never,
+    )
+    expect(out.ok).toBe(true)
+    expect(spawned[0]!.bin).toBe(desktop)
+  })
   it('reuses a live recorded instance instead of spawning again (T2.13)', async () => {    const f = fakeIo({ port: 9444, pid: 4242 })
     const first = await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, f.io)
     expect(first.ok).toBe(true)

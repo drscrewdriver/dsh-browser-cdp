@@ -20,7 +20,7 @@
  */
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pluginCacheRoot } from '../dsh-home.ts'
@@ -235,9 +235,34 @@ export function isHeadlessShellBinary(bin: string): boolean {
  * elsewhere); a PATH probe cannot resolve name → `.exe` by itself, and the
  * readiness gate is the real check anyway.
  */
+/** Directory read that never throws (a missing cache root is the normal case). */
+function readDirSafe(dir: string): string[] {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Order version directory names newest-first, so a machine carrying several
+ * downloaded kernels keeps using the one Chrome auto-updated last. Pure string
+ * compare would put '99.0' after '124.0' — split numeric segments instead.
+ */
+export function compareVersionDesc(a: string, b: string): number {
+  const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number)
+  const pb = b.split(/[^0-9]+/).filter(Boolean).map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] ?? -1) - (pa[i] ?? -1)
+    if (d !== 0) return d
+  }
+  return a.localeCompare(b)
+}
+
 export function headlessShellCandidates(
   platform: string,
   env: Record<string, string | undefined> = process.env,
+  listDir: (dir: string) => string[] = readDirSafe,
 ): string[] {
   const win = platform === 'win32'
   const isExeName = (name: string) => (win ? /\.exe$/i.test(name) : !/\.exe$/i.test(name))
@@ -250,6 +275,30 @@ export function headlessShellCandidates(
       }
     }
   }
+  // P1-C / T8 — darwin roots, in the spec's priority order. Without this a
+  // macOS user who installed the kernel (puppeteer's default landing spot) had
+  // every probe miss it, because PATH never contains a versioned cache dir.
+  if (platform === 'darwin') {
+    const home = (env.HOME ?? '').replace(/\/+$/, '')
+    if (home !== '') {
+      // 1. ~/Applications bundle. Rare in practice, but a hand-installed shim
+      //    lives here and must not be shadowed by the cache below.
+      for (const name of HEADLESS_SHELL_NAMES) {
+        if (isExeName(name)) out.push(`${home}/Applications/chrome-headless-shell.app/Contents/MacOS/${name}`)
+      }
+      // 2. puppeteer cache: `@puppeteer/browsers install chrome-headless-shell`
+      //    writes ~/.cache/puppeteer/chrome-headless-shell/<version>/. One level
+      //    of version dirs, newest first; both macOS arches are listed because
+      //    the running process's arch is not part of the pure candidate list.
+      const root = `${home}/.cache/puppeteer/chrome-headless-shell`
+      const versions = listDir(root).filter((v) => v !== '' && !v.startsWith('.')).sort(compareVersionDesc)
+      for (const version of versions) {
+        for (const arch of ['arm64', 'x64']) {
+          out.push(`${root}/${version}/chrome-headless-shell-mac-${arch}/chrome-headless-shell`)
+        }
+      }
+    }
+  }
   const dirs = (env.PATH ?? '')
     .split(win ? ';' : ':')
     .map((dir) => dir.replace(/^"|"$/g, '').replace(win ? /\\+$/ : /\/+$/, ''))
@@ -259,6 +308,26 @@ export function headlessShellCandidates(
     for (const dir of dirs) out.push(win ? `${dir}\\${name}` : `${dir}/${name}`)
   }
   return out
+}
+
+/**
+ * Resolve the headless-shell chain to ONE path.
+ *
+ * Deliberately separate from `discoverChromeBinary`: that chain lists the
+ * desktop browsers FIRST (a user's daily Chrome must not lose to the kernel by
+ * default), so a caller that WANTS the kernel cannot ask it. Returns '' when
+ * nothing matches — the caller then keeps what it would have used anyway,
+ * which is why installing the kernel is the only setup step.
+ */
+export function discoverHeadlessShellBinary(
+  platform: string,
+  exists: (path: string) => boolean,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  for (const candidate of headlessShellCandidates(platform, env)) {
+    if (exists(candidate)) return candidate
+  }
+  return ''
 }
 
 /**
@@ -832,6 +901,12 @@ export async function launchLocalBrowser(
   options: {
     engine?: LaunchEngine
     chromePath?: string
+  /**
+   * P1-C (T7) — the `headlessShell` opt-in. Only a headless launch consults it:
+   * when set, the AUTO-DETECTED binary is the kernel rather than desktop Chrome
+   * (an explicit `chromePath` still wins — naming a binary is a decision).
+   */
+  headlessShell?: boolean
     chromeArgs?: string
     lightpandaPath?: string
     lightpandaArgs?: string
@@ -876,7 +951,17 @@ export async function launchLocalBrowser(
     }
     spawnEnv = lightpandaSpawnEnv(platform)
   } else {
-    bin = discoverChromeBinary(options.chromePath ?? '', platform, ioImpl.exists)
+    // P1-C (T7) — an explicit chromePath always wins (naming a binary is a
+    // decision). Otherwise the `headlessShell` opt-in promotes the kernel ahead
+    // of the desktop-first chain, but ONLY for a headless launch: a headed
+    // launch needs a browser that can draw a window. A machine without the
+    // kernel installed falls back to the chain unchanged.
+    const wantsShell = options.headlessShell === true && options.localHeadless === true
+    bin = options.chromePath !== undefined && options.chromePath !== ''
+      ? discoverChromeBinary(options.chromePath, platform, ioImpl.exists)
+      : wantsShell
+        ? (discoverHeadlessShellBinary(platform, ioImpl.exists) || discoverChromeBinary('', platform, ioImpl.exists))
+        : discoverChromeBinary('', platform, ioImpl.exists)
     if (bin === '') {
       return { ok: false, code: 'chrome-not-found', message: 'No Chrome/Chromium/Edge binary found. Set chromePath in the settings panel.' }
     }

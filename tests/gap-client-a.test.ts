@@ -68,9 +68,9 @@ describe('headless-locale：本地浏览器窗口三态文案', () => {
     expect(bad).toEqual([])
   })
 
-  it('两个字段都在，且覆盖三态语义与运行期切换的代价', () => {
+  it('三个字段都在，且覆盖三态语义与运行期切换的代价', () => {
     for (const locale of ['zh', 'en'] as const) {
-      expect(Object.keys(HEADLESS_COPY[locale]).sort()).toEqual(['autoHeadedOnHuman', 'localHeadless'])
+      expect(Object.keys(HEADLESS_COPY[locale]).sort()).toEqual(['autoHeadedOnHuman', 'headlessShell', 'localHeadless'])
     }
     const zh = HEADLESS_COPY.zh.localHeadless[1]
     const en = HEADLESS_COPY.en.localHeadless[1]
@@ -87,6 +87,12 @@ describe('headless-locale：本地浏览器窗口三态文案', () => {
     }
     expect(HEADLESS_COPY.zh.autoHeadedOnHuman[1]).toContain('bcdp_wait_for_human')
     expect(HEADLESS_COPY.en.autoHeadedOnHuman[1]).toContain('bcdp_wait_for_human')
+    // P1-C: 形态选择不是第四个形态值 —— 文案必须点明「只有在无头形态才生效」，
+    // 否则用户会以为它是「始终用内核」的总开关。
+    for (const text of [HEADLESS_COPY.zh.headlessShell[1], HEADLESS_COPY.en.headlessShell[1]]) {
+      expect(text).toContain('chrome-headless-shell')
+      expect(text).toMatch(/headless/)
+    }
   })
 })
 

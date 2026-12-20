@@ -692,8 +692,14 @@ export interface AttachState {
    * the property that changes the answer, and it is the runtime's to declare.
    */
   ownsBrowser?: boolean
-  /** Lightpanda backend — engine of the attached endpoint (badge + doctor + worker env). Absent = unrecognized. */
+  /** Lightpanda backend - engine of the attached endpoint (badge + doctor + worker env). Absent = unrecognized. */
   engine?: EngineId
+  /**
+   * P1-C (T9) - the form routing answered for when this row was scoped to its
+   * owner. DERIVED by `effectiveChannel`, never persisted and never written by
+   * a probe: a cache row must not carry a form its launch shape cannot serve.
+   */
+  windowForm?: WindowForm
   /** R7 — `ego-cli` only: the resolved CLI path / spawn shape, for the doctor. */
   cliPath?: string
   cliShape?: string

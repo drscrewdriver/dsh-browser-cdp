@@ -52,6 +52,7 @@ describe('capabilitiesFor — projection matrix', () => {
       loadEvent: false,
       downloadEvents: false,
       browserClose: false,
+      hasWindow: false,
     })
   })
 
@@ -64,6 +65,7 @@ describe('capabilitiesFor — projection matrix', () => {
       loadEvent: true,
       downloadEvents: true,
       browserClose: true,
+      hasWindow: true,
     }
     expect(capabilitiesFor('chrome')).toEqual({ engine: 'chrome', ...full })
     expect(capabilitiesFor('unknown')).toEqual({ engine: 'unknown', ...full })
@@ -90,6 +92,7 @@ describe('capabilitiesFor — moli projection is layout-dependent (P0 measuremen
       loadEvent: true,
       downloadEvents: true, // downloadWillBegin/downloadProgress fired
       browserClose: false, // managed stop = killTree
+      hasWindow: false,
     })
   })
 
@@ -114,5 +117,32 @@ describe('capabilitiesFromEnvValue — spawn-env projection', () => {
     expect(capabilitiesFromEnvValue('chrome')).toEqual(capabilitiesFor('unknown'))
     expect(capabilitiesFromEnvValue('Chrome/153')).toEqual(capabilitiesFor('unknown')) // env is an id, not a Browser field
     expect(capabilitiesFromEnvValue(undefined)).toEqual(capabilitiesFor('unknown'))
+  })
+})
+
+describe('hasWindow - the human-visibility axis (T9)', () => {
+  it('never claims a window for a protocol-only engine', () => {
+    expect(capabilitiesFor('lightpanda').hasWindow).toBe(false)
+    expect(capabilitiesFor('obscura').hasWindow).toBe(false)
+    expect(capabilitiesFor('moli', 'realtime').hasWindow).toBe(false) // layout is not a UI
+  })
+
+  it('a windowed engine keeps its window unless the form is windowless', () => {
+    expect(capabilitiesFor('chrome').hasWindow).toBe(true)
+    expect(capabilitiesFor('chrome', 'mock', 'headed').hasWindow).toBe(true)
+    expect(capabilitiesFor('chrome', 'mock', 'headless').hasWindow).toBe(false)
+    expect(capabilitiesFor('chrome', 'mock', 'headless-shell').hasWindow).toBe(false)
+    expect(capabilitiesFor('tabbit').hasWindow).toBe(true)
+  })
+
+  it('the form never widens a windowless engine', () => {
+    expect(capabilitiesFor('lightpanda', 'mock', 'headed').hasWindow).toBe(false)
+  })
+
+  it('carries the form through both projections', () => {
+    expect(capabilitiesForBrowser('HeadlessChrome/153', 'headless-shell').hasWindow).toBe(false)
+    expect(capabilitiesForBrowser('Chrome/153', 'headed').hasWindow).toBe(true)
+    expect(capabilitiesFromEnvValue('lightpanda', 'headed').hasWindow).toBe(false)
+    expect(capabilitiesFromEnvValue('moli', 'headless').hasWindow).toBe(false)
   })
 })

@@ -16,6 +16,7 @@
  */
 
 import type { MoliLayout } from '../types.ts'
+import type { WindowForm } from './window-form.ts'
 
 export type EngineId = 'chrome' | 'lightpanda' | 'tabbit' | 'obscura' | 'moli' | 'unknown'
 
@@ -66,6 +67,14 @@ export interface BackendCapabilities {
    * and must not consult this flag — see the regression note there.
    */
   browserClose: boolean
+  /**
+   * P1-C (T9) - the WINDOW axis: whether this endpoint can put a window in
+   * front of a human. Engine fact first (a managed serve has no UI at all),
+   * then narrowed by the form the caller asked for: `headless` and
+   * `headless-shell` are windowless BY CONSTRUCTION. Never widens - an
+   * unrecognized engine keeps the full answer.
+   */
+  hasWindow: boolean
 }
 
 const FULL: BackendCapabilities = {
@@ -77,6 +86,7 @@ const FULL: BackendCapabilities = {
   loadEvent: true,
   downloadEvents: true,
   browserClose: true,
+  hasWindow: true,
 }
 
 /**
@@ -90,10 +100,15 @@ const FULL: BackendCapabilities = {
  * layout mode (P0 measurements, findings §4). `mock` (the serve default) has
  * no renderer layout at all, so screenshot / screencast / coordinate input
  * answer `-32000`; `lazy` and `realtime` do real layout and all three work.
- * The optional `moliLayout` defaults to `'mock'` — the conservative side, and
+ * The optional `moliLayout` defaults to `'mock'` - the conservative side, and
  * the mode a serve with no layout flag actually runs in.
+ *
+ * The optional `form` axis narrows `hasWindow` ONLY (P1-C / T9): a caller that
+ * asked for a windowless form must never be told a window exists. Every other
+ * capability is form-independent - the same engine keeps the same surface.
  */
-export function capabilitiesFor(engine: EngineId, moliLayout: MoliLayout = 'mock'): BackendCapabilities {
+export function capabilitiesFor(engine: EngineId, moliLayout: MoliLayout = 'mock', form?: WindowForm): BackendCapabilities {
+  const windowless = form === 'headless' || form === 'headless-shell'
   if (engine === 'lightpanda') {
     return {
       engine: 'lightpanda',
@@ -104,6 +119,7 @@ export function capabilitiesFor(engine: EngineId, moliLayout: MoliLayout = 'mock
       loadEvent: false, // lifecycleEvent(load) replaces loadEventFired
       downloadEvents: false, // no downloadWillBegin / downloadProgress
       browserClose: false,
+      hasWindow: false, // protocol-only engine: no UI to put in front of a human
     }
   }
   if (engine === 'tabbit') {
@@ -123,6 +139,7 @@ export function capabilitiesFor(engine: EngineId, moliLayout: MoliLayout = 'mock
       loadEvent: true,        // Playwright handles load waiting
       downloadEvents: false,  // SKILL.md: "download events unavailable"
       browserClose: false,    // Browser.* rejected
+      hasWindow: !windowless, // tabbit drives its own windowed app
     }
   }
   if (engine === 'moli') {
@@ -136,14 +153,20 @@ export function capabilitiesFor(engine: EngineId, moliLayout: MoliLayout = 'mock
       loadEvent: true, // real DOM: load navigation completes normally
       downloadEvents: true, // Page.downloadWillBegin + downloadProgress fired and the file landed
       browserClose: false, // managed serve: killTree is the stop path (same as obscura)
+      hasWindow: false, // mock serve has no real window unless layout is on, and never a UI
     }
   }
-  return { ...FULL, engine }
+  if (engine === 'obscura') {
+    // Managed serve: a full renderer (screencast / overlay work), but no
+    // window. hasWindow is the one flag that differs from FULL.
+    return { ...FULL, engine, hasWindow: false }
+  }
+  return { ...FULL, engine, hasWindow: !windowless }
 }
 
 /** Convenience: project straight from a discovery `Browser` string. */
-export function capabilitiesForBrowser(browserField: string): BackendCapabilities {
-  return capabilitiesFor(engineOf(browserField))
+export function capabilitiesForBrowser(browserField: string, form?: WindowForm): BackendCapabilities {
+  return capabilitiesFor(engineOf(browserField), 'mock', form)
 }
 
 /**
@@ -159,10 +182,10 @@ export const BCDP_CDP_ENGINE = 'BCDP_CDP_ENGINE'
  * unrecognized means FULL capabilities — an unknown engine must never
  * conservatively break a Chrome endpoint.
  */
-export function capabilitiesFromEnvValue(value: string | undefined): BackendCapabilities {
+export function capabilitiesFromEnvValue(value: string | undefined, form?: WindowForm): BackendCapabilities {
   const v = (value ?? '').trim()
-  if (v === 'lightpanda') return capabilitiesFor('lightpanda')
-  if (v === 'tabbit') return capabilitiesFor('tabbit')
-  if (v === 'moli') return capabilitiesFor('moli')
-  return capabilitiesFor('unknown')
+  if (v === 'lightpanda') return capabilitiesFor('lightpanda', 'mock', form)
+  if (v === 'tabbit') return capabilitiesFor('tabbit', 'mock', form)
+  if (v === 'moli') return capabilitiesFor('moli', 'mock', form)
+  return capabilitiesFor('unknown', 'mock', form)
 }

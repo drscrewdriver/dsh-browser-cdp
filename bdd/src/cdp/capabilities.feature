@@ -5,7 +5,7 @@
 # @bdd-anchor: capabilitiesFor
 # @bdd-anchor: capabilitiesForBrowser
 # @bdd-anchor: BCDP_CDP_ENGINE
-# @bdd-hash: 79263c0f7cec
+# @bdd-hash: dc1b78f1d5ff
 
 Feature: cdp/capabilities
   作为本仓维护者

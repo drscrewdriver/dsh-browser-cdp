@@ -127,3 +127,14 @@ export function commonForms(links: readonly LinkFormSource[], derivation: FormDe
 export function formLabel(form: WindowForm): string {
   return form
 }
+
+/**
+ * One-line identity for status / help / doctor (P1-C / T9). The form alone is
+ * not enough for a human: `headed` and `headless` name the same engine, so the
+ * line spells out what the form means for a window. `null` = nothing resolved,
+ * reported as `unset` instead of guessing a form that could never be served.
+ */
+export function describeWindowForm(form: WindowForm | null | undefined): string {
+  if (form === null || form === undefined) return 'unset'
+  return `${form} (${form === 'headed' ? 'window' : 'no window'})`
+}

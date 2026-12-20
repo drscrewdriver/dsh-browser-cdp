@@ -96,6 +96,8 @@ import {
   MOLI_KIND,
   probeEndpoint,
 } from './cdp-targets.ts'
+import { describeWindowForm, type WindowForm } from './cdp/window-form.ts'
+import { capabilitiesFor } from './cdp/capabilities.ts'
 import { createSubprocessCliIo, mergeCliOutput, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
 import {
   resolveTabbitCli,
@@ -1174,6 +1176,7 @@ export async function describeQuickSearchPool(
  */
 export function effectiveChannel(cfg: Partial<ResolvedConfig>): { effective: EffectiveLink | null; attach: AttachState } {
   const effective = resolveEffectiveLinkForConfig(cfg.links ?? [], cfg)
+  const form = windowFormOf(cfg)
   const live = defaultAttachCache.get()
   // `cdpMode=local` — the cache row belongs to the MANAGED LAUNCHER, not to any
   // link in the sequence: `refreshAttach` writes it with `targetId: ''` on
@@ -1181,9 +1184,31 @@ export function effectiveChannel(cfg: Partial<ResolvedConfig>): { effective: Eff
   // `attachMatchesLink` would drop it on BOTH counts (no effective link → the
   // ternary short-circuits to an empty state; even with one, `'' !== link.id`),
   // which is how the launcher's ready endpoint never reached the runtime.
-  if ((cfg.cdpMode ?? 'auto') === 'local') return { effective, attach: live }
+  if ((cfg.cdpMode ?? 'auto') === 'local') {
+    return { effective, attach: form === null ? live : { ...live, windowForm: form } }
+  }
   const attach = effective && attachMatchesLink(live, effective.link) ? live : emptyAttachState()
-  return { effective, attach }
+  return { effective, attach: form === null ? attach : { ...attach, windowForm: form } }
+}
+
+/**
+ * The window form routing answers for right now (P1-C / T9 observability).
+ *
+ * Split mode names it from the resolution (`EffectiveLink.form`); local mode
+ * derives it from what the launcher will actually spawn. `auto` headless mode
+ * is decided at spawn time by display detection, so it reports NOTHING instead
+ * of guessing - a wrong form here would be a wrong claim about a window. The
+ * local `headless-shell` form needs the opt-in: the launcher consults
+ * `headlessShell` only for a headless spawn, so a windowless mode without it
+ * is the ordinary `headless` form, not the kernel.
+ */
+export function windowFormOf(cfg: Partial<ResolvedConfig>): WindowForm | null {
+  if ((cfg.cdpMode ?? 'auto') === 'local') {
+    if (cfg.headlessMode === 'headed') return 'headed'
+    if (cfg.headlessMode === 'headless') return cfg.headlessShell === true ? 'headless-shell' : 'headless'
+    return null
+  }
+  return resolveEffectiveLinkForConfig(cfg.links ?? [], cfg)?.form ?? null
 }
 
 /**
@@ -5328,6 +5353,8 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
             backend: { type: 'string' },
             raw: { type: 'string' },
             backendKind: { type: 'string' },
+            /** P1-C (T9) - the window form this channel answers for; '' when unresolved. */
+            windowForm: { type: 'string' },
             toolFace: {
               type: 'object',
               additionalProperties: false,
@@ -5387,6 +5414,10 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
         // existsSync hits), so the cache fast path carries it too instead of
         // costing a probe.
         const fontsLine = obscuraFontLine(cfg)
+        // P1-C (T9) - the form routing answers for, computed ONCE and carried
+        // by BOTH branches below (cached and probed). This tool is resident, so
+        // a new field is paid every turn: one string, not an object.
+        const formId = windowFormOf(cfg) ?? ''
         // Cache fast path. This tool is the always-resident, cheap entry point,
         // so it must not spawn a probe on every call: one live pass costs a
         // subprocess (~300 ms on the CDP/harness route, up to 20 s on tabbit's
@@ -5419,6 +5450,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
                 ? `${cachedAttach.status}${cachedAttach.message === '' ? '' : `: ${cachedAttach.message}`}`
                 : `${cachedAttach.status}: ${cachedAttach.code}: ${cachedAttach.message}`,
             backendKind: kind,
+            windowForm: formId,
             toolFace: { live: face.live.length, sealed: face.sealed.length },
             fonts: fontsLine,
             overlay: OVERLAY_GUIDANCE,
@@ -5447,6 +5479,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           const kind = backendKindOf(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link?.kind)
           const faceFields = {
             backendKind: kind,
+            windowForm: formId,
             toolFace: { live: face.live.length, sealed: face.sealed.length },
             fonts: fontsLine,
             overlay: OVERLAY_GUIDANCE,
@@ -7136,6 +7169,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             backend: { type: 'string' },
             space: { type: 'string' },
             injection: { type: 'string' },
+            windowForm: { type: 'string' },
           },
         },
         render: renderText,
@@ -7148,8 +7182,11 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         const surface = tiers.surface()
         const backend = resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.kind ?? 'none'
         const space = cfg.activeSpace
+        // P1-C (T9): the form the channel answers for - "which window am I
+        // driving?" is the first thing a human-visible failure has to name.
+        const formNow = windowFormOf(cfg)
         const injection = `mode=${cfg.toolInjection} live=${surface.live.length} sealed=${surface.sealed.length}`
-        const runtime = `backend=${backend} · space=${space} · ${injection}`
+        const runtime = `backend=${backend} · space=${space} · form=${describeWindowForm(formNow)} · ${injection}`
         const q = str(args.topic, '').trim().toLowerCase()
         const key = Object.prototype.hasOwnProperty.call(EGO_HELP_INDEX, q) ? q : ''
         const text = key
@@ -7162,7 +7199,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
                 '\n\noverview: ' +
                 EGO_HELP_INDEX.overview
               : EGO_HELP_INDEX.overview)
-        return { ok: true, topic: q || 'overview', text: `${runtime}\n\n${text}`, backend, space, injection }
+        return { ok: true, topic: q || 'overview', text: `${runtime}\n\n${text}`, backend, space, injection, windowForm: formNow ?? '' }
       },
       presentCall: () => ({ card: 'generic', title: 'bcdp_help', kind: 'other', rawInput: null }),
     } as unknown as DefineToolOpts),
@@ -7294,6 +7331,21 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             ? `${channel.effective.link.label} [${channel.effective.link.id}] (${channel.effective.reason}${channel.effective.demotedId ? `, over ${channel.effective.demotedId}` : ''})`
             : '(none — activate a link or enable one)'}`,
         )
+        // P1-C (T9) - the form, and whether it can put a window in front of a
+        // human. hasWindow comes from the ONE projection (never re-derived): a
+        // form the engine cannot serve reports false, not the form's own answer.
+        {
+          const formNow = windowFormOf(cfg)
+          const caps = capabilitiesFor(
+            attachNow.engine ?? 'unknown',
+            cfg.moliLayout ?? 'mock',
+            formNow ?? undefined,
+          )
+          lines.push(
+            `window form: ${describeWindowForm(formNow)} (hasWindow=${caps.hasWindow})` +
+            (channel.effective ? ` — link=${channel.effective.link.id}` : ''),
+          )
+        }
         lines.push(`remote CDP: ${cfg.remoteEnabled === false ? 'DISABLED by switch (sequence preserved)' : 'enabled'}`)
         lines.push(`attach: ${attachNow.status}${attachNow.endpointSource ? ` (source: ${attachNow.endpointSource})` : ''}${attachNow.endpoint ? ` @ ${attachNow.endpoint}` : ''}`)
         // Frame source for the watch panel: screencast worker when a CDP ws is

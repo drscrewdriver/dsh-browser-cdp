@@ -1452,7 +1452,12 @@ export function effectiveLocalHeadless(
   return headlessRuntimeOverride ?? cfg.localHeadless === true
 }
 
-export type HumanStepReason = 'wait_for_human' | 'handoff'
+/**
+ * Why the instance is being promoted to a visible window. `captcha` (T11) is
+ * the only reason discovered from the PAGE rather than requested by the model:
+ * a challenge the agent itself can see but cannot solve.
+ */
+export type HumanStepReason = 'wait_for_human' | 'handoff' | 'captcha'
 
 /**
  * R2 decision (pure, so the "auto promotes exactly once" contract is testable
@@ -7130,6 +7135,10 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             ok: { type: 'boolean', required: true },
             detected: { type: 'boolean', required: true },
             kind: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+            /** T11 — true when a DETECTED challenge promoted the instance to a visible window. */
+            promoted: { type: 'boolean' },
+            /** Why the promotion did not happen (present only when promoted is false). */
+            promotedWhy: { type: 'string' },
             /** Lightpanda backend —知情元数据: the probe is DOM-based, so detection works unchanged. */
             engine: { type: 'string' },
             rendering: { type: 'string' },
@@ -7138,8 +7147,8 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         render: renderText,
       },
       timeoutMs: 15_000,
-      execute: async (args: Record<string, unknown>, exec: ToolExec) =>
-        withEgoLock(async () => {
+      execute: async (args: Record<string, unknown>, exec: ToolExec) => {
+        const base = await withEgoLock(async () => {
           cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_captcha')
           pendingViewport = cfg
           const result = await runWithStaleSpaceRetry(
@@ -7158,7 +7167,20 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             kind: hc?.kind ?? null,
             ...(defaultAttachCache.get().engine === 'lightpanda' ? { engine: 'lightpanda', rendering: 'text' } : {}),
           }
-        }),
+        })
+        // T11 — a DETECTED challenge is the strongest "a human is needed" signal
+        // there is, and the instructions we are about to give point at a window.
+        // Promote BEFORE returning them, or the user is told to solve a captcha
+        // in a browser that has no window. Not detected → zero side effects:
+        // nothing spawns, and the result says nothing about windows.
+        if (base.ok !== true || base.detected !== true) return base
+        const promotion = await maybeUpgradeToHeaded(ctx, cfg, 'captcha')
+        return {
+          ...base,
+          promoted: promotion.promoted,
+          ...(promotion.promoted ? {} : { promotedWhy: promotion.skipped ?? promotion.error ?? 'could not promote' }),
+        }
+      },
       presentCall: () => ({ card: 'generic', title: 'bcdp_captcha', kind: 'other', rawInput: null }),
     } as unknown as DefineToolOpts),
   )

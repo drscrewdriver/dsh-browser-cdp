@@ -6554,7 +6554,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_page_info',
       description:
-        'Return the current page info: url, title, viewport size (w, h), scroll offsets (sx, sy) and device metrics (pw, ph). `page.dialog` = a dialog still open in the SAME call (never a standalone one); `page.lastDialog` = the one this call settled. Also reports `humanCheck` (detected / kind / signals) and `needsHuman` — true when a person must clear a CAPTCHA or verification wall before the page will go further. `needsHuman` is a REPORT, not a pause: the call still succeeds and nothing is blocked, so ask the user to complete it (or use bcdp_wait_for_human).',
+        'Return the current page info: url, title, viewport size (w, h), scroll offsets (sx, sy) and device metrics (pw, ph). `page.dialog` = a dialog still open in the SAME call (never a standalone one); `page.lastDialog` = the one this call settled. Also reports `humanCheck` (detected / kind / signals) and `needsHuman` — true when a person must clear a CAPTCHA or verification wall before the page will go further. `needsHuman` is a REPORT, not a pause: the call still succeeds and nothing is blocked, so ask the user to complete it (or use bcdp_wait_for_human). `canPromote` names the argument that would (`headed`); a hint, never an automatic promotion.',
       parameters: {
         space: spaceParam,
       },

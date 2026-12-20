@@ -39,6 +39,8 @@ describe('bcdp_page_info surface', () => {
     expect(text).toMatch(/humanCheck/)
     expect(text).toMatch(/needsHuman/)
     expect(text).toMatch(/report|succeeds/i)
+    // The hint names the argument; the description must not promise an automatic promotion.
+    expect(text).toMatch(/canPromote/)
     // No new parameter was added: this is a result field only.
     const params = ((h.handles.get('bcdp_page_info')?.parameters ?? {}) as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(params)).toEqual(['space'])
@@ -51,6 +53,19 @@ describe('the tool is wired to the builder', () => {
     const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
     expect(src).toContain('pageInfoScript(')
     expect(src).not.toContain('page: pginfo, humanCheck: __hc }')
+  })
+})
+
+describe('bcdp_page_info never promotes by itself (T13)', () => {
+  it('the registration names canPromote and calls no promotion path', () => {
+    const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+    const start = src.indexOf("name: 'bcdp_page_info'")
+    expect(start).toBeGreaterThan(-1)
+    const end = src.indexOf('\n  reg(', start)
+    expect(end).toBeGreaterThan(start)
+    const block = src.slice(start, end)
+    expect(block).toContain('canPromote')
+    expect(block).not.toMatch(/maybeUpgradeToHeaded|promoteExplicitly|withHeadedGate|openAgentWindow/)
   })
 })
 
@@ -70,6 +85,12 @@ describe('pageInfoScript', () => {
     // One evaluate call, and no gate/pause/handoff vocabulary that would imply blocking.
     expect(script.match(/page\.evaluate\(/g)).toHaveLength(1)
     expect(script).not.toMatch(/pause|handoff|abort|block/i)
+  })
+
+  it('names the promotion hint without ever taking the step', () => {
+    expect(script).toContain("canPromote: __needsHuman ? 'headed' : null")
+    // No promotion machinery in the page script: the hint is inert data.
+    expect(script).not.toMatch(/promoteExplicitly|maybeUpgradeToHeaded|openAgentWindow/)
   })
 
   it('emits the sentinel before the JSON so the host can parse it', () => {

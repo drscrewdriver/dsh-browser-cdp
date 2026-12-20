@@ -1,6 +1,6 @@
 # @bdd-source: src/worker/page-info.ts
 # @bdd-anchor: pageInfoScript
-# @bdd-hash: 91bb8ad08f75
+# @bdd-hash: 95c8b3d89d24
 
 Feature: worker/page-info
   作为本仓维护者

@@ -22,5 +22,8 @@ export function pageInfoScript(prefix: string, sentinel: string, probe: string):
     // The consequence, next to the evidence: a wall means a PERSON has to act before the page moves on.
     // A report only -- the call succeeds and the agent is not paused or gated by it.
     `const __needsHuman = !!(__hc && __hc.detected === true)\n` +
-    `console.log('${sentinel}' + JSON.stringify({ ok: true, page: pginfo, humanCheck: __hc, needsHuman: __needsHuman }))\n`
+    // The command, not the deed: `canPromote` names the argument that WOULD help, and nothing else.
+    // The tool never promotes by itself (T13) -- a report that acted would take the next step away from
+    // the agent, which is the one thing `needsHuman` exists not to do.
+    `console.log('${sentinel}' + JSON.stringify({ ok: true, page: pginfo, humanCheck: __hc, needsHuman: __needsHuman, canPromote: __needsHuman ? 'headed' : null }))\n`
 }

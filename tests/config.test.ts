@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { resolveConfig, judgeSettingsOf, tokenizeArgs, filterArgs, normalizeProbeState, EGO_CLI_BLOCKED, CHROME_BLOCKED, defaultLocalHeadless } from "../src/config.ts";
+import { formsOfLink } from "../src/cdp/window-form.ts";
+import { coerceLink } from "../src/cdp-targets.ts";
 
 describe("localLaunchPolicy (issue #14)", () => {
   it("defaults to on-demand so DSH boots without a browser window", () => {
@@ -478,3 +480,28 @@ describe("moli backend — row round-trip + probe engine", () => {
     expect(resolveConfig({ moliLayout: "bogus" } as never).moliLayout).toBe("mock")
   })
 })
+describe('link window forms (P1-A)', () => {
+  it('a legacy row without windows still validates and derives from kind', () => {
+    const out = resolveConfig({ links: [{ kind: 'cdp', id: 'old', label: '', endpoint: 'http://old:9222', enabled: true, note: '' }] } as never)
+    expect(out.links).toHaveLength(1)
+    expect(out.links[0]!.windows).toBeUndefined()
+    expect(formsOfLink(out.links[0]!)).toEqual(['headed', 'headless'])
+  })
+
+  it('an explicit override survives the resolve round-trip', () => {
+    const out = resolveConfig({ links: [{ kind: 'cdp', id: 'p', label: '', endpoint: 'http://p:9222', enabled: true, note: '', windows: ['headless', 'headless-shell'] }] } as never)
+    expect(out.links[0]!.windows).toEqual(['headless', 'headless-shell'])
+    expect(formsOfLink(out.links[0]!)).toEqual(['headless', 'headless-shell'])
+  })
+
+  it('coerceLink drops bogus entries instead of up-casting them', () => {
+    const row = coerceLink({ kind: 'cdp', id: 'x', endpoint: 'http://x:1', windows: ['headed', 'bogus', 'headed'] })
+    expect(row!.windows).toEqual(['headed'])
+  })
+
+  it('writes no windows key for rows that never had one', () => {
+    const row = coerceLink({ kind: 'ego-cli', id: 'c', cliPath: '' })
+    expect(Object.prototype.hasOwnProperty.call(row!, 'windows')).toBe(false)
+  })
+})
+

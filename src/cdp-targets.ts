@@ -24,6 +24,7 @@
 
 import type { BrowserLink, BrowserLinkKind, CdpLink, CdpMode, EgoCliLink, LightpandaLink, LinkBase, MoliLink, ObscuraLink } from './types.ts'
 import { discoverWebSocketUrl, normalizeEndpoint, type CdpErrorCode } from './cdp/endpoint.ts'
+import { coerceWindowForms } from './cdp/window-form.ts'
 import { engineOf, type EngineId } from './cdp/capabilities.ts'
 import { launchLocalBrowser, localBrowserInfo } from './cdp/launcher.ts'
 import type { CliLinkIo } from './cdp/cli-link.ts'
@@ -135,6 +136,10 @@ export function coerceLink(raw: unknown): BrowserLink | null {
     enabled: rec.enabled === undefined ? true : Boolean(rec.enabled),
     note: typeof rec.note === 'string' ? rec.note : '',
     ...probe,
+    // Window-form override (P1-A). Written only when the row actually names
+    // forms: an empty array is the same claim as an absent field ("derive from
+    // kind"), so legacy rows keep their exact shape on a round-trip.
+    ...(coerceWindowForms(rec.windows).length > 0 ? { windows: coerceWindowForms(rec.windows) } : {}),
   }
   const label = typeof rec.label === 'string' ? rec.label.trim() : ''
 

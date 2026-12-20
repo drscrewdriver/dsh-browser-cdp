@@ -8,6 +8,11 @@
  * hand-written `lib/index.d.ts`.
  */
 
+// Type-only, and only for the window-form dimension (P1-A). The cycle is erased
+// at runtime: `window-form.ts` imports `BrowserLinkKind` type-only too, so
+// neither module gains a load-time edge (matters for the client bundle).
+import type { WindowForm } from './cdp/window-form.ts'
+
 /** Result payload emitted by every bcdp_* tool (parsed from the sentinel line). */
 export interface EgoResult {
   ok: boolean
@@ -149,6 +154,15 @@ export interface LinkBase {
   probeAt?: number
   /** Engine recognized from the last successful probe (`/json/version` `Browser` field). Absent on pre-Lightpanda rows → read as `'unknown'`. `'tabbit'` is set explicitly for tabbit-cli links (not detected from Browser string). */
   probeEngine?: 'chrome' | 'lightpanda' | 'tabbit' | 'obscura' | 'moli' | 'unknown'
+  /**
+   * Explicit window forms this row can serve (P1-A). Absent on every pre-1.34
+   * row and on every row that accepts its kind's default: an empty/absent value
+   * means "derive from kind" (`formsOfLink`), NEVER "supports nothing".
+   *
+   * Only needed to PIN a row away from its kind default (a CDP endpoint that
+   * must never be offered as a headed reservation, say).
+   */
+  windows?: readonly WindowForm[]
 }
 
 /** `kind: 'cdp'` — exactly what R1 shipped. */

@@ -6523,7 +6523,8 @@ const FULL = {
 	imageFormat: "jpeg",
 	loadEvent: true,
 	downloadEvents: true,
-	browserClose: true
+	browserClose: true,
+	hasWindow: true
 };
 /**
 * The capability projection per engine. `chrome` / `unknown` → full
@@ -6536,10 +6537,15 @@ const FULL = {
 * layout mode (P0 measurements, findings §4). `mock` (the serve default) has
 * no renderer layout at all, so screenshot / screencast / coordinate input
 * answer `-32000`; `lazy` and `realtime` do real layout and all three work.
-* The optional `moliLayout` defaults to `'mock'` — the conservative side, and
+* The optional `moliLayout` defaults to `'mock'` - the conservative side, and
 * the mode a serve with no layout flag actually runs in.
+*
+* The optional `form` axis narrows `hasWindow` ONLY (P1-C / T9): a caller that
+* asked for a windowless form must never be told a window exists. Every other
+* capability is form-independent - the same engine keeps the same surface.
 */
-function capabilitiesFor(engine, moliLayout = "mock") {
+function capabilitiesFor(engine, moliLayout = "mock", form) {
+	const windowless = form === "headless" || form === "headless-shell";
 	if (engine === "lightpanda") return {
 		engine: "lightpanda",
 		screencast: false,
@@ -6548,7 +6554,8 @@ function capabilitiesFor(engine, moliLayout = "mock") {
 		imageFormat: "png",
 		loadEvent: false,
 		downloadEvents: false,
-		browserClose: false
+		browserClose: false,
+		hasWindow: false
 	};
 	if (engine === "tabbit") return {
 		engine: "tabbit",
@@ -6558,7 +6565,8 @@ function capabilitiesFor(engine, moliLayout = "mock") {
 		imageFormat: "jpeg",
 		loadEvent: true,
 		downloadEvents: false,
-		browserClose: false
+		browserClose: false,
+		hasWindow: !windowless
 	};
 	if (engine === "moli") return {
 		engine: "moli",
@@ -6568,11 +6576,18 @@ function capabilitiesFor(engine, moliLayout = "mock") {
 		imageFormat: "jpeg",
 		loadEvent: true,
 		downloadEvents: true,
-		browserClose: false
+		browserClose: false,
+		hasWindow: false
+	};
+	if (engine === "obscura") return {
+		...FULL,
+		engine,
+		hasWindow: false
 	};
 	return {
 		...FULL,
-		engine
+		engine,
+		hasWindow: !windowless
 	};
 }
 /**
@@ -6587,12 +6602,12 @@ const BCDP_CDP_ENGINE = "BCDP_CDP_ENGINE";
 * unrecognized means FULL capabilities — an unknown engine must never
 * conservatively break a Chrome endpoint.
 */
-function capabilitiesFromEnvValue(value) {
+function capabilitiesFromEnvValue(value, form) {
 	const v = (value ?? "").trim();
-	if (v === "lightpanda") return capabilitiesFor("lightpanda");
-	if (v === "tabbit") return capabilitiesFor("tabbit");
-	if (v === "moli") return capabilitiesFor("moli");
-	return capabilitiesFor("unknown");
+	if (v === "lightpanda") return capabilitiesFor("lightpanda", "mock", form);
+	if (v === "tabbit") return capabilitiesFor("tabbit", "mock", form);
+	if (v === "moli") return capabilitiesFor("moli", "mock", form);
+	return capabilitiesFor("unknown", "mock", form);
 }
 
 //#endregion

@@ -1,3 +1,12 @@
+## 1.34.1 (2026-12-21)
+
+**补号重发：v1.34.0 的 tag 门禁被判红（Linux 无显示环境下若干测试依赖真实 platform/env），npm 未发布、latest 未受影响。** 本版把那些跨平台断言钉到显式 `platform`/`env`（或按既有的 display-less 规则跳过），并随当前 main 的 S4 修复一并发布；通道仍为 `next`（不设 Latest 徽标、跳过 dsh-* 线标签），`latest` 维持 1.33.5。
+
+### 修复
+- T7/T10/T11/T12 的测试显式注入 `platform`/`env`：无 DISPLAY 的 CI 不再把「桌面契约」读成 no display，也不再静默跳过。
+- BDD 影子镜像随版本号重新派生（`@bdd-hash` 与源码一致）。
+
+**English:** Retry release after v1.34.0's tag was rejected by the gate (platform-dependent tests on a display-less Linux runner). The tests now inject an explicit platform/env (or skip per the existing display-less rule); the release channel is still `next` (no Latest badge, `dsh-*` line tags skipped), `latest` stays at 1.33.5.
 ## 1.34.0 (2026-12-21)
 
 **窗口形态模型与双储备：每条通道链路按 headed / headless / headless-shell 三形态解析路由，激活预留拆成 headed / headless 两键，面板双下拉。** 本版首次以 `next` 通道发布（不设 Latest 徽标、跳过 dsh-* 线标签），`latest` 维持在 1.33.5，冒烟通过后由人工晋级。

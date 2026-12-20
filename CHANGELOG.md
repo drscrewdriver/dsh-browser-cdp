@@ -1,3 +1,15 @@
+## 1.33.5-rc.2 (2026-12-20)
+
+**RC 2/23 — darwin 跳过 --force-device-scale-factor=1。**
+
+### 本轮细分
+- 第 2 个 rc：darwin 跳过 --force-device-scale-factor=1。承接 1.33.4 已封顶的四条修复（#143/#125/#110/#108），本次只做发版节奏上的极致细分，不改动 1.33.4 的代码，也不触碰线上 latest 与 dsh-* 线标签。
+
+### 兼容性
+rc 通道预发布，不影响 latest / dsh-* 线标签 / Latest 徽标；正式版 1.33.5 最后封顶。
+
+**English:** RC 2/23 — darwin 跳过 --force-device-scale-factor=1. Published to the rc dist-tag; latest and dsh-* line tags are untouched.
+
 ## 1.33.5-rc.1 (2026-12-20)
 
 **RC 1/23 — DPR 工厂骨架：launchFlagsForPlatform 抽出。**

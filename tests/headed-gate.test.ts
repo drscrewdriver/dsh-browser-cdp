@@ -30,11 +30,13 @@ afterEach(() => { resetHeadlessRuntimeOverride(); });
 describe("maybeUpgradeToHeaded: the captcha reason (T11)", () => {
   it("promotes once on auto + headless, then the state makes it a no-op", async () => {
     const { calls, open } = counter();
-    const out = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open);
+    // Explicit desktop platform/env: "no DISPLAY" is real on a display-less CI
+    // runner, and the ambient values must not decide this contract.
+    const out = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open, "win32", {});
     expect(out.promoted).toBe(true);
     expect(calls.length).toBe(1);
-    expect(effectiveLocalHeadless(makeCfg())).toBe(false);
-    const again = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open);
+    expect(effectiveLocalHeadless(makeCfg(), "win32", {})).toBe(false);
+    const again = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open, "win32", {});
     expect(again.promoted).toBe(false);
     expect(again.skipped).toBe("already headed");
     expect(calls.length).toBe(1);
@@ -42,7 +44,7 @@ describe("maybeUpgradeToHeaded: the captcha reason (T11)", () => {
 
   it("never overrides a pinned headlessMode", async () => {
     const { calls, open } = counter();
-    const out = await maybeUpgradeToHeaded(ctx, makeCfg({ headlessMode: "headless" }), "captcha", open);
+    const out = await maybeUpgradeToHeaded(ctx, makeCfg({ headlessMode: "headless" }), "captcha", open, "win32", {});
     expect(out.promoted).toBe(false);
     expect(out.skipped).toBe("headlessMode is headless");
     expect(calls.length).toBe(0);
@@ -50,17 +52,17 @@ describe("maybeUpgradeToHeaded: the captcha reason (T11)", () => {
 
   it("respects autoHeadedOnHuman=false and an already-headed instance", async () => {
     const off = counter();
-    expect((await maybeUpgradeToHeaded(ctx, makeCfg({ autoHeadedOnHuman: false }), "captcha", off.open)).skipped).toBe("autoHeadedOnHuman is off");
+    expect((await maybeUpgradeToHeaded(ctx, makeCfg({ autoHeadedOnHuman: false }), "captcha", off.open, "win32", {})).skipped).toBe("autoHeadedOnHuman is off");
     expect(off.calls.length).toBe(0);
     const headed = counter();
-    expect((await maybeUpgradeToHeaded(ctx, makeCfg({ localHeadless: false }), "captcha", headed.open)).skipped).toBe("already headed");
-    expect(shouldPromoteOnHumanStep(makeCfg({ localHeadless: false }))).toBe(false);
+    expect((await maybeUpgradeToHeaded(ctx, makeCfg({ localHeadless: false }), "captcha", headed.open, "win32", {})).skipped).toBe("already headed");
+    expect(shouldPromoteOnHumanStep(makeCfg({ localHeadless: false }), "win32", {})).toBe(false);
     expect(headed.calls.length).toBe(0);
   });
 
   it("a failed open reports an error instead of throwing", async () => {
     const { open } = counter({ ok: false, error: "no display" });
-    const out = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open);
+    const out = await maybeUpgradeToHeaded(ctx, makeCfg(), "captcha", open, "win32", {});
     expect(out.promoted).toBe(false);
     expect(out.error).toBe("no display");
   });

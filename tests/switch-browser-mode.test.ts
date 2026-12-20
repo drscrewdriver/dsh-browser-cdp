@@ -272,7 +272,9 @@ describe("switchBrowserMode: three-value form (T10)", () => {
     expect(windowFormOf(makeCfg({ localHeadless: false }))).toBe("headless-shell");
   });
 
-  it("headless → headless-shell is a binary change, never an \"already\" no-op", async () => {
+  // Desktop-only: on a display-less host effectiveLocalHeadless() is always
+  // true, so the "start headed, switch to headless" premise cannot exist.
+  it.skipIf(!HAS_DISPLAY)("headless → headless-shell is a binary change, never an \"already\" no-op", async () => {
     const { ctx } = makeHost();
     const first = await switchBrowserMode(ctx, makeCfg({ localHeadless: false }), { headed: false });
     expect(first.hint).toBeUndefined();
@@ -293,4 +295,3 @@ describe("switchBrowserMode: three-value form (T10)", () => {
     expect(src).toContain("return { op: 'window', ...switched }");
   });
 });
-

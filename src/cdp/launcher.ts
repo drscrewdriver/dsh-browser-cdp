@@ -957,11 +957,16 @@ export async function launchLocalBrowser(
     // launch needs a browser that can draw a window. A machine without the
     // kernel installed falls back to the chain unchanged.
     const wantsShell = options.headlessShell === true && options.localHeadless === true
+    // Discovery reads the injected env, not the ambient process.env: the
+    // launcher is platform-parametrised (a caller may launch "a win32 layout"
+    // from any host), and a test that holds a fake LOCALAPPDATA must be able
+    // to say so without touching the real one.
+    const env = ioImpl.env?.() ?? process.env
     bin = options.chromePath !== undefined && options.chromePath !== ''
-      ? discoverChromeBinary(options.chromePath, platform, ioImpl.exists)
+      ? discoverChromeBinary(options.chromePath, platform, ioImpl.exists, env)
       : wantsShell
-        ? (discoverHeadlessShellBinary(platform, ioImpl.exists) || discoverChromeBinary('', platform, ioImpl.exists))
-        : discoverChromeBinary('', platform, ioImpl.exists)
+        ? (discoverHeadlessShellBinary(platform, ioImpl.exists, env) || discoverChromeBinary('', platform, ioImpl.exists, env))
+        : discoverChromeBinary('', platform, ioImpl.exists, env)
     if (bin === '') {
       return { ok: false, code: 'chrome-not-found', message: 'No Chrome/Chromium/Edge binary found. Set chromePath in the settings panel.' }
     }

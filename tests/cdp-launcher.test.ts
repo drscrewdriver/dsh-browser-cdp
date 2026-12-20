@@ -187,12 +187,16 @@ describe('launcher lifecycle', () => {
     // not just the argv flags. LOCALAPPDATA\chrome-headless-shell is the
     // kernel's fixed Windows home, so the fake filesystem can hold both
     // binaries while only the kernel is offered.
-    const local = process.env.LOCALAPPDATA ?? 'C:/fake/localappdata'
+    // Fixed, injected localappdata: discovery must read the SAME env the fake
+    // filesystem was built from, on every host OS (a linux CI runner has no
+    // LOCALAPPDATA at all).
+    const local = 'C:/fake/localappdata'
     const shell = local + '\\chrome-headless-shell\\chrome-headless-shell.exe'
     const state: Record<string, string> = {}
     const spawned: { bin: string, args: readonly string[] }[] = []
     const io = {
       exists: (p: string) => p === shell,
+      env: () => ({ LOCALAPPDATA: local }),
       readFile: (p: string) => state[p]!,
       writeFile: (p: string, d: string) => { state[p] = d },
       removeFile: (p: string) => { delete state[p] },

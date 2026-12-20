@@ -44,6 +44,8 @@ import { CLIENT_BUILD } from './build'
 import { SPACE_META_EN, SPACE_META_ZH } from './locales'
 // 连接目标分节的形态/激活词条（T6）：同样住字典文件，不进 index.ts 的硬编码基线。
 import { LINK_FORM_EN, LINK_FORM_ZH } from './link-form-locale'
+import { FIT_EN, FIT_ZH } from './fit-locale'
+import { fitClick, MIN_FIT_WIDTH, type FitApplied } from './fit'
 import { activationChoices, formsOfRow, patchFor, readActivation, withReservation, withRow } from './link-form-view'
 import { createSpacesCoalescer, formatPageCount, formatSpaceMeta, joinMeta, truncateLastActive } from './space-meta'
 import { handoffBarModel, handoffButtonHint } from './handoff-bar'
@@ -433,6 +435,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		Object.assign(watchZh, SPACE_META_ZH)
 		Object.assign(watchEn, LINK_FORM_EN)
 		Object.assign(watchZh, LINK_FORM_ZH)
+		Object.assign(watchEn, FIT_EN)
+		Object.assign(watchZh, FIT_ZH)
 		/**
 		 * 动作药丸取词：host 送来的 {zh,en} 对，按当前界面语言挑一个。
 		 * 不塞进 watchEn/watchZh 是因为这些词**由 host 侧单一真源产生**
@@ -3261,6 +3265,49 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						runPanelAction(maximizeBtn, panelWindowSize({ maximize: true }), () => refresh())
 					})
 					badge.appendChild(maximizeBtn)
+					// 纵向填充（T22 / P2-A）：铺满面板高度并保持当前视口比例。计算是纯函数
+					// （`src/client/fit.ts`），尺寸仍走既有 `window-size` 通道 —— 不新增路由。
+					// 填充后按钮保持 on；面板重排或比例换掉时 `fitClick` 判过期，点一下即释放。
+					const ICON_FIT = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M6.5 7.5L12 3l5.5 4.5"/><path d="M6.5 16.5L12 21l5.5-4.5"/></svg>`
+					const fitBtn = document.createElement('button')
+					fitBtn.type = 'button'
+					fitBtn.id = 'dsh-ego-fitbtn'
+					fitBtn.className = 'dsh-ego-back'
+					fitBtn.title = wt('fitHint')
+					fitBtn.innerHTML = `${ICON_FIT}<span style="margin-left:4px">${wt('fitLabel')}</span>`
+					let fitApplied: FitApplied | null = null
+					let fitPrev: { width: number; height: number } | null = null
+					const viewportDims = () => {
+						const w = Number(current && (current as any).vw)
+						const h = Number(current && (current as any).vh)
+						return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { width: Math.round(w), height: Math.round(h) } : null
+					}
+					const viewportRatio = () => {
+						const dims = viewportDims()
+						if (dims) return dims.width / dims.height
+						const rect = view.getBoundingClientRect()
+						return rect.width > 0 && rect.height > 0 ? rect.width / rect.height : 0
+					}
+					fitBtn.addEventListener('click', () => {
+						const rect = view.getBoundingClientRect()
+						const ratio = viewportRatio()
+						const verdict = fitClick({ applied: fitApplied, panelW: rect.width, panelH: rect.height, ratio: ratio })
+						if (verdict.action === 'blocked') { liveNotice(wt('fitTooNarrow')); return }
+						if (verdict.action === 'release') {
+							const back = fitPrev
+							fitApplied = null
+							fitPrev = null
+							fitBtn.classList.remove('on')
+							if (!back) { refresh(); return }
+							runPanelAction(fitBtn, panelWindowSize({ width: back.width, height: back.height }), () => refresh())
+							return
+						}
+						fitPrev = viewportDims()
+						fitApplied = { panelW: rect.width, ratio: ratio }
+						fitBtn.classList.add('on')
+						runPanelAction(fitBtn, panelWindowSize({ width: verdict.target.width, height: verdict.target.height }), () => refresh())
+					})
+					badge.appendChild(fitBtn)
 					const presetBtn = document.createElement('button')
 					presetBtn.type = 'button'
 					presetBtn.className = 'dsh-ego-back'

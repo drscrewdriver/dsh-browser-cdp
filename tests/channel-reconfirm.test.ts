@@ -78,7 +78,7 @@ describe("decideCdpAttach re-confirms the channel after links events", () => {
     });
     const { effective } = effectiveChannel(cfgOf(links(false), "cli"));
     expect(effective?.link.id).toBe("a");
-    expect(effective?.reason).toBe("priority-fallback");
+    expect(effective?.reason).toBe("form-fallback");
     expect(decideCdpAttach(cfgOf(links(false), "cli")).kind).toBe("inject");
   });
 

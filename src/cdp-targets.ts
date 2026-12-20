@@ -24,7 +24,7 @@
 
 import type { BrowserLink, BrowserLinkKind, CdpLink, CdpMode, EgoCliLink, LightpandaLink, LinkBase, MoliLink, ObscuraLink } from './types.ts'
 import { discoverWebSocketUrl, normalizeEndpoint, type CdpErrorCode } from './cdp/endpoint.ts'
-import { coerceWindowForms } from './cdp/window-form.ts'
+import { coerceWindowForms, supportsForm, type FormDerivation, type WindowForm } from './cdp/window-form.ts'
 import { engineOf, type EngineId } from './cdp/capabilities.ts'
 import { launchLocalBrowser, localBrowserInfo } from './cdp/launcher.ts'
 import type { CliLinkIo } from './cdp/cli-link.ts'
@@ -332,38 +332,166 @@ export function activeLink(links: readonly BrowserLink[], activeTargetId: string
 /** @deprecated R7 alias of `activeLink`. */
 export const activeTarget = activeLink
 
+/**
+ * What a config carries about activation (P1-B): two per-form reservations plus
+ * the legacy single-id alias. `resolveConfig` already projected the alias onto
+ * both slots, so `activationFor` only has to pick the slot and stay usable on
+ * a bare `{ activeTargetId }` built by a test or an old caller.
+ */
+export interface LinkActivation {
+  readonly activeTargetIdHeaded?: string
+  readonly activeTargetIdHeadless?: string
+  readonly activeTargetId?: string
+  readonly activationSource?: 'split' | 'legacy'
+}
+
+/** A row that was considered and left out, with the one fact that decided it. */
+export interface ExcludedLink {
+  id: string
+  why: 'form' | 'disabled'
+}
+
 export interface EffectiveLink {
   link: BrowserLink
   /**
-   * Why this link owns routing. `priority-fallback` is surfaced by the owner
-   * log and the doctor so a takeover is visible, never silent.
+   * Why this link owns routing. `activated` = this form's reservation names
+   * it; `form-fallback` = nothing usable was activated for this form so the
+   * first enabled candidate in sequence order serves it. A cross-form takeover
+   * is NOT a reason — it can never happen (see `linkResolution`).
    */
-  reason: 'activated' | 'priority-fallback'
-  /** The activated entry the fallback stepped over (disabled or removed). */
+  reason: 'activated' | 'form-fallback'
+  /** The form the caller asked for; always a form this link serves. */
+  form: WindowForm
+  /** Every skipped row, in sequence order — the audit surface of T5. */
+  excluded: ExcludedLink[]
+  /** The activated entry the fallback stepped over (disabled / wrong form). */
   demotedId?: string
 }
 
+/** Why a resolution produced (or did not produce) an owner. */
+export type LinkResolutionReason = 'activated' | 'form-fallback' | 'no-link-for-form' | 'nothing-activated'
+
+export interface LinkResolution {
+  effective: EffectiveLink | null
+  reason: LinkResolutionReason
+  form: WindowForm
+  excluded: ExcludedLink[]
+}
+
 /**
- * The link that owns routing RIGHT NOW — re-derived on every links event
- * (enable/activation toggle, reorder, add, remove).
- *
- * Activation wins while it is usable. The moment an event leaves
- * `activeTargetId` pointing at a disabled or missing entry, the FIRST enabled
- * link in sequence order takes over — the sequence order IS the priority
- * order. An EMPTY activation stays "nothing activated" (explicit off) instead
- * of silently adopting a link the user never activated.
+ * A bare string is the pre-1.34 single-id form; it is treated as the legacy
+ * alias so an old caller (or a test fixture) keeps resolving the same way.
  */
-export function resolveEffectiveLink(links: readonly BrowserLink[], activeTargetId: string): EffectiveLink | null {
-  if (activeTargetId === '') return null
-  // Same defensive rule as findLink: no link list means no routing decision to
-  // make. This runs on every tool call and on the frame poller now, so a partial
-  // config must not throw out of the tool path.
-  if (!Array.isArray(links) || links.length === 0) return null
-  const activated = findLink(links, activeTargetId)
-  if (activated && activated.enabled) return { link: activated, reason: 'activated' }
-  const fallback = links.find((link) => link.enabled)
-  if (!fallback) return null
-  return { link: fallback, reason: 'priority-fallback', demotedId: activeTargetId }
+function normalizeActivation(activation: LinkActivation | string): LinkActivation {
+  return typeof activation === 'string' ? { activeTargetId: activation } : activation
+}
+
+/** The reservation id that answers for `form` (legacy alias when unset). */
+export function activationFor(activation: LinkActivation | string, form: WindowForm): string {
+  const act = normalizeActivation(activation)
+  const slot = form === 'headed'
+    ? act.activeTargetIdHeaded ?? ''
+    : act.activeTargetIdHeadless ?? ''
+  return slot !== '' ? slot : act.activeTargetId ?? ''
+}
+
+/**
+ * The full routing decision, with its audit trail (T5 / spec P1-B).
+ *
+ * Order: ① keep only rows that can serve `form` (everything else lands in
+ * `excluded` with `why:'form'`; disabled rows as `why:'disabled'`) → ② the
+ * form's activated id wins when it is still a candidate → ③ the first enabled
+ * candidate serves the form as a `form-fallback` → ④ no candidate at all is
+ * `no-link-for-form` + `null`.
+ *
+ * HARD CONTRACT: step ③ never crosses forms. An empty headed reservation with
+ * only windowless engines present reports no-link-for-form; handing an obscura
+ * link to a headed request would be a false success at exactly the moment a
+ * human is needed.
+ */
+export function linkResolution(
+  links: readonly BrowserLink[],
+  activation: LinkActivation | string,
+  form: WindowForm,
+  derivation?: FormDerivation,
+): LinkResolution {
+  // Same defensive rule as findLink: this runs on every tool call and on the
+  // frame poller, so a partial config must degrade, never throw.
+  const list: readonly BrowserLink[] = Array.isArray(links) ? links : []
+  const excluded: ExcludedLink[] = []
+  const candidates: BrowserLink[] = []
+  for (const link of list) {
+    if (!supportsForm(link, form, derivation)) {
+      excluded.push({ id: link.id, why: 'form' })
+      continue
+    }
+    if (!link.enabled) {
+      excluded.push({ id: link.id, why: 'disabled' })
+      continue
+    }
+    candidates.push(link)
+  }
+  if (candidates.length === 0) return { effective: null, reason: 'no-link-for-form', form, excluded }
+  const activatedId = activationFor(activation, form)
+  // Explicit off: nothing activated for this form means nothing is driven.
+  // Falling back here would adopt a link the user never activated, which is
+  // how a "deactivated" surface springs back to life.
+  if (activatedId === '') return { effective: null, reason: 'nothing-activated', form, excluded }
+  const activated = activatedId === '' ? null : candidates.find((link) => link.id === activatedId) ?? null
+  if (activated) {
+    const effective: EffectiveLink = { link: activated, reason: 'activated', form, excluded }
+    return { effective, reason: 'activated', form, excluded }
+  }
+  const first = candidates[0]!
+  const demoted = activatedId !== '' && activatedId !== first.id ? activatedId : undefined
+  const effective: EffectiveLink = { link: first, reason: 'form-fallback', form, excluded, ...(demoted ? { demotedId: demoted } : {}) }
+  return { effective, reason: 'form-fallback', form, excluded }
+}
+
+/**
+ * The link that owns routing RIGHT NOW, for one window form. Thin wrapper over
+ * `linkResolution` for the ~30 call sites that only need the owner; the audit
+ * trail stays available from the detailed entry point.
+ */
+export function resolveEffectiveLink(
+  links: readonly BrowserLink[],
+  activation: LinkActivation | string,
+  form: WindowForm = 'headed',
+  derivation?: FormDerivation,
+): EffectiveLink | null {
+  return linkResolution(links, activation, form, derivation).effective
+}
+
+/**
+ * The form a request runs in, from resolved config. `headlessMode` is the
+ * three-state setting; a P1-C `headlessShell` opt-in narrows the headless
+ * column to the windowless kernel (wired in T7).
+ */
+export function currentWindowForm(cfg: { headlessMode?: string; headlessShell?: boolean }): WindowForm {
+  // 'auto' (and an unset mode) owns the HEADED reservation: the whole point of
+  // auto is that a human may be needed at any moment, so the column that can
+  // produce a window has to answer. A config that only carries windowless
+  // engines therefore gets no owner in auto - the doctor's no-link-for-form +
+  // excluded audit says exactly that, instead of a silent windowless run.
+  if (cfg.headlessMode === 'headless') return cfg.headlessShell === true ? 'headless-shell' : 'headless'
+  return 'headed'
+}
+
+/**
+ * Resolution for a resolved config: the form from `currentWindowForm`, plus
+ * auto's second pass. `auto` means "prefer a window, fall back to a protocol
+ * engine when nothing can open one" — that fallback is a SECOND explicit pass
+ * over the headless column, not a cross-form step inside one resolution, so the
+ * excluded audit of each pass stays truthful.
+ */
+export function resolveEffectiveLinkForConfig(
+  links: readonly BrowserLink[],
+  cfg: { headlessMode?: string; headlessShell?: boolean } & LinkActivation,
+  derivation?: FormDerivation,
+): EffectiveLink | null {
+  const first = linkResolution(links, cfg, currentWindowForm(cfg), derivation)
+  if (first.effective || cfg.headlessMode !== 'auto') return first.effective
+  return linkResolution(links, cfg, 'headless', derivation).effective
 }
 
 /**
@@ -986,7 +1114,7 @@ export async function refreshAttach(input: RefreshInput): Promise<AttachState> {
     }
     return cache.patch(suggested)
   }
-  const effective = resolveEffectiveLink(input.targets, input.activeTargetId)
+  const effective = resolveEffectiveLink(input.targets, { activeTargetId: input.activeTargetId })
   const target = effective?.link ?? null
   if (!target) {
     // T2.18 vs R7 — with the remote switch off AND nothing activated, saying

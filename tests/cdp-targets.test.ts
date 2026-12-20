@@ -18,6 +18,9 @@ import {
   runtimeOfLink,
   createAttachCache,
   resolveEffectiveLink,
+  linkResolution,
+  currentWindowForm,
+  resolveEffectiveLinkForConfig,
   attachMatchesLink,
 } from "../src/cdp-targets.ts";
 import type { BrowserLink, CdpLink, EgoCliLink } from "../src/types.ts";
@@ -638,7 +641,7 @@ describe("resolveEffectiveLink", () => {
   it("a disabled activation falls back to the FIRST enabled link in order", () => {
     const out = resolveEffectiveLink([cliLink({ enabled: false }), cdp("a", "http://a:1"), cdp("b", "http://b:2")], "cli");
     expect(out?.link.id).toBe("a");
-    expect(out?.reason).toBe("priority-fallback");
+    expect(out?.reason).toBe("form-fallback");
     expect(out?.demotedId).toBe("cli");
   });
 
@@ -646,7 +649,7 @@ describe("resolveEffectiveLink", () => {
     const reordered = [cdp("b", "http://b:2"), cdp("a", "http://a:1")];
     const out = resolveEffectiveLink(reordered, "gone");
     expect(out?.link.id).toBe("b");
-    expect(out?.reason).toBe("priority-fallback");
+    expect(out?.reason).toBe("form-fallback");
   });
 
   it("a deleted activation falls back; an empty activation does NOT adopt a link", () => {
@@ -943,3 +946,72 @@ describe("refreshAttach — local failure hints without re-routing (issue #22 M-
     expect(out.message).toContain("exited before opening the debugging port")
   })
 })
+describe("window-form resolution (T5 / spec P1-B)", () => {
+  const lpRow = (id: string, enabled = true): BrowserLink => ({ kind: "lightpanda", id, label: id, servePath: "", enabled, note: "" } as BrowserLink);
+  const shellRow = (id: string): BrowserLink => ({ kind: "cdp", id, label: id, endpoint: "http://s:1", enabled: true, note: "", windows: ["headless-shell"] } as BrowserLink);
+
+  it("a headed reservation only ever yields a headed-capable link", () => {
+    const links = [lpRow("lp"), cdp("desk", "http://d:1")];
+    const out = resolveEffectiveLink(links, { activeTargetIdHeaded: "desk", activeTargetIdHeadless: "lp" }, "headed");
+    expect(out?.link.id).toBe("desk");
+    expect(out?.reason).toBe("activated");
+    expect(out?.form).toBe("headed");
+  });
+
+  it("a headless reservation only ever yields a headless-capable link", () => {
+    const links = [lpRow("lp"), cdp("desk", "http://d:1")];
+    const out = resolveEffectiveLink(links, { activeTargetIdHeaded: "desk", activeTargetIdHeadless: "lp" }, "headless");
+    expect(out?.link.id).toBe("lp");
+    expect(out?.form).toBe("headless");
+  });
+
+  it("NO cross-form fallback: an empty headed column reports no-link-for-form", () => {
+    const links = [lpRow("lp"), shellRow("shell")];
+    const r = linkResolution(links, { activeTargetIdHeaded: "lp" }, "headed");
+    // 'lp' is activated for headed but cannot serve it; nothing else can either.
+    expect(r.effective).toBeNull();
+    expect(r.reason).toBe("no-link-for-form");
+    expect(r.excluded).toEqual([
+      { id: "lp", why: "form" },
+      { id: "shell", why: "form" },
+    ]);
+  });
+
+  it("a wrong-form activation falls back WITHIN the form, never across it", () => {
+    const links = [lpRow("lp"), cdp("desk", "http://d:1")];
+    const r = linkResolution(links, { activeTargetIdHeaded: "lp" }, "headed");
+    expect(r.effective?.link.id).toBe("desk");
+    expect(r.reason).toBe("form-fallback");
+    expect(r.effective?.demotedId).toBe("lp");
+    expect(r.excluded).toContainEqual({ id: "lp", why: "form" });
+  });
+
+  it("legacy single id projects onto both columns; empty activation stays off", () => {
+    const links = [cdp("desk", "http://d:1")];
+    expect(resolveEffectiveLink(links, "desk", "headed")?.link.id).toBe("desk");
+    expect(resolveEffectiveLink(links, "desk", "headless")?.link.id).toBe("desk");
+    expect(linkResolution(links, "", "headed").reason).toBe("nothing-activated");
+    expect(linkResolution(links, "", "headed").effective).toBeNull();
+  });
+
+  it("excluded carries a why for every skipped row (disabled and wrong form)", () => {
+    const links = [cliLink({ enabled: false }), lpRow("lp"), cdp("desk", "http://d:1")];
+    const r = linkResolution(links, { activeTargetIdHeaded: "cli" }, "headed");
+    expect(r.effective?.link.id).toBe("desk");
+    expect(r.excluded).toEqual([
+      { id: "cli", why: "disabled" },
+      { id: "lp", why: "form" },
+    ]);
+  });
+
+  it("currentWindowForm maps the three-state setting, and the shell opt-in narrows", () => {
+    expect(currentWindowForm({ headlessMode: "headed" })).toBe("headed");
+    expect(currentWindowForm({ headlessMode: "headless" })).toBe("headless");
+    // auto owns the HEADED column; its second pass is a separate explicit step.
+    expect(currentWindowForm({ headlessMode: "auto" })).toBe("headed");
+    const lpOnly: BrowserLink[] = [lpRow("lp")];
+    expect(resolveEffectiveLinkForConfig(lpOnly, { headlessMode: "auto", activeTargetId: "lp" })?.link.id).toBe("lp");
+    expect(resolveEffectiveLinkForConfig(lpOnly, { headlessMode: "headed", activeTargetId: "lp" })).toBeNull();
+    expect(currentWindowForm({ headlessMode: "headless", headlessShell: true })).toBe("headless-shell");
+  });
+});

@@ -84,6 +84,7 @@ import {
   refreshAttach,
   refreshLocalProbe,
   resolveEffectiveLink,
+  resolveEffectiveLinkForConfig,
   attachMatchesLink,
   sanitizeLinks,
   type AttachDecision,
@@ -1143,7 +1144,7 @@ export async function describeQuickSearchPool(
  * linkKind/cliPath/wsUrl into the new channel's spawn decisions.
  */
 export function effectiveChannel(cfg: Partial<ResolvedConfig>): { effective: EffectiveLink | null; attach: AttachState } {
-  const effective = resolveEffectiveLink(cfg.links ?? [], cfg.activeTargetId ?? '')
+  const effective = resolveEffectiveLinkForConfig(cfg.links ?? [], cfg)
   const live = defaultAttachCache.get()
   // `cdpMode=local` — the cache row belongs to the MANAGED LAUNCHER, not to any
   // link in the sequence: `refreshAttach` writes it with `targetId: ''` on
@@ -1579,7 +1580,7 @@ export async function switchBrowserMode(
   }
   // A channel that drives a browser we did not launch (ego-cli, tabbit, an
   // obscura serve) owns its own launch shape; there is nothing here to switch.
-  const link = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link
+  const link = resolveEffectiveLinkForConfig(cfg.links, cfg)?.link
   const runtime = runtimeOfLink(link)
   if (runtime?.channel.egoRuntime === false) {
     return {
@@ -2098,7 +2099,7 @@ export function buildEgoToolArgv(
 async function runEgoScript(subprocess: SubprocessService, script: string, exec: ExecLike, cfg: EgoRuntimeConfig, graceOverrideMs?: number): Promise<WarmupResult> {
   // HARD GUARD: if tabbit-cli is the active link, never spawn ego runtime.
   // This prevents Chrome launch via any code path (worker, probe, frame poller).
-  const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+  const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
   // Capability: a channel that does NOT drive the ego runtime must never cause
   // one to be spawned (its browser belongs to someone else).
   if (runtimeOfLink(eff?.link)?.channel.egoRuntime === false) {
@@ -3367,7 +3368,7 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
         // /api/bcdp/spaces; the LivePreviewController transitions on 0 —>0 and
         // calls betterSidebar.openTab(). Idempotent: the client's transition
         // guard means only the first call per session opens the Tab.
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), opts.name)
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), opts.name)
           pendingViewport = cfg
         // Handoff lease: while a PERSON holds the page, refuse here — in memory, before any launch or
         // page work — so the model is answered in microseconds instead of queueing behind a human who
@@ -3380,7 +3381,7 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
         // No link list = no routing decision, which is the default CDP path (drivable) -- so the
         // fallback is `cdp`, not "unknown". An EXPLICIT CLI/headless kind is what downgrades the lease
         // to advisory; silence must not silently disable enforcement.
-        const handoffKind = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.kind ?? 'cdp'
+        const handoffKind = resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.kind ?? 'cdp'
         const handoff = handoffGate(opts.name, panelLease, { enforce: handoffEnforced(handoffKind) })
         if (handoff !== null) return { ok: false, code: handoff.code, retry: handoff.retry, handoffActive: true, retryInMs: handoff.retryInMs, text: handoff.text }
         const handoffNote = handoffEnforced(handoffKind) ? null : handoffAdvisoryNote(opts.name, handoffKind)
@@ -3421,7 +3422,7 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
         // that implements `exec` owns its own protocol and must NEVER fall
         // through to the ego/Chrome path.
         {
-          const effLink = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+          const effLink = resolveEffectiveLinkForConfig(cfg.links, cfg)
           const ownerRuntime = runtimeOfLink(effLink?.link)
           if (ownerRuntime?.exec) {
             const tabName = _tabbitLastTaskName || `dsh-${sessionSpaceToken(callingSessionId(exec) ?? '')}`
@@ -3746,7 +3747,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     judgeConfigured: judgeConfigured({ jevKey: cfg.jevKey, layaKey: cfg.layaKey }),
     // kind 闸：链路类型是设置里的静态值（volatile），冷启动即可收窄；
     // 未知 kind 走 'cdp'（全开），宁可多给不可误封。
-    backendKind: backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind),
+    backendKind: backendKindOf(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link?.kind),
     sessionDepth,
   })
 
@@ -3967,7 +3968,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     if (typeof injectable === 'function') {
       const commandDeps: BcdpCommandDeps = {
         attach: () => effectiveChannel(cfg).attach,
-        link: () => resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link ?? null,
+        link: () => resolveEffectiveLinkForConfig(cfg.links, cfg)?.link ?? null,
         links: () => (cfg.links ?? []).map((entry) => ({
           id: entry.id,
           kind: (entry as { kind?: string }).kind ?? 'unknown',
@@ -4185,7 +4186,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         .slice(0, 40)
       const payload = {
         at: new Date(now).toISOString(),
-        link: (resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.kind ?? '') as string,
+        link: (resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.kind ?? '') as string,
         task: _tabbitLastTaskName,
         fakeWatcher,
         tabs: rows.tabs.length,
@@ -4209,7 +4210,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
     // Same discipline as the frame poller (no watchers → no work), and it keeps
     // "a refused tool call never touches the CLI" true.
     if (!watchersActive()) return
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     if (!eff || runtimeOfLink(eff.link)?.channel.tabbitInventory !== true) return
     const cli = resolveTabbitCli((eff.link as { cliPath?: string } | undefined)?.cliPath)
     if (!cli.found) return
@@ -4236,7 +4237,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
    *  - the frame is broadcast before that release, so the picture stays.
    */
   const captureTabbitTab = async (tabId: number): Promise<{ ok: boolean; url: string; title: string; bytes: number }> => {
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     if (!eff || runtimeOfLink(eff.link)?.channel.tabbitInventory !== true) {
       return { ok: false, url: '', title: '', bytes: 0 }
     }
@@ -4310,7 +4311,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
    *  - ego-cli / lightpanda: probe only, gated by `allowProbeColdStart`.
    */
   const syncOnRefresh = async (): Promise<Record<string, unknown>> => {
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     const kind = (eff?.link?.kind ?? '') as RefreshSyncKind
     const plan = planRefreshSync({
       kind,
@@ -4339,7 +4340,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
   //    is that gate now (opportunistic: a busy lane drops the tick).
   const tabbitTabTimer = setInterval(async () => {
     bumpTick('scheduled')
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     if (runtimeOfLink(eff?.link)?.channel.tabbitInventory !== true || !eff) return
     // Same budget discipline as the frame poller: an inventory nobody reads is
     // still a subprocess every 3 s. (It creates no receipt, but it costs a spawn
@@ -4462,7 +4463,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
     _tabbitGoodRowsAt = 0
   }
   const tabbitFrameTick = async (): Promise<void> => {
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     // Counted exits: a silent `return` here made "the tick never ran" look like
     // "the lane dropped it" for three debugging rounds.
     if (runtimeOfLink(eff?.link)?.channel.frames !== 'tabbit-poll' || !eff) { bumpFrame('not-tabbit'); return }
@@ -4628,7 +4629,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // else the first enabled link in sequence order. Every links event
         // (enable/activation toggle, reorder, add, remove) lands here through
         // bridge.onChange, and the owner change is logged — never silent.
-        const owner = resolveEffectiveLink(resolved.links, resolved.activeTargetId)
+        const owner = resolveEffectiveLinkForConfig(resolved.links, resolved)
         const ownerKey = owner ? `${owner.link.id}|${owner.reason}` : 'none'
         if (ownerKey !== lastOwnerKey) {
           lastOwnerKey = ownerKey
@@ -4702,7 +4703,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // never contends with a live screencast worker.
         const cliFrameActive =
           ws === null &&
-          runtimeOfLink(resolveEffectiveLink(resolved.links, resolved.activeTargetId)?.link)?.channel.frames === 'ego-cli-poll' &&
+          runtimeOfLink(resolveEffectiveLinkForConfig(resolved.links, resolved)?.link)?.channel.frames === 'ego-cli-poll' &&
           attach.status === 'ready' &&
           resolved.cliFramePollEnabled === true
         if (cliFrameActive) cliPoller.start()
@@ -4786,7 +4787,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // not just drop the row. Tabbit can do it through its own runtime
         // (`page.close()` on the tab); other CLI channels answer 501.
         async (targetId: string): Promise<{ ok: boolean; reason: string }> => {
-          const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+          const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
           // Tabbit has its own close path (below); an ego-cli link has no CDP
           // websocket but DOES expose browser.closeTab, so it closes through the
           // panel-action heredoc. Only a channel with neither answers 'cannot'.
@@ -4941,7 +4942,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // answered 502 (observed in the user's network tab), so the buttons looked
         // dead even though the host was healthy.
         async (action: Record<string, unknown>) => {
-          const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+          const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
           if (runtimeOfLink(eff?.link)?.channel.tabbitInventory !== true) return { ok: false, reason: 'unsupported-channel' }
           const cli = resolveTabbitCli((eff?.link as { cliPath?: string } | undefined)?.cliPath)
           if (!cli.found) return { ok: false, reason: 'tabbit-cli-missing' }
@@ -5346,7 +5347,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
         // global slot, so the ego-cli frame poller's lastActiveSpace() is null
         // and it skips every tick (panel stays blank). Naming the session here
         // makes pollerObserves resolve to dsh-agent-<sid8> immediately.
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? '')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? '')
         const wantsRefresh = args.refresh === true
         // Resolved font value, same formatter as the doctor. Cheap (a couple of
         // existsSync hits), so the cache fast path carries it too instead of
@@ -5366,7 +5367,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           cachedAttach.status === 'no-active' || cachedAttach.status === 'local'
         if (!wantsRefresh && cachedTerminal) {
           const face = tiers.surface()
-          const kind = backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind)
+          const kind = backendKindOf(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link?.kind)
           // on-demand 下「还没起」是一个终态，不是「探测没通」。合成 not-started
           // 让模型知道该直接调页面工具（会自动起），而不是去排查连接。
           // 复用既有 `raw` 字段：这是唯一常驻工具，新增 output 属性要按轮付费。
@@ -5409,7 +5410,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           // 注入面与通道类型先算一次：两个返回分支都要带上—— probe 失败时模型
           // 同样需要知道「工具不在列表」是 kind 收窄，不是插件坏了。
           const face = tiers.surface()
-          const kind = backendKindOf(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link?.kind)
+          const kind = backendKindOf(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link?.kind)
           const faceFields = {
             backendKind: kind,
             toolFace: { live: face.live.length, sealed: face.sealed.length },
@@ -5420,7 +5421,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           // tabbit 为激活链路时，内置运行时的 facade 探针答的不是这个问题（那条
           // 运行时根本没被驱动）：就绪与否必须由 tabbit-cli diagnose 回答，否则
           // available 会从错的通道上来。
-          const statusRuntime = runtimeOfLink(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link)
+          const statusRuntime = runtimeOfLink(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link)
           if (statusRuntime?.exec) {
             const tabName = _tabbitLastTaskName || `dsh-${sessionSpaceToken(callingSessionId(exec) ?? '')}`
             const probe = await statusRuntime.exec({ tool: 'bcdp_status', args: {}, task: tabName })
@@ -5985,7 +5986,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
       // otherwise would answer "no console output" for a page that threw - the
       // most misleading thing this tool could say.
       hostExecute: async (_args, _exec) => {
-        const effLink = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+        const effLink = resolveEffectiveLinkForConfig(cfg.links, cfg)
         const owner = runtimeOfLink(effLink?.link)
         if (owner?.exec) return undefined // obscura answers it in its own executor
         return {
@@ -6775,7 +6776,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         const parsed = parseFetchSource(args)
         if (parsed.ok === false) return failFetch(parsed)
         if (parsed.enabled === false) return undefined
-        const endpoint = await resolveDownloadEndpoint(resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link ?? null)
+        const endpoint = await resolveDownloadEndpoint(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link ?? null)
         if (endpoint.ok === false) return failFetch(endpoint)
         let targetUrl = parsed.mode === 'url' ? parsed.url : ''
         if (parsed.mode === 'link') {
@@ -6980,7 +6981,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       timeoutMs: 15_000,
       execute: async (args: Record<string, unknown>, exec: ToolExec) =>
         withEgoLock(async () => {
-          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_captcha')
+          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_captcha')
           pendingViewport = cfg
           const result = await runWithStaleSpaceRetry(
             ctx,
@@ -7043,7 +7044,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       execute: async (args: Record<string, unknown>, exec: ToolExec) =>
         withEgoLock(async () => {
-          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_wait_for_human')
+          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_wait_for_human')
           pendingViewport = cfg
           const timeoutMs = Math.max(1000, Math.min(300_000, num(args.timeoutMs, 120_000)))
           const selector = str(args.selector, '')
@@ -7111,7 +7112,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         tiers.pulse(callingSessionId(exec), exec.agent)
         // 运行态：模型第一步就要知道“在哪条通道 / 哪个空间 / 工具面铺开到哪”。
         const surface = tiers.surface()
-        const backend = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.kind ?? 'none'
+        const backend = resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.kind ?? 'none'
         const space = cfg.activeSpace
         const injection = `mode=${cfg.toolInjection} live=${surface.live.length} sealed=${surface.sealed.length}`
         const runtime = `backend=${backend} · space=${space} · ${injection}`
@@ -7152,7 +7153,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         tiers.pulse(callingSessionId(exec), exec.agent)
         // Same session seeding as bcdp_status: a diagnostics-first host must not
         // leave the frame poller observing the global/null slot.
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? '')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? '')
         const lines: string[] = []
         // 工具注入面：每个开关的当前状态与实际注册了多少工具，一行说完—
         {
@@ -7562,14 +7563,14 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         },
         timeoutMs: TOOL_TIMEOUT_MS,
         execute: async (args: Record<string, unknown>, exec: ToolExec) => {
-          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_script')
+          cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_script')
           pendingViewport = cfg
           // P0-4：`bcdp_script` 是宿主侧 defineTool（不走 defineEgoTool），所以
           // 必须在这里自己进一次 tabbit 分派闸——否则逃生舱在最需要它的通道上
           // 永远碰不到 tryTabbitExecute 的那个 case。与 defineEgoTool 同式：
           // tabbit 为激活链路时硬锁，绝不回落到 ego。
           {
-            const effLink = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+            const effLink = resolveEffectiveLinkForConfig(cfg.links, cfg)
             const scriptRuntime = runtimeOfLink(effLink?.link)
             if (scriptRuntime?.exec) {
               const tabName = _tabbitLastTaskName || `dsh-${sessionSpaceToken(callingSessionId(exec) ?? '')}`
@@ -7748,7 +7749,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       timeoutMs: 10_000,
       execute: async (_args: Record<string, unknown>, exec: ToolExec) => {
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_status')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_status')
           pendingViewport = cfg
         const judge = judgeCfg()
         const runtime = judgeRuntimeOf()
@@ -7820,7 +7821,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       timeoutMs: 60_000,
       execute: async (args: Record<string, unknown>, exec: ToolExec) => {
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_ask')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_ask')
           pendingViewport = cfg
         const blocked = attachGate()
         if (blocked !== '') return { ok: false, text: blocked }
@@ -7946,7 +7947,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       timeoutMs: 60_000,
       execute: async (args: Record<string, unknown>, exec: ToolExec) => {
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_frame')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_frame')
           pendingViewport = cfg
         const blocked = attachGate()
         if (blocked !== '') return { ok: false, text: blocked }
@@ -8025,7 +8026,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       timeoutMs: TOOL_TIMEOUT_MS,
       execute: async (args: Record<string, unknown>, exec: ToolExec) => {
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_run')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_run')
           pendingViewport = cfg
         const blocked = attachGate()
         if (blocked !== '') return { ok: false, text: blocked }
@@ -8101,7 +8102,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       },
       timeoutMs: TOOL_TIMEOUT_MS,
       execute: async (args: Record<string, unknown>, exec: ToolExec) => {
-        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_attempt')
+        cfg.spaceTracker.setCurrentSession(callingSessionId(exec), resolveEffectiveLinkForConfig(cfg.links, cfg)?.link.id ?? ''); markEgoToolCall(callingSessionId(exec), 'bcdp_jev_attempt')
           pendingViewport = cfg
         const blocked = attachGate()
         if (blocked !== '') return { ok: false, text: blocked }

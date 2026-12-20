@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 124,
-    "mirrors": 124,
-    "anchors": 610
+    "files": 125,
+    "mirrors": 125,
+    "anchors": 616
   },
   "mirrors": [
     {
@@ -120,6 +120,10 @@
     {
       "src": "src/cdp/tabbit-receipts.ts",
       "mirror": "bdd/src/cdp/tabbit-receipts.feature"
+    },
+    {
+      "src": "src/cdp/window-form.ts",
+      "mirror": "bdd/src/cdp/window-form.feature"
     },
     {
       "src": "src/channel-ladder.ts",

@@ -20,7 +20,7 @@ import type { EgoContext, RegisterRouteOptions, ResolvedConfig, WebServerLike } 
 import type { SettingsBridge } from './settings.ts'
 import type { FfmpegInstallationManager, FfmpegStatus } from './ffmpeg-installation.ts'
 import type { LoginImportOptions, LoginImportReport } from './login-import.ts'
-import { EGO_LINUX_CDP_URL, resolveEffectiveLink } from './cdp-targets.ts'
+import { EGO_LINUX_CDP_URL, resolveEffectiveLinkForConfig } from './cdp-targets.ts'
 import { runtimeOfLink } from './runtime/backend-runtime.ts'
 import { BCDP_CDP_ENGINE } from './cdp/capabilities.ts'
 import { snapshotStats } from './runtime/stats.ts'
@@ -928,8 +928,8 @@ function workerEnv(): NodeJS.ProcessEnv {
  * 这是 CDP worker 的门禁依据。不能用 `getAttachEndpoint() === null` 当判据：
  * `cdpMode=local`（受管本地启动）也没有远端 endpoint，但那里 worker 才是正确数据源。
  */
-export function isCliCaptureChannel(cfg: Pick<ResolvedConfig, 'links' | 'activeTargetId'>): boolean {
-  const link = resolveEffectiveLink(cfg.links, cfg.activeTargetId)?.link
+export function isCliCaptureChannel(cfg: Pick<ResolvedConfig, 'links' | 'activeTargetId'> & { headlessMode?: string; headlessShell?: boolean }): boolean {
+  const link = resolveEffectiveLinkForConfig(cfg.links, cfg)?.link
   // Capability, not kind: "does this channel's frames come from a host poller"
   // is the actual question, and a new CLI channel answers it once here instead
   // of being added to this function.
@@ -1091,7 +1091,7 @@ export function initCastServer(
   // in (a CDP endpoint label, "ego browser", "Tabbit browser", …) instead of
   // hard-coding one backend's window title.
   const activeLinkInfo = (): { kind: string; label: string; engine: string | null } => {
-    const eff = resolveEffectiveLink(cfg.links, cfg.activeTargetId)
+    const eff = resolveEffectiveLinkForConfig(cfg.links, cfg)
     return {
       kind: eff?.link.kind ?? '',
       label: (eff?.link as { label?: string } | undefined)?.label ?? '',

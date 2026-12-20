@@ -11,6 +11,9 @@ pnpm-lock.yaml
 PLAN-low-latency-watch-panel.md
 
 .worktrees/
+# Scratch build dumps: never release artifacts, and tracking them once made
+# release-commit-discipline fail with 228 stray files.
+.tmp/
 .tmp-*
 *.log
 

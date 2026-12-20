@@ -5,7 +5,7 @@
 # @bdd-anchor: normalizeEndpoint
 # @bdd-anchor: EGO_LINUX_CDP_URL
 # @bdd-anchor: MAX_TARGETS
-# @bdd-hash: da516ec454f4
+# @bdd-hash: 8609878754a3
 
 Feature: cdp-targets
   作为本仓维护者

@@ -78,6 +78,13 @@ export async function probeFfmpeg(
   } else if (platform === 'darwin') {
     const devices = await runFfmpegProbe(path, ['-hide_banner', '-devices'], { spawn })
     if (!devices.ok || !/avfoundation/i.test(devices.output)) throw codedError('ffmpeg-capture-input-unavailable', 'FFmpeg does not support avfoundation capture')
+    // TCC precheck (T16): opening an avfoundation input is the one call macOS gates behind
+    // Screen Recording. A denial is told apart from every other failure so the message names
+    // the fix instead of pretending the binary or the platform is broken.
+    const tcc = await runFfmpegProbe(path, ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''], { spawn })
+    if (!tcc.ok && isScreenRecordingDenial(tcc.output)) {
+      throw codedError('macos-screen-recording-permission', 'grant Screen Recording to DSH in System Settings → Privacy & Security → Screen Recording')
+    }
   } else if (platform === 'linux') {
     if (env.XDG_SESSION_TYPE === 'wayland' || env.WAYLAND_DISPLAY) throw codedError('ffmpeg-platform-unsupported', 'Wayland capture is not supported')
     const devices = await runFfmpegProbe(path, ['-hide_banner', '-devices'], { spawn })
@@ -95,6 +102,11 @@ export async function probeFfmpeg(
 
 export interface CodedError extends Error {
   code: string
+}
+
+/** The stderr shapes macOS emits when Screen Recording has not been granted (T16). */
+export function isScreenRecordingDenial(output: string): boolean {
+  return /Input[/]output error|Operation not permitted|not authorized/i.test(output)
 }
 
 function codedError(code: string, message: string): CodedError {

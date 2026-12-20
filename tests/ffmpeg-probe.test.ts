@@ -45,3 +45,32 @@ describe("managed FFmpeg capability probe", () => {
     await expect(probeFfmpeg("ffmpeg.exe", { platform: "win32", spawn, requestedEncoder: "h264_mf" })).rejects.toThrow(expect.objectContaining({ code: "ffmpeg-encoder-unavailable" }));
   });
 });
+describe("darwin screen-recording precheck (T16)", () => {
+  function darwinSpawn(stderr: string, code: number): SpawnFn {
+    return fakeSpawn((_command: string, argv: readonly string[]) => {
+      if (argv[0] === "-version") return { stdout: "ffmpeg version test\n" };
+      if (argv.includes("-devices")) return { stdout: "avfoundation\n" };
+      if (argv.includes("-list_devices")) return { stderr, code };
+      return { code: argv.includes("h264_videotoolbox") ? 0 : 1 };
+    });
+  }
+
+  it("names the permission when macOS reports an I/O error opening the input", async () => {
+    const spawn = darwinSpawn("[avfoundation @ 0x7f] Input/output error\n", 1);
+    await expect(probeFfmpeg("ffmpeg", { platform: "darwin", spawn }))
+      .rejects.toThrow(expect.objectContaining({ code: "macos-screen-recording-permission" }));
+  });
+
+  it("names the permission for the not-permitted and not-authorized wordings", async () => {
+    for (const stderr of ["avfoundation: Operation not permitted\n", "Not authorized to capture screen.\n"]) {
+      const spawn = darwinSpawn(stderr, 1);
+      await expect(probeFfmpeg("ffmpeg", { platform: "darwin", spawn }))
+        .rejects.toThrow(expect.objectContaining({ code: "macos-screen-recording-permission" }));
+    }
+  });
+
+  it("does not misread another darwin failure as a permission problem", async () => {
+    const spawn = darwinSpawn("Error opening input files: generic backend hiccup\n", 1);
+    expect(await probeFfmpeg("ffmpeg", { platform: "darwin", spawn })).toEqual({ version: "ffmpeg version test", encoder: "h264_videotoolbox" });
+  });
+});

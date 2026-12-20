@@ -1,3 +1,15 @@
+## 1.33.5-rc.1 (2026-12-20)
+
+**RC 1/23 — DPR 工厂骨架：launchFlagsForPlatform 抽出。**
+
+### 本轮细分
+- 第 1 个 rc：DPR 工厂骨架：launchFlagsForPlatform 抽出。承接 1.33.4 已封顶的四条修复（#143/#125/#110/#108），本次只做发版节奏上的极致细分，不改动 1.33.4 的代码，也不触碰线上 latest 与 dsh-* 线标签。
+
+### 兼容性
+rc 通道预发布，不影响 latest / dsh-* 线标签 / Latest 徽标；正式版 1.33.5 最后封顶。
+
+**English:** RC 1/23 — DPR 工厂骨架：launchFlagsForPlatform 抽出. Published to the rc dist-tag; latest and dsh-* line tags are untouched.
+
 ## 1.33.4 (2026-12-20)
 
 **修复：吸收 ego-browser 雷达确认的四处同款缺陷——Mac Retina 模糊、macOS 孤儿 Chrome 锁死、滚动读数滞后、worker 冷启动白等。**

@@ -14,14 +14,18 @@
  *   - already-in-the-requested-shape is a cheap no-op.
  */
 import { describe, it, expect, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
 import type { SpawnReq } from "./_mount-harness.ts";
 import type { EgoContext } from "../src/types.ts";
 
 import {
   effectiveLocalHeadless,
   getHeadlessRuntimeOverride,
+  getWindowFormRuntimeOverride,
   resetHeadlessRuntimeOverride,
+  resolveSwitchRequest,
   switchBrowserMode,
+  windowFormOf,
 } from "../src/index.ts";
 import { SENTINEL } from "../src/util.ts";
 
@@ -223,3 +227,70 @@ describe("switchBrowserMode: reported consequences", () => {
     expect(isolated.affectsOtherSessions).toBe(false);
   });
 });
+
+describe("switchBrowserMode: three-value form (T10)", () => {
+  it("folds headed into a form, and lets form win with an overrode receipt", () => {
+    expect(resolveSwitchRequest({ headed: true })).toEqual({ form: "headed" });
+    expect(resolveSwitchRequest({ headed: false })).toEqual({ form: "headless" });
+    expect(resolveSwitchRequest({ form: "headless-shell" })).toEqual({ form: "headless-shell" });
+    // Agreement is not an override: the caller asked for the same shape twice.
+    expect(resolveSwitchRequest({ form: "headless", headed: false })).toEqual({ form: "headless" });
+    expect(resolveSwitchRequest({ form: "headed", headed: false })).toEqual({ form: "headed", overrode: "headed" });
+    expect(resolveSwitchRequest({ form: "headless", headed: true })).toEqual({ form: "headless", overrode: "headed" });
+  });
+
+  it("refuses to guess: no shape at all, or an unrecognised form, yields null", () => {
+    expect(resolveSwitchRequest({}).form).toBeNull();
+    expect(resolveSwitchRequest({ form: "sideways" }).form).toBeNull();
+    expect(resolveSwitchRequest({ form: "headless-ish" }).form).toBeNull();
+  });
+
+  it("carries form + overrode on the real result (channel we do not launch, so nothing spawns)", async () => {
+    const { ctx, calls } = makeHost();
+    const cfg = makeCfg({
+      links: [{ id: "tb", label: "tabbit", enabled: true, kind: "tabbit-cli", cliPath: "" }],
+      activeTargetId: "tb",
+    });
+    const out = await switchBrowserMode(ctx, cfg, { headed: false, form: "headed" });
+    expect(out.form).toBe("headed");
+    expect(out.headed).toBe(true);
+    expect(out.overrode).toBe("headed");
+    expect(out.skipped).toBeTruthy();
+    expect(calls.length).toBe(0);
+  });
+
+  it("switches to the headless-shell kernel and remembers the form beside the boolean", async () => {
+    const { ctx, calls } = makeHost();
+    const out = await switchBrowserMode(ctx, makeCfg({ localHeadless: false }), { form: "headless-shell" });
+    expect(out.ok).toBe(true);
+    expect(out.form).toBe("headless-shell");
+    expect(out.changed).toBe(true);
+    expect(calls.some((c) => isStop(c.argv))).toBe(true);
+    expect(calls.some((c) => isOpen(c.argv))).toBe(false);
+    expect(getHeadlessRuntimeOverride()).toBe(true);
+    expect(getWindowFormRuntimeOverride()).toBe("headless-shell");
+    expect(windowFormOf(makeCfg({ localHeadless: false }))).toBe("headless-shell");
+  });
+
+  it("headless → headless-shell is a binary change, never an \"already\" no-op", async () => {
+    const { ctx } = makeHost();
+    const first = await switchBrowserMode(ctx, makeCfg({ localHeadless: false }), { headed: false });
+    expect(first.hint).toBeUndefined();
+    expect(first.form).toBe("headless");
+    expect(getWindowFormRuntimeOverride()).toBe("headless");
+    const second = await switchBrowserMode(ctx, makeCfg({ localHeadless: true }), { form: "headless-shell" });
+    expect(second.changed).toBe(true);
+    expect(second.form).toBe("headless-shell");
+    const third = await switchBrowserMode(ctx, makeCfg({ localHeadless: true }), { form: "headless-shell" });
+    expect(third.changed).toBe(false);
+    expect(third.hint).toBe("already headless-shell");
+  });
+
+  it("the bcdp_space tool advertises the same three values it forwards", () => {
+    const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    expect(src).toContain("headed\" | \"headless\" | \"headless-shell\"");
+    expect(src).toContain("form: form as WindowForm");
+    expect(src).toContain("return { op: 'window', ...switched }");
+  });
+});
+

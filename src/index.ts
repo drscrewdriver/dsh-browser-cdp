@@ -96,7 +96,7 @@ import {
   MOLI_KIND,
   probeEndpoint,
 } from './cdp-targets.ts'
-import { describeWindowForm, type WindowForm } from './cdp/window-form.ts'
+import { describeWindowForm, isWindowForm, type WindowForm } from './cdp/window-form.ts'
 import { capabilitiesFor } from './cdp/capabilities.ts'
 import { createSubprocessCliIo, mergeCliOutput, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
 import {
@@ -907,7 +907,8 @@ export function resolveEgoEnv(cfg: Partial<ResolvedConfig>, { platform = process
   // headless spawn consults it, and it lands exactly where auto-detection would
   // have — AFTER the user env, the settings chromePath and the root wrapper, and
   // BEFORE the win32/darwin auto branch. '' (kernel absent) changes nothing.
-  if (env.EGO_LINUX_CHROME === undefined && headlessIntent && cfg?.headlessShell === true) {
+  const wantsShellKernel = cfg?.headlessShell === true || windowFormRuntimeOverride === 'headless-shell'
+  if (env.EGO_LINUX_CHROME === undefined && headlessIntent && wantsShellKernel) {
     const shell = findShell()
     if (shell !== undefined && shell !== '') env.EGO_LINUX_CHROME = shell
   }
@@ -1204,6 +1205,7 @@ export function effectiveChannel(cfg: Partial<ResolvedConfig>): { effective: Eff
  */
 export function windowFormOf(cfg: Partial<ResolvedConfig>): WindowForm | null {
   if ((cfg.cdpMode ?? 'auto') === 'local') {
+    if (windowFormRuntimeOverride !== undefined) return windowFormRuntimeOverride
     if (cfg.headlessMode === 'headed') return 'headed'
     if (cfg.headlessMode === 'headless') return cfg.headlessShell === true ? 'headless-shell' : 'headless'
     return null
@@ -1402,6 +1404,25 @@ async function openAgentWindow(ctx: EgoContext, cfg: EgoRuntimeConfig): Promise<
  */
 let headlessRuntimeOverride: boolean | undefined
 
+/**
+ * T10 — the FORM the model switched to, kept BESIDE the boolean.
+ *
+ * `headless` and `headless-shell` are the same boolean and a different binary,
+ * so the boolean cannot carry the form. Both overrides are set and cleared
+ * together; `windowFormOf` and the launcher env read this one.
+ */
+let windowFormRuntimeOverride: WindowForm | undefined
+
+/** @internal exported for tests */
+export function setWindowFormRuntimeOverride(value: WindowForm | undefined): void {
+  windowFormRuntimeOverride = value
+}
+
+/** @internal exported for tests */
+export function getWindowFormRuntimeOverride(): WindowForm | undefined {
+  return windowFormRuntimeOverride
+}
+
 /** @internal exported for tests */
 export function setHeadlessRuntimeOverride(value: boolean | undefined): void {
   headlessRuntimeOverride = value
@@ -1413,6 +1434,7 @@ export function getHeadlessRuntimeOverride(): boolean | undefined {
 /** Back to the configured value (mount / unmount); never writes the config file. */
 export function resetHeadlessRuntimeOverride(): void {
   headlessRuntimeOverride = undefined
+  windowFormRuntimeOverride = undefined
 }
 
 /**
@@ -1579,8 +1601,14 @@ async function stopManagedBrowser(
 }
 
 export interface SwitchBrowserModeOptions {
-  /** true = visible window, false = headless. */
-  headed: boolean
+  /** true = visible window, false = headless. Kept for callers from 1.21-1.33. */
+  headed?: boolean
+  /**
+   * T10 — the shape to switch to, named with all three window forms. When both
+   * `form` and `headed` are given, `form` wins and the result reports
+   * `overrode: 'headed'` so a caller can see its boolean was not obeyed.
+   */
+  form?: WindowForm
   /** Task space whose current URL is restored after the switch (default: active). */
   space?: string | number
 }
@@ -1588,6 +1616,10 @@ export interface SwitchBrowserModeOptions {
 export interface SwitchBrowserModeResult {
   ok: boolean
   headed: boolean
+  /** T10 — the form the switch settles on (the three-value answer). */
+  form: WindowForm
+  /** Set only when `form` and `headed` disagreed; `form` won. */
+  overrode?: 'headed'
   /** false when the instance already had the requested shape. */
   changed: boolean
   /** Effective headless flag BEFORE the switch. */
@@ -1602,6 +1634,29 @@ export interface SwitchBrowserModeResult {
   skipped?: string
   error?: string
   hint?: string
+}
+
+/**
+ * T10 — fold the two request shapes into one decision, purely.
+ *
+ * `form` (three values) is the 1.34 shape; `headed` is kept because every
+ * pre-1.34 caller sends it. When both arrive `form` wins and `overrode` says
+ * so — the point is that the caller can TELL its boolean was not obeyed, rather
+ * than a silent preference. An unrecognised `form` is never up-cast into a
+ * neighbour: it yields `form: null` and the switch refuses to guess.
+ */
+export function resolveSwitchRequest(opts: { headed?: boolean; form?: unknown }): {
+  form: WindowForm | null
+  overrode?: 'headed'
+} {
+  if (isWindowForm(opts.form)) {
+    const disagreed = opts.headed !== undefined && (opts.headed === true) !== (opts.form === 'headed')
+    return disagreed ? { form: opts.form, overrode: 'headed' } : { form: opts.form }
+  }
+  if (opts.form !== undefined && opts.form !== null) return { form: null }
+  if (opts.headed === true) return { form: 'headed' }
+  if (opts.headed === false) return { form: 'headless' }
+  return { form: null }
 }
 
 /**
@@ -1620,13 +1675,33 @@ export async function switchBrowserMode(
   opts: SwitchBrowserModeOptions,
   exec: ExecLike = {},
 ): Promise<SwitchBrowserModeResult> {
-  const headed = opts.headed === true
+  const request = resolveSwitchRequest(opts)
+  const previousForm = windowFormOf(cfg)
+  const previousHeadless = effectiveLocalHeadless(cfg)
+  if (request.form === null) {
+    return {
+      ok: false,
+      headed: false,
+      form: previousForm ?? 'headless',
+      changed: false,
+      previousHeadless,
+      reopen: false,
+      reopenedUrl: '',
+      affectsOtherSessions: cfg.isolateSpaces !== true,
+      framesMayLag: true,
+      error: 'nothing was changed: pass form "headed" | "headless" | "headless-shell" (or headed:true|false)',
+    }
+  }
+  const form = request.form
+  const headed = form === 'headed'
   const space = opts.space !== undefined && opts.space !== '' ? opts.space : cfg.activeSpace
   const result: SwitchBrowserModeResult = {
     ok: true,
     headed,
+    form,
+    ...(request.overrode !== undefined ? { overrode: request.overrode } : {}),
     changed: false,
-    previousHeadless: effectiveLocalHeadless(cfg),
+    previousHeadless,
     reopen: false,
     reopenedUrl: '',
     affectsOtherSessions: cfg.isolateSpaces !== true,
@@ -1643,8 +1718,13 @@ export async function switchBrowserMode(
       framesMayLag: false,
     }
   }
-  if (result.previousHeadless === !headed) {
-    return { ...result, hint: `already ${headed ? 'headed' : 'headless'}` }
+  // headless → headless-shell is a BINARY change on an already-headless
+  // instance, so the boolean alone cannot call it a no-op.
+  const sameShape = previousForm !== null
+    ? previousForm === form
+    : result.previousHeadless === !headed && form !== 'headless-shell'
+  if (sameShape) {
+    return { ...result, hint: `already ${form}` }
   }
   if (headed && isHeadlessDetected()) {
     return {
@@ -1658,11 +1738,13 @@ export async function switchBrowserMode(
     const opened = await openAgentWindow(ctx, cfg)
     if (!opened.ok) return { ...result, ok: false, error: opened.error ?? 'could not open a window' }
     setHeadlessRuntimeOverride(false)
+    setWindowFormRuntimeOverride('headed')
   } else {
     const stopped = await stopManagedBrowser(ctx, cfg)
     // Apply the override even on a failed stop: the browser may survive this
     // attempt but the next relaunch must still be headless.
     setHeadlessRuntimeOverride(true)
+    setWindowFormRuntimeOverride(form)
     if (!stopped.ok) {
       return {
         ...result,
@@ -5766,7 +5848,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_space',
       description:
-        "Task space: op=open (or reuse) | close | list | handoff | takeover | window. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>), so concurrent sessions never share a browsing context. Pass `space: 'default'` only to deliberately reuse ONE shared slot; never create numbered spaces like #4/#5. The profile persists across restarts unless isolateSpaces is on; if a page needs login, ask the user. handoff yields control to the human (stop driving until they hand back); takeover resumes agent control. op=window headed:true|false restarts the managed browser as visible or headless and reopens the space's URL, losing unsaved input and console state.",
+        "Task space: op=open (or reuse) | close | list | handoff | takeover | window. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>), so concurrent sessions never share a browsing context. Pass `space:'default'` only for the ONE shared slot; never create numbered spaces. Profile persists across restarts unless isolateSpaces is on; ask the user if login is needed. handoff yields control to the human; takeover resumes agent control. op=window form:headed|headless|headless-shell restarts the browser in that shape and reopens the space's URL; unsaved input is lost.",
       parameters: {
         op: {
           type: 'string',
@@ -5775,7 +5857,11 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         },
         headed: {
           type: 'boolean',
-          description: 'op=window: true = show a real window, false = go headless. Required (a missing value is refused, not guessed).',
+          description: 'op=window: legacy boolean, true = window. Prefer form.',
+        },
+        form: {
+          type: 'string',
+          description: 'op=window: "headed" | "headless" | "headless-shell". Wins over headed; reply carries overrode:"headed".',
         },
         name: {
           type: 'string',
@@ -5819,19 +5905,25 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         }
         if (op !== 'window') return undefined
         const headed = args.headed
-        if (typeof headed !== 'boolean') {
+        const form = str(args.form, '').trim()
+        if (form === '' && typeof headed !== 'boolean') {
           return {
             ok: false,
             op: 'window',
-            error: 'bcdp_space op=window requires headed:true (show the window) or headed:false (go headless); nothing was changed',
+            error: 'bcdp_space op=window requires form:"headed"|"headless"|"headless-shell" (or headed:true|false); nothing was changed',
           }
         }
-        return switchBrowserMode(
+        const switched = await switchBrowserMode(
           ctx,
           cfg,
-          { headed, space: str(args.space, '') },
+          {
+            ...(typeof headed === 'boolean' ? { headed } : {}),
+            ...(form === '' ? {} : { form: form as WindowForm }),
+            space: str(args.space, ''),
+          },
           { signal: (exec as { signal?: AbortSignal } | undefined)?.signal },
         )
+        return { op: 'window', ...switched }
       },
       beforeExecute: async (args) => {
         // R2 — handoff is one of the two human-step entry points: in auto mode

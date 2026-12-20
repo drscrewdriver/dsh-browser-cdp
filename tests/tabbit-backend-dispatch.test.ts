@@ -210,7 +210,7 @@ describe("tabbit output contract conformance", () => {
     // 1.15.0: `overlay`（页面/面板覆盖层的行为提示）随 status 返回一次。
     // 1.27.1: `fonts`（与 doctor 同一条 `obscura fonts:` 行，见 obscuraFontLine）。
     // 1.34.0 (T9): `windowForm`（这条通道替哪个形态作答）。
-    bcdp_status: ["ok", "available", "path", "exitCode", "backend", "raw", "backendKind", "windowForm", "toolFace", "guidance", "overlay", "fonts", "facades", "error", ...FAILURE_KEYS],
+    bcdp_status: ["ok", "available", "path", "exitCode", "backend", "raw", "backendKind", "windowForm", "prewarm", "toolFace", "guidance", "overlay", "fonts", "facades", "error", ...FAILURE_KEYS],
     bcdp_script: ["ok", "stdout", "stderr", "output", "result", "durationMs", "timedOut", "error", "backend", "resultTruncated", "hint", ...FAILURE_KEYS],
   };
 

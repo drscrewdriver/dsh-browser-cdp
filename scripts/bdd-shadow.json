@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 127,
-    "mirrors": 127,
-    "anchors": 624
+    "files": 128,
+    "mirrors": 128,
+    "anchors": 630
   },
   "mirrors": [
     {
@@ -328,6 +328,10 @@
     {
       "src": "src/obscura/tools.ts",
       "mirror": "bdd/src/obscura/tools.feature"
+    },
+    {
+      "src": "src/prewarm.ts",
+      "mirror": "bdd/src/prewarm.feature"
     },
     {
       "src": "src/proxy-group.ts",

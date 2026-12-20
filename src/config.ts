@@ -285,6 +285,15 @@ export const Config = z.object({
       "Headless form only: prefer chrome-headless-shell (Chrome's own no-UI kernel) over the auto-detected desktop Chrome. Same CDP, same engines, no window — and unlike the desktop binary under --headless=new it renders with the real compositor, so screenshots are not software-rendered. Ignored when the launch shape is headed; a user-set EGO_LINUX_CHROME or chromePath still wins. Install it with `puppeteer browsers install chrome-headless-shell` (Windows also probes the chrome-headless-shell folder under LOCALAPPDATA; every platform probes PATH). Falls back to desktop Chrome when the kernel is absent.",
     )
     .volatile(),
+  // P1-E (T14) — 暖实例。默认开：只在首次解锁后台预热当前形态的第一顺位实例，
+  // 首业务调用因此不再付冷启动（2-4s）。关掉它 = 回到「首调用才起」的旧行为。
+  prewarmFirst: z
+    .boolean()
+    .default(true)
+    .description(
+      'Warm the first locally launchable instance in the background at the first tool unlock, so the first page action does not pay the cold start. Never blocks a call. Skipped when localLaunchPolicy=manual, when the current form has no locally launchable channel, or when that instance is already running (ready, no second spawn). Off = start only when a call really needs the page.',
+    )
+    .volatile(),
   // 1.22.0 F1/R2 — auto only. Default ON: a human step exists because somebody
   // must SEE the window, which a headless instance cannot offer them. The
   // opposite polarity (`undefined` = on) matches guideSection: only an explicit
@@ -760,6 +769,10 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
       const raw = (config as Record<string, unknown>).headlessShell
       return raw === true || raw === 'true' || raw === 1
     })(),
+    // P1-E (T14) — same value as the schema .default() (the volatile-default
+    // lesson above): absent / 'true' = on, only an explicit false turns it off.
+    prewarmFirst:
+      config.prewarmFirst === undefined ? true : !explicitFalse(config.prewarmFirst as unknown),
     // R2 — auto-only human-step promotion. Default-on polarity: only an explicit
     // false / 'false' turns it off.
     autoHeadedOnHuman:

@@ -148,6 +148,7 @@ import type { IntentSpec } from './jev/prompt.ts'
 import type { Frame } from './jev/frame.ts'
 import type { EgoContext, HeadlessMode, JudgeSettings, RawConfig, ResolvedConfig, SubprocessService, ToolExec, BrowserLink, CdpMode, LightpandaLink, LocalBrowserPower, LocalLaunchPolicy, MoliLink } from './types.ts'
 import { notStartedMessage, shouldLaunchOnCall, shouldLaunchOnMount } from './local-launch.ts'
+import { createPrewarmer } from './prewarm.ts'
 
 export const name = 'dsh-browser-cdp'
 // Platform-aware host services: the web shell exposes `webServer`, other Web
@@ -2244,6 +2245,8 @@ interface EgoRuntimeConfig {
   readonly autoHeadedOnHuman: boolean
   /** P1-C (T7) — headless spawns prefer chrome-headless-shell when installed. */
   readonly headlessShell: boolean
+  /** P1-E (T14) — warm the first locally launchable instance at the first unlock. */
+  readonly prewarmFirst: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   readonly localLaunchPolicy: LocalLaunchPolicy
   readonly remoteEnabled: boolean
@@ -3955,6 +3958,8 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get autoHeadedOnHuman() { return resolveConfig(bridge.source() as RawConfig).autoHeadedOnHuman },
     get headlessShell() { return resolveConfig(bridge.source() as RawConfig).headlessShell },
     get localLaunchPolicy() { return resolveConfig(bridge.source() as RawConfig).localLaunchPolicy },
+    // P1-E (T14) — 暖实例开关；读 live，改设置即时生效。
+    get prewarmFirst() { return resolveConfig(bridge.source() as RawConfig).prewarmFirst },
     get remoteEnabled() { return resolveConfig(bridge.source() as RawConfig).remoteEnabled },
     get localUserDataDir() { return resolveConfig(bridge.source() as RawConfig).localUserDataDir },
     get lightpandaArgs() { return resolveConfig(bridge.source() as RawConfig).lightpandaArgs },
@@ -4066,8 +4071,39 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
    * 一次活动脉冲：只推进**该会话**的解锁深度。没有 sessionId 的调用（全局 / 后台）
    * 不改变任何会话的深度——否则一次全局调用会把所有人一起解锁。
    */
+  /**
+   * P1-E (T14) — 暖实例。发射后不管：`trigger` 同步返回、spawn 在后台跑，
+   * 首业务调用永远不 await 它（预热带锁比不预热更糟）。失败原因只进日志，
+   * `bcdp_status` / `/bcdp status` 只读状态字段。
+   */
+  const prewarm = createPrewarmer({
+    isUp: () => managedBrowserIsUp(),
+    start: () => ensureManagedBrowser(ctx, cfg, { force: true }),
+    log: (line) => ctx.logger?.info?.(line),
+  })
+  /**
+   * 当前形态下是否存在「可本地启动」的 link：用户自己的 ego-cli / tabbit 不是
+   * 本地启动路径的产物（那两条 attach 的是用户的浏览器），预热跳过它们。
+   */
+  const prewarmLinkAvailable = (): boolean => {
+    if (cfg.cdpMode !== 'local') return false
+    const effective = resolveEffectiveLinkForConfig(cfg.links, cfg)
+    if (effective !== null) return runtimeOfLink(effective.link)?.ownsUserBrowser !== true
+    return cfg.allowLocalFallback === true
+  }
+  const prewarmLine = (): string => prewarm.view().status
+
   const pulseActivity = (sessionId?: string, callingAgent?: unknown): void => {
     const depth = pulseSession(gateState, sessionId)
+    // P1-E (T14): 首次解锁（depth>0）即后台预热当前形态的第一顺位实例；
+    // 幂等（warming/ready 直接返回），回收后再解锁会重新预热（reaper 里 reset）。
+    if (depth > 0) {
+      prewarm.trigger({
+        enabled: cfg.prewarmFirst && localBrowserPower !== 'off',
+        policy: cfg.localLaunchPolicy,
+        localLinkAvailable: prewarmLinkAvailable(),
+      })
+    }
     // B 路径：解锁之后必须把这一个 agent 的面放出来，否则 set() 停在旧名单上。
     // 没有 sessionId 的调用（全局 / 后台）**不**同步——与 pulseSession 语义一致。
     if (sink.mode !== 'registry') return
@@ -4206,7 +4242,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     ctx.logger?.warn?.(`dsh-browser-cdp: tool sink binding failed (tools stay instance level): ${(error as Error).message}`)
   }
   try {
-    registerEgoStatus(ctx, cfg, reg, tierView)
+    registerEgoStatus(ctx, cfg, reg, tierView, prewarmLine)
     registerAuthFlush(ctx, cfg, reg)
     registerLoginImport(ctx, cfg, reg)
     registerActionTools(ctx, cfg, reg)
@@ -4274,6 +4310,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
               running: cfg.cdpMode === 'local' && attach.status === 'ready',
               policy: cfg.localLaunchPolicy,
               power: localBrowserPower,
+              prewarm: prewarm.view().status,
               endpoint: attach.status === 'ready' && attach.endpoint !== '' ? attach.endpoint : null,
             }
           },
@@ -4297,6 +4334,8 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
               if (localBrowserInfo() === null) return { ok: true }
               const out = await stopLocalBrowser()
               if (out.ok) {
+                // P1-E (T14): 人关掉的实例，下一次解锁重新预热。
+                prewarm.reset()
                 await refreshLocalProbe({ cache: defaultAttachCache })
                 void recycleWorker('local browser switched off').catch(() => null)
               }
@@ -5377,6 +5416,8 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
               ctx.logger?.info?.('dsh-browser-cdp: idle reaper stopped the locally launched browser')
             }
           } catch { /* launcher reap is best-effort */ }
+          // P1-E (T14): 回收即回收预热状态 —— 下一次解锁会重新预热。
+          prewarm.reset()
           // Only reap when the state file says a browser is up. A stale
           // browser.json makes --stop a harmless no-op, so no pid liveness
           // check is needed here.
@@ -5545,7 +5586,13 @@ const OVERLAY_GUIDANCE =
 const TABBIT_SEALED_GUIDANCE =
   'On the tabbit backend these tools are sealed (not broken): bcdp_cdp, bcdp_key, bcdp_scroll, hover/select/check/drag, bcdp_wait, upload/download/dialog, captcha/auth/login_import, bcdp_jev_*. Use bcdp_js for a single expression (e.g. window.scrollBy(0,600)) or bcdp_script for multi-step work.'
 
-function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: ToolHandle) => void, tiers: TierView): void {
+function registerEgoStatus(
+  ctx: EgoContext,
+  cfg: EgoRuntimeConfig,
+  reg: (tool: ToolHandle) => void,
+  tiers: TierView,
+  prewarmLine: () => string,
+): void {
   reg(
     defineTool({
       name: 'bcdp_status',
@@ -5575,6 +5622,8 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
             backendKind: { type: 'string' },
             /** P1-C (T9) - the window form this channel answers for; '' when unresolved. */
             windowForm: { type: 'string' },
+            /** P1-E (T14) - warm-instance state: idle|warming|ready|failed|skipped. */
+            prewarm: { type: 'string' },
             toolFace: {
               type: 'object',
               additionalProperties: false,
@@ -5671,6 +5720,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
                 : `${cachedAttach.status}: ${cachedAttach.code}: ${cachedAttach.message}`,
             backendKind: kind,
             windowForm: formId,
+            prewarm: prewarmLine(),
             toolFace: { live: face.live.length, sealed: face.sealed.length },
             fonts: fontsLine,
             overlay: OVERLAY_GUIDANCE,
@@ -5700,6 +5750,7 @@ function registerEgoStatus(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
           const faceFields = {
             backendKind: kind,
             windowForm: formId,
+            prewarm: prewarmLine(),
             toolFace: { live: face.live.length, sealed: face.sealed.length },
             fonts: fontsLine,
             overlay: OVERLAY_GUIDANCE,

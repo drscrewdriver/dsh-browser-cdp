@@ -49,7 +49,7 @@ export interface BcdpCommandDeps {
    * 重启回到 `localLaunchPolicy`。`status` 必须只读：查询状态绝不能起浏览器。
    */
   localBrowser: {
-    status(): { running: boolean; policy: string; power: string; endpoint: string | null }
+    status(): { running: boolean; policy: string; power: string; endpoint: string | null; prewarm: string }
     start(): Promise<{ ok: boolean; reason?: string }>
     stop(): Promise<{ ok: boolean; reason?: string }>
   }
@@ -117,6 +117,7 @@ function statusCommand(deps: BcdpCommandDeps): CommandResult {
   const cfg = deps.config()
   const poll = deps.poll()
   const watch = deps.watch()
+  const local = deps.localBrowser.status()
   const status = attach.status || 'unknown'
   const lines = [
     `bcdp status — ${status}${attach.message ? `: ${clip(attach.message, 48)}` : ''}`,
@@ -124,6 +125,7 @@ function statusCommand(deps: BcdpCommandDeps): CommandResult {
     `  endpoint  ${attach.endpoint || '—'}${attach.endpointSource ? `  (${attach.endpointSource})` : ''}`,
     `  cli       ${attach.cliPath || cfg.egoBin || '—'}${attach.latencyMs ? `  ${attach.latencyMs}ms` : ''}`,
     `  tools     live ${face.live.length} / sealed ${face.sealed.length}  injection=${cfg.toolInjection}`,
+    `  prewarm   ${local.prewarm}  local=${local.running ? 'running' : 'not-started'}  policy=${local.policy}  power=${local.power}`,
     `  frames    ${poll.running ? 'polling' : 'idle'}  age=${ageLabel(poll.lastFrameAgeMs)}  seq=${poll.frameSeq}`,
     `  watch     calls ${watch.calls}  refused ${watch.refused}`,
   ]

@@ -5,7 +5,7 @@
 # @bdd-anchor: parseBcdpArgs
 # @bdd-anchor: clip
 # @bdd-anchor: renderLines
-# @bdd-hash: a04ca05c71fd
+# @bdd-hash: e9c80c0f8482
 
 Feature: tui-command
   作为本仓维护者

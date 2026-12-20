@@ -57,7 +57,7 @@ function deps(overrides: Partial<BcdpCommandDeps> = {}): BcdpCommandDeps {
     },
     setActiveTarget: async () => ({ ok: true }),
     localBrowser: {
-      status: () => ({ running: false, policy: 'on-demand', power: 'auto', endpoint: null }),
+      status: () => ({ running: false, policy: 'on-demand', power: 'auto', endpoint: null, prewarm: 'idle' }),
       start: async () => ({ ok: true }),
       stop: async () => ({ ok: true }),
     },
@@ -126,7 +126,7 @@ describe('runBcdpCommand', () => {
     const calls: string[] = []
     const d = deps({
       localBrowser: {
-        status: () => ({ running: false, policy: 'on-demand', power: 'auto', endpoint: null }),
+        status: () => ({ running: false, policy: 'on-demand', power: 'auto', endpoint: null, prewarm: 'idle' }),
         start: async () => { calls.push('start'); return { ok: true } },
         stop: async () => { calls.push('stop'); return { ok: true } },
       },
@@ -139,7 +139,7 @@ describe('runBcdpCommand', () => {
     const calls: string[] = []
     const d = deps({
       localBrowser: {
-        status: () => ({ running: true, policy: 'on-demand', power: 'auto', endpoint: 'http://127.0.0.1:1' }),
+        status: () => ({ running: true, policy: 'on-demand', power: 'auto', endpoint: 'http://127.0.0.1:1', prewarm: 'ready' }),
         start: async () => { calls.push('start'); return { ok: true } },
         stop: async () => { calls.push('stop'); return { ok: true } },
       },
@@ -154,7 +154,7 @@ describe('runBcdpCommand', () => {
     const calls: string[] = []
     const d = deps({
       localBrowser: {
-        status: () => ({ running: false, policy: 'manual', power: 'off', endpoint: null }),
+        status: () => ({ running: false, policy: 'manual', power: 'off', endpoint: null, prewarm: 'idle' }),
         start: async () => { calls.push('start'); return { ok: true } },
         stop: async () => { calls.push('stop'); return { ok: true } },
       },
@@ -167,7 +167,7 @@ describe('runBcdpCommand', () => {
   it('/bcdp browser 失败时给出下一步而不是静默成功', async () => {
     const d = deps({
       localBrowser: {
-        status: () => ({ running: false, policy: 'manual', power: 'auto', endpoint: null }),
+        status: () => ({ running: false, policy: 'manual', power: 'auto', endpoint: null, prewarm: 'idle' }),
         start: async () => ({ ok: false, reason: 'chrome-not-found' }),
         stop: async () => ({ ok: false, reason: 'stop-timeout' }),
       },

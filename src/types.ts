@@ -459,6 +459,13 @@ export interface ResolvedConfig {
    * ignores it; a user-set `EGO_LINUX_CHROME` / `chromePath` still wins.
    */
   headlessShell: boolean
+  /**
+   * P1-E (T14) — warm the first locally launchable instance in the background at
+   * the first tool unlock (never blocking a call; see src/prewarm.ts for the
+   * three mutual-exclusion rules). Default TRUE; only an explicit false turns it
+   * off, so a hand-edited YAML with `'false'` still means off.
+   */
+  prewarmFirst: boolean
   /** When the managed local browser may start (orthogonal to `localHeadless`). */
   localLaunchPolicy: LocalLaunchPolicy
   localUserDataDir: string

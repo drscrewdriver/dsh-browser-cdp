@@ -6661,9 +6661,24 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
             )})\n`
         return (
           `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
+          // Remember the position before the action, then poll until the
+          // compositor has applied it (two consecutive identical reads).
+          // `page.info()` is a local facade field — no extra CDP round trip.
+          `const __s0 = await page.info()\n` +
           action +
-          `const __p = await page.info()\n` +
-          `console.log('${SENTINEL}' + JSON.stringify({ ok: true, scrollX: __p.sx ?? null, scrollY: __p.sy ?? null }))\n`
+          `let __prev = __s0\n` +
+          `let __p = __prev\n` +
+          `let __settled = false\n` +
+          `for (let __i = 0; __i < 8 && __i * 50 < 400; __i++) {\n` +
+          `  await new Promise((r) => setTimeout(r, 50))\n` +
+          `  __p = await page.info()\n` +
+          `  if (__p.sx === __prev.sx && __p.sy === __prev.sy) { __settled = true; break }\n` +
+          `  __prev = __p\n` +
+          `}\n` +
+          `const __before = { x: __s0.sx ?? null, y: __s0.sy ?? null }\n` +
+          `const __after = { x: __p.sx ?? null, y: __p.sy ?? null }\n` +
+          `const __moved = __before.x !== __after.x || __before.y !== __after.y\n` +
+          `console.log('${SENTINEL}' + JSON.stringify({ ok: true, before: __before, after: __after, moved: __moved, settled: __settled, atEnd: !__moved && __settled, deltaX: (__after.x ?? 0) - (__before.x ?? 0), deltaY: (__after.y ?? 0) - (__before.y ?? 0), scrollX: __after.x, scrollY: __after.y }))\n`
         )
       },
     }),

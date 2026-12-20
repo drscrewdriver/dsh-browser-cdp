@@ -982,9 +982,14 @@ function makeEnsureWorker(ctx: EgoContext, cfg: ResolvedConfig, ffmpegManager: F
           },
           graceMs: 12_000,
         })
-        handle.done.catch(() => null)
+        // Issue #108: a worker that dies during cold start must not leave the
+        // panel waiting out the full 8s deadline. `finally` observes both
+        // success and failure; `.catch` keeps the resulting promise from
+        // becoming an unhandled rejection when the worker crashed.
+        let workerExited = false
+        handle.done.finally(() => { workerExited = true }).catch(() => null)
         const deadline = Date.now() + 8000
-        while (Date.now() < deadline) {
+        while (!workerExited && Date.now() < deadline) {
           const ready = await launchedWorkerPort()
           if (ready !== null) return ready
           await new Promise((resolve) => setTimeout(resolve, 100))

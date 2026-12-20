@@ -29,55 +29,74 @@ export const WM_CLASS = "ego-lite-linux";
 /** Shown in Chrome's profile chip so the agent window is identifiable. */
 const PROFILE_LABEL = "ego lite — agent";
 
-const LAUNCH_FLAGS = [
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--disable-background-timer-throttling",
-  "--disable-backgrounding-occluded-windows",
-  "--disable-renderer-backgrounding",
-  // Node's WebSocket sends no Origin; without this Chrome rejects the upgrade.
-  "--remote-allow-origins=*",
-  // Big enough that a page laid out for a desktop viewport fits. The default
-  // headless window is ~800x600, which pushes lower page content out of view;
-  // input dispatched at those coordinates hit-tests to nothing and
-  // Input.dispatchMouseEvent can hang waiting for a frame that never comes.
-  "--window-size=1280,900",
-  // Without this the desktop's HiDPI scaling (1.5x here) shrinks the CSS
-  // viewport — a 1280px window lays out as 853px — so page content the agent
-  // expects on screen falls below the fold.
-  "--force-device-scale-factor=1",
-  // "Chrome didn't shut down correctly — Restore pages?". Two things keep it
-  // away, covering different halves: the graceful Browser.close in stopBrowser()
-  // stops the profile *earning* the mark, and clearStaleCrashMark() clears a
-  // mark it already carries, which a clean exit alone never does. This flag is
-  // the backstop for what neither covers — a browser killed by something outside
-  // this launcher, between one launch's clear and the next.
-  "--hide-crash-restore-bubble",
-  // Give the agent browser its own window class. Without it the window carries
-  // Chrome's, so the desktop groups it under the ordinary Chrome icon: it never
-  // appears as its own running app and the launcher icon cannot raise it.
-  // Paired with StartupWMClass in the desktop entry.
-  `--class=${WM_CLASS}`,
-  // The browser must come up holding NO tab. ego_space_open (and every other
-  // structured ego_* tool) routes through useSpace(...) + ensureRealTab(),
-  // which creates the first tab inside its own browser context — Chrome
-  // isolates each context to its own window, so that tab is the single window
-  // the user sees. If launch also opened a tab (the old "about:blank"
-  // positional arg), it would land in the default context and force a second
-  // window. The "no active tab to attach session" failure that used to make
-  // --no-startup-window unsafe only fired when a tool called page.* directly
-  // without first going through useSpace+ensureRealTab; the structured tools
-  // all do, so it no longer applies.
-  "--no-startup-window",
-  // macOS Chrome 156 has been observed keeping the cookie jar in memory while
-  // leaving Default/Cookies empty (#93). `--use-mock-keychain` lets Chrome use
-  // its test keychain instead of the login keychain; opt-in only, because it
-  // weakens at-rest protection. The plugin's `chromeArgs` setting can pass this
-  // too; the env var keeps the diagnostic reproducible without editing config.
-  ...(process.platform === "darwin" && process.env.EGO_LINUX_USE_MOCK_KEYCHAIN === "1"
-    ? ["--use-mock-keychain"]
-    : []),
-];
+/**
+ * Build the Chrome launch flags for a target platform.
+ *
+ * [local patch, see runtime/PATCHES.md] Issue #143: `--force-device-scale-factor=1`
+ * pins DPR to 1. On a Retina Mac that halves the Chrome UI's effective
+ * resolution (every surface renders at 1x onto a 2x display) and looks blurry.
+ * The flag exists for Linux/Windows HiDPI desktops, where it stops a 1280px
+ * window laying out as 853px CSS px; macOS already lays out at native points,
+ * so the flag buys nothing there. The platform is injectable so tests can
+ * assert both branches from any host.
+ *
+ * @param {NodeJS.Platform} platform
+ * @returns {string[]}
+ */
+export function launchFlagsForPlatform(platform = process.platform) {
+  return [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    // Node's WebSocket sends no Origin; without this Chrome rejects the upgrade.
+    "--remote-allow-origins=*",
+    // Big enough that a page laid out for a desktop viewport fits. The default
+    // headless window is ~800x600, which pushes lower page content out of view;
+    // input dispatched at those coordinates hit-tests to nothing and
+    // Input.dispatchMouseEvent can hang waiting for a frame that never comes.
+    "--window-size=1280,900",
+    // Without this the desktop's HiDPI scaling (1.5x here) shrinks the CSS
+    // viewport — a 1280px window lays out as 853px — so page content the agent
+    // expects on screen falls below the fold. Skipped on darwin: #143.
+    ...(platform === "darwin" ? [] : ["--force-device-scale-factor=1"]),
+    // "Chrome didn't shut down correctly — Restore pages?". Two things keep it
+    // away, covering different halves: the graceful Browser.close in stopBrowser()
+    // stops the profile *earning* the mark, and clearStaleCrashMark() clears a
+    // mark it already carries, which a clean exit alone never does. This flag is
+    // the backstop for what neither covers — a browser killed by something outside
+    // this launcher, between one launch's clear and the next.
+    "--hide-crash-restore-bubble",
+    // Give the agent browser its own window class. Without it the window carries
+    // Chrome's, so the desktop groups it under the ordinary Chrome icon: it never
+    // appears as its own running app and the launcher icon cannot raise it.
+    // Paired with StartupWMClass in the desktop entry.
+    `--class=${WM_CLASS}`,
+    // The browser must come up holding NO tab. ego_space_open (and every other
+    // structured ego_* tool) routes through useSpace(...) + ensureRealTab(),
+    // which creates the first tab inside its own browser context — Chrome
+    // isolates each context to its own window, so that tab is the single window
+    // the user sees. If launch also opened a tab (the old "about:blank"
+    // positional arg), it would land in the default context and force a second
+    // window. The "no active tab to attach session" failure that used to make
+    // --no-startup-window unsafe only fired when a tool called page.* directly
+    // without first going through useSpace+ensureRealTab; the structured tools
+    // all do, so it no longer applies.
+    "--no-startup-window",
+    // macOS Chrome 156 has been observed keeping the cookie jar in memory while
+    // leaving Default/Cookies empty (#93). `--use-mock-keychain` lets Chrome use
+    // its test keychain instead of the login keychain; opt-in only, because it
+    // weakens at-rest protection. The plugin's `chromeArgs` setting can pass this
+    // too; the env var keeps the diagnostic reproducible without editing config.
+    ...(platform === "darwin" && process.env.EGO_LINUX_USE_MOCK_KEYCHAIN === "1"
+      ? ["--use-mock-keychain"]
+      : []),
+  ];
+}
+
+// Keep the existing consumption point (`...LAUNCH_FLAGS` in launch()) intact.
+const LAUNCH_FLAGS = launchFlagsForPlatform();
 
 // ── user-defined extra Chrome args (mirrors lib/config.js) ──────────────────
 // The runtime must not import from lib/, so the blocklist + tokenizer are
@@ -378,8 +397,87 @@ export async function clearStaleCrashMark(profileDir) {
   }
 }
 
+/**
+ * [local patch, see runtime/PATCHES.md] Issue #125. Enumerate processes on
+ * macOS. `ps -ww` is used rather than a truncated listing command: the latter
+ * cuts command lines off at 132 columns by default and misses long profile
+ * paths. Bounded to 10 s (same pattern as killWindowsProfileOwners) so a hung
+ * `ps` never blocks launch. A failed sweep returns [] — it must not fail the
+ * launch it exists to unblock.
+ *
+ * @returns {Promise<{pid: number, command: string}[]>}
+ */
+export async function listDarwinProcesses() {
+  const stdout = await new Promise((resolve) => {
+    let settled = false;
+    let child = null;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child?.kill();
+      } catch {
+        // already gone
+      }
+      finish("");
+    }, 10000);
+    try {
+      child = spawn("ps", ["-ww", "-Ao", "pid=,command="], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      finish("");
+      return;
+    }
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.on("error", () => finish(""));
+    child.on("close", () => finish(out));
+  });
+
+  const rows = [];
+  for (const line of String(stdout).split("\n")) {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!match) continue;
+    rows.push({ pid: Number(match[1]), command: match[2] });
+  }
+  return rows;
+}
+
+/**
+ * [local patch, see runtime/PATCHES.md] Issue #125. Whether a command line
+ * owns `profileDir` via an exact `--user-data-dir=<profileDir>` argument.
+ * Pure so it can be driven from any host. The regex escapes every regex
+ * metacharacter in the path and anchors both ends on argument boundaries —
+ * substring matching would kill a user's personal Chrome when one profile
+ * path is a prefix of another.
+ *
+ * @param {string} commandLine
+ * @param {string} profileDir
+ * @returns {boolean}
+ */
+export function matchProfileOwner(commandLine, profileDir) {
+  if (typeof commandLine !== "string" || typeof profileDir !== "string" || profileDir === "") {
+    return false;
+  }
+  const escaped = profileDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(^|\\s)${PROFILE_FLAG}${escaped}(?=\\s|$)`);
+  return pattern.test(commandLine);
+}
+
 /** Whether a pid is a browser running against our own profile directory. */
 async function ownsOurProfile(pid, profileDir) {
+  if (process.platform === "darwin") {
+    const processes = await listDarwinProcesses();
+    const owner = processes.find((process) => process.pid === pid);
+    return owner ? matchProfileOwner(owner.command, profileDir) : false;
+  }
   try {
     const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
     return cmdline.includes(profileDir);
@@ -407,42 +505,61 @@ async function ownsOurProfile(pid, profileDir) {
  * @returns {Promise<number>} How many orphans were signalled.
  */
 export async function reapOrphanedBrowsers() {
-  let entries;
-  try {
-    entries = await readdir("/proc");
-  } catch {
-    return 0; // no procfs to walk; nothing to reap
+  let candidates;
+  if (process.platform === "darwin") {
+    // macOS has no /proc; the same filters apply to `ps` output. Split on
+    // whitespace just as the Linux path splits cmdline on NUL — ps prints the
+    // raw argv with spaces, so a profile path containing spaces stays inside
+    // one `--user-data-dir=` argument.
+    candidates = (await listDarwinProcesses()).map((entry) => ({
+      pid: entry.pid,
+      argv: entry.command.split(/\s+/),
+    }));
+  } else {
+    let entries;
+    try {
+      entries = await readdir("/proc");
+    } catch {
+      return 0; // no procfs to walk; nothing to reap
+    }
+    candidates = await Promise.all(
+      entries
+        .filter((entry) => /^\d+$/.test(entry))
+        .map(async (pid) => {
+          try {
+            return {
+              pid: Number(pid),
+              argv: (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0"),
+            };
+          } catch {
+            return null; // exited under us, or another user's process
+          }
+        }),
+    );
+    candidates = candidates.filter(Boolean);
   }
 
   let reaped = 0;
   await Promise.all(
-    entries
-      .filter((entry) => /^\d+$/.test(entry))
-      .map(async (pid) => {
-        let argv;
-        try {
-          argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
-        } catch {
-          return; // exited under us, or another user's process
-        }
-        // Renderers and helpers inherit --user-data-dir but carry --type=;
-        // signalling the browser process takes its children with it anyway.
-        if (!argv.includes(`--class=${WM_CLASS}`)) return;
-        if (argv.some((arg) => arg.startsWith("--type="))) return;
+    candidates.map(async ({ pid, argv }) => {
+      // Renderers and helpers inherit --user-data-dir but carry --type=;
+      // signalling the browser process takes its children with it anyway.
+      if (!argv.includes(`--class=${WM_CLASS}`)) return;
+      if (argv.some((arg) => arg.startsWith("--type="))) return;
 
-        const flag = argv.find((arg) => arg.startsWith(PROFILE_FLAG));
-        if (!flag) return;
-        const profileDir = flag.slice(PROFILE_FLAG.length);
-        if (profileDir === PROFILE_DIR) return;
-        if (!(await definitelyGone(profileDir))) return;
+      const flag = argv.find((arg) => arg.startsWith(PROFILE_FLAG));
+      if (!flag) return;
+      const profileDir = flag.slice(PROFILE_FLAG.length);
+      if (profileDir === PROFILE_DIR) return;
+      if (!(await definitelyGone(profileDir))) return;
 
-        try {
-          process.kill(Number(pid), "SIGTERM");
-          reaped += 1;
-        } catch {
-          // already gone, or not ours to signal
-        }
-      }),
+      try {
+        process.kill(pid, "SIGTERM");
+        reaped += 1;
+      } catch {
+        // already gone, or not ours to signal
+      }
+    }),
   );
   return reaped;
 }
@@ -538,11 +655,47 @@ async function killWindowsProfileOwners(profileDir) {
   return pids.length;
 }
 
+/**
+ * [local patch, see runtime/PATCHES.md] Issue #125. Terminate the processes
+ * holding this profile on macOS. There is no SingletonLock pid to read, so the
+ * owners are found by exact command-line match instead. Collected first,
+ * signalled second: killing the parent mid-enumeration would shorten the list.
+ *
+ * @param {string} profileDir
+ * @returns {Promise<number>} how many owners were killed
+ */
+async function killDarwinProfileOwners(profileDir) {
+  const owners = (await listDarwinProcesses()).filter((entry) =>
+    matchProfileOwner(entry.command, profileDir),
+  );
+  for (const owner of owners) {
+    try {
+      process.kill(owner.pid, "SIGTERM");
+    } catch {
+      // already gone, or not ours to signal
+    }
+  }
+  if (owners.length > 0) {
+    // Give the lock a beat to release before launch races into it.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return owners.length;
+}
+
 async function clearProfileLock(profileDir) {
   if (process.platform === "win32") {
     const killed = await killWindowsProfileOwners(profileDir);
     await Promise.all(
       ["lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie"].map((name) =>
+        rm(join(profileDir, name), { force: true }),
+      ),
+    );
+    return killed > 0;
+  }
+  if (process.platform === "darwin") {
+    const killed = await killDarwinProfileOwners(profileDir);
+    await Promise.all(
+      ["SingletonLock", "SingletonSocket", "SingletonCookie"].map((name) =>
         rm(join(profileDir, name), { force: true }),
       ),
     );

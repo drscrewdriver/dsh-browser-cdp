@@ -11,3 +11,7 @@ export interface BrowserEndpoint {
 export function probeManagedLauncherPort(): Promise<{ port: number; wsUrl: string } | null>;
 
 export function ensureBrowser(options?: { headless?: boolean }): Promise<BrowserEndpoint>;
+
+export function launchFlagsForPlatform(platform?: string): string[];
+
+export function matchProfileOwner(commandLine: string, profileDir: string): boolean;

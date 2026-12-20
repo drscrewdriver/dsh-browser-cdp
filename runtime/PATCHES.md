@@ -44,6 +44,8 @@
 | `runtime/ego-linux/src/snapshot.d.mts` | 新增手写类型声明（渲染器测试缝的 `.mjs` 没有 d.ts，tsc 会对测试报 TS7016） | 只声明不实现，供 `tests/ego-linux-snapshot.test.ts` 类型检查 |
 | `runtime/ego-linux/src/chrome.mjs` `ensureBrowser()` | 新增 `probeManagedLauncherPort()`：冷启动前先读宿主 launcher 的 `launcher.json`（可用 `EGO_LINUX_LAUNCHER_STATE` 覆盖路径），按其中 port 打 `/json/version`，活着就**认领**该实例而不是自起；`engine` 非 chrome 的记录跳过 | 一次任务里出现两个 Chrome：宿主 launcher 与 vendored runtime 各有各的记录（`launcher.json` / `browser.json`），端点未注入时互不感知，runtime 会用 ego-lite-linux profile 再起一个。实测该机上 launcher.json 的 pid 已死、端口不通，而 browser.json 的实例在另一个端口活着——面板显示的和工具驱动的不是同一个窗口 |
 | `runtime/ego-browser/dist/out/index.js` `createBrowserFacade()` | 暴露 `newTab: newTab`（内部已有 `newTab(url='about:blank')` → `browserEgo().createTab(url)`） | issue #53：空任务空间没有 managed Page，`listTabs()` 为空/抛 `Not allowed`；preamble 需要直接建页的入口，不能依赖先列 tab 的 `openOrReuseTab` |
+| `runtime/ego-linux/src/chrome.mjs` `launchFlagsForPlatform()` | 把 `LAUNCH_FLAGS` 改为 `launchFlagsForPlatform(platform = process.platform)` 工厂产出；darwin 不含 `--force-device-scale-factor=1`，其余平台保留；`LAUNCH_FLAGS` 消费点不变，导出工厂供测试注入 | issue #143：DPR 被钉成 1 会让 Retina Mac 的 Chrome UI 半分辨率模糊；macOS 原生按 point 布局不需要该 flag，Linux/Windows HiDPI 桌面仍需它避免 1280 窗口被算成 853 CSS px |
+| `runtime/ego-linux/src/chrome.mjs` darwin 进程清理 | 新增 `listDarwinProcesses()`（`ps -ww -Ao pid=,command=`，10s 上限、失败返空）、纯函数 `matchProfileOwner()`（`--user-data-dir=` 边界正则 + 转义元字符）；`ownsOurProfile()` / `reapOrphanedBrowsers()` / `clearProfileLock()` 加 darwin 分支，后者调新增的 `killDarwinProfileOwners()` 后清 `Singleton*` | issue #125：macOS 无 `/proc`，三处依赖它导致孤儿 Chrome 的 profile 锁清不掉、profile 永久锁死；完整边界匹配避免误杀用户个人 Chrome，不用截断命令避免漏长路径 |
 | （其余 runtime 文件）| 与 vendoring 时一致 | 无后续本地改动 |
 
 ## 说明

@@ -577,6 +577,78 @@ describe("runtime chrome.mjs (macOS support)", () => {
     expect(src.includes("EGO_LINUX_USE_MOCK_KEYCHAIN")).toBeTruthy();
     expect(src.includes("--use-mock-keychain")).toBeTruthy();
   });
+
+  it("launchFlagsForPlatform('darwin') omits the DPR flag (#143)", async () => {
+    const { launchFlagsForPlatform } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(launchFlagsForPlatform("darwin")).not.toContain("--force-device-scale-factor=1");
+  });
+
+  it("launchFlagsForPlatform('linux') keeps the DPR flag (#143)", async () => {
+    const { launchFlagsForPlatform } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(launchFlagsForPlatform("linux")).toContain("--force-device-scale-factor=1");
+  });
+
+  it("LAUNCH_FLAGS is still produced by the platform factory (#143)", async () => {
+    const src = await readSrc();
+    expect(src.includes("const LAUNCH_FLAGS = launchFlagsForPlatform()")).toBeTruthy();
+  });
+
+  it("ownsOurProfile / reapOrphanedBrowsers / clearProfileLock have darwin branches (#125)", async () => {
+    const src = await readSrc();
+    for (const fn of ["ownsOurProfile", "reapOrphanedBrowsers", "clearProfileLock"]) {
+      const start = src.indexOf(`function ${fn}(`);
+      expect(start).toBeGreaterThan(-1);
+      expect(src.slice(start, start + 1200).includes('process.platform === "darwin"')).toBeTruthy();
+    }
+  });
+
+  it("darwin sweep uses ps -ww with a 10s bound and never pgrep (#125)", async () => {
+    const src = await readSrc();
+    const start = src.indexOf("export async function listDarwinProcesses()");
+    expect(start).toBeGreaterThan(-1);
+    const fn = src.slice(start, src.indexOf("\n}", start) + 2);
+    expect(fn.includes('"-ww"')).toBeTruthy();
+    expect(fn.includes('"-Ao"')).toBeTruthy();
+    expect(fn.includes("10000")).toBeTruthy();
+    expect(fn.includes("pgrep")).toBe(false);
+    expect(src.includes("pgrep")).toBe(false);
+  });
+});
+
+describe("runtime chrome.mjs (darwin profile-owner matching)", () => {
+  it("matches an exact --user-data-dir argument (#125)", async () => {
+    const { matchProfileOwner } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(
+      matchProfileOwner(
+        "/Applications/Google Chrome --user-data-dir=/Users/me/LibreAgent --class=ego-lite-linux",
+        "/Users/me/LibreAgent",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects a profile path that merely extends ours as a prefix (#125)", async () => {
+    const { matchProfileOwner } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(
+      matchProfileOwner("--user-data-dir=/Users/me/LibreAgent-other", "/Users/me/LibreAgent"),
+    ).toBe(false);
+  });
+
+  it("rejects a profile path that merely ends with ours as a suffix (#125)", async () => {
+    const { matchProfileOwner } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(
+      matchProfileOwner("--user-data-dir=/other/LibreAgent", "/Users/me/LibreAgent"),
+    ).toBe(false);
+  });
+
+  it("matches paths containing spaces and regex metacharacters (#125)", async () => {
+    const { matchProfileOwner } = await import("../runtime/ego-linux/src/chrome.mjs");
+    expect(
+      matchProfileOwner(
+        'chrome --user-data-dir=/Users/John Doe/Profile (2)+ --no-first-run',
+        "/Users/John Doe/Profile (2)+",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("runtime paths.mjs (macOS cookie paths)", () => {

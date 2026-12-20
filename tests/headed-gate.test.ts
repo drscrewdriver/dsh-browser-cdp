@@ -100,20 +100,22 @@ import {
 afterEach(() => { resetHeadlessRuntimeOverride(); });
 
 describe("shouldPromoteExplicitly: an explicit request vs the settings (T12)", () => {
+  // Explicit desktop platform/env throughout: a display-less runner (CI's
+  // ubuntu job) would otherwise read every one of these as "no display".
   it("promotes a headless instance, and says nothing about overriding", () => {
-    expect(shouldPromoteExplicitly(makeCfg())).toEqual({ promote: true });
+    expect(shouldPromoteExplicitly(makeCfg(), "win32", {})).toEqual({ promote: true });
   });
 
   it("wins over autoHeadedOnHuman=false (an explicit request IS the human's intent)", () => {
-    expect(shouldPromoteExplicitly(makeCfg({ autoHeadedOnHuman: false })).promote).toBe(true);
+    expect(shouldPromoteExplicitly(makeCfg({ autoHeadedOnHuman: false }), "win32", {}).promote).toBe(true);
   });
 
   it("promotes on a pinned headlessMode and reports overrode:'headless'", () => {
-    expect(shouldPromoteExplicitly(makeCfg({ headlessMode: "headless" }))).toEqual({ promote: true, overrode: "headless" });
+    expect(shouldPromoteExplicitly(makeCfg({ headlessMode: "headless" }), "win32", {})).toEqual({ promote: true, overrode: "headless" });
   });
 
   it("is a no-op when the instance is already headed", () => {
-    expect(shouldPromoteExplicitly(makeCfg({ localHeadless: false })).skipped).toBe("already headed");
+    expect(shouldPromoteExplicitly(makeCfg({ localHeadless: false }), "win32", {}).skipped).toBe("already headed");
   });
 
   it("cannot conjure a display", () => {
@@ -126,10 +128,10 @@ describe("shouldPromoteExplicitly: an explicit request vs the settings (T12)", (
 describe("promoteExplicitly: the effect (T12)", () => {
   it("opens exactly one window, then the state makes it a no-op", async () => {
     const { calls, open } = counter();
-    const first = await promoteExplicitly(ctx, makeCfg(), open);
+    const first = await promoteExplicitly(ctx, makeCfg(), open, "win32", {});
     expect(first.promoted).toBe(true);
     expect(calls.length).toBe(1);
-    const again = await promoteExplicitly(ctx, makeCfg(), open);
+    const again = await promoteExplicitly(ctx, makeCfg(), open, "win32", {});
     expect(again.promoted).toBe(false);
     expect(again.skipped).toBe("already headed");
     expect(calls.length).toBe(1);
@@ -137,14 +139,14 @@ describe("promoteExplicitly: the effect (T12)", () => {
 
   it("reports overrode:'headless' when the config pinned headless", async () => {
     const { calls, open } = counter();
-    const out = await promoteExplicitly(ctx, makeCfg({ headlessMode: "headless" }), open);
+    const out = await promoteExplicitly(ctx, makeCfg({ headlessMode: "headless" }), open, "win32", {});
     expect(out).toEqual({ promoted: true, overrode: "headless" });
     expect(calls.length).toBe(1);
   });
 
   it("a failed open is a receipt, not an error", async () => {
     const { open } = counter({ ok: false, error: "no window server" });
-    const out = await promoteExplicitly(ctx, makeCfg(), open);
+    const out = await promoteExplicitly(ctx, makeCfg(), open, "win32", {});
     expect(out.promoted).toBe(false);
     expect(out.skipped).toBe("no window server");
   });
@@ -153,7 +155,7 @@ describe("promoteExplicitly: the effect (T12)", () => {
 describe("withHeadedGate: the decorator (T12)", () => {
   it("runs the handler untouched when headed is absent (zero side effects)", async () => {
     const { calls, open } = counter();
-    const gated = withHeadedGate(ctx, makeCfg(), async () => ({ ok: true }), { openWindow: open });
+    const gated = withHeadedGate(ctx, makeCfg(), async () => ({ ok: true }), { openWindow: open, platform: "win32", env: {} });
     const out = await gated({} as Record<string, unknown>, {} as never);
     expect(out).toEqual({ ok: true });
     expect(calls.length).toBe(0);
@@ -162,14 +164,14 @@ describe("withHeadedGate: the decorator (T12)", () => {
   it("promotes BEFORE the call and merges the receipt into the result", async () => {
     const order: string[] = [];
     const open = async () => { order.push("promote"); return { ok: true }; };
-    const gated = withHeadedGate(ctx, makeCfg(), async () => { order.push("run"); return { ok: true } }, { openWindow: open });
+    const gated = withHeadedGate(ctx, makeCfg(), async () => { order.push("run"); return { ok: true } }, { openWindow: open, platform: "win32", env: {} });
     const out = await gated({ headed: true }, {} as never) as Record<string, unknown>;
     expect(order).toEqual(["promote", "run"]);
     expect(out).toEqual({ ok: true, promoted: true });
   });
 
   it("leaves a non-object result alone instead of spreading it", async () => {
-    const gated = withHeadedGate(ctx, makeCfg(), async () => "plain text" as unknown as { ok: boolean }, { openWindow: async () => ({ ok: true }) });
+    const gated = withHeadedGate(ctx, makeCfg(), async () => "plain text" as unknown as { ok: boolean }, { openWindow: async () => ({ ok: true }), platform: "win32", env: {} });
     expect(await gated({ headed: true }, {} as never)).toBe("plain text");
   });
 });

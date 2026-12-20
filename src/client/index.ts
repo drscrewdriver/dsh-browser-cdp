@@ -42,6 +42,9 @@ import { CLIENT_BUILD } from './build'
 // 侧栏元数据行（M1–M8）：词条在 locales.ts（字典文件，避开 locale 守卫的硬编码棘轮），
 // 格式化与 spaces 合并器在 space-meta.ts（零中文纯函数，Tab 与浮窗共用）。
 import { SPACE_META_EN, SPACE_META_ZH } from './locales'
+// 连接目标分节的形态/激活词条（T6）：同样住字典文件，不进 index.ts 的硬编码基线。
+import { LINK_FORM_EN, LINK_FORM_ZH } from './link-form-locale'
+import { activationChoices, formsOfRow, patchFor, readActivation, withReservation, withRow } from './link-form-view'
 import { createSpacesCoalescer, formatPageCount, formatSpaceMeta, joinMeta, truncateLastActive } from './space-meta'
 import { handoffBarModel, handoffButtonHint } from './handoff-bar'
 import { PHASE_CLASS, createPhaseTracker, sessionPhase } from './session-phase'
@@ -428,6 +431,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		// 只是词条本体留在 locales.ts，以便 locale 守卫把它们当作译文而不是硬编码。
 		Object.assign(watchEn, SPACE_META_EN)
 		Object.assign(watchZh, SPACE_META_ZH)
+		Object.assign(watchEn, LINK_FORM_EN)
+		Object.assign(watchZh, LINK_FORM_ZH)
 		/**
 		 * 动作药丸取词：host 送来的 {zh,en} 对，按当前界面语言挑一个。
 		 * 不塞进 watchEn/watchZh 是因为这些词**由 host 侧单一真源产生**
@@ -1825,8 +1830,17 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			const scope = props.scope
 			const h = React.createElement
 			const links = Array.isArray(value.links) ? value.links : []
-			const activeId = typeof value.activeTargetId === 'string' ? value.activeTargetId : ''
 			const cdpMode = typeof value.cdpMode === 'string' ? value.cdpMode : 'auto'
+			// P1-B（T6）：两个储备槽 + 每行形态徽标。面板只投影路由真正会用的东西：
+			// 空槽按 config 的规则从旧别名派生，写法一律迁到 split（写槽 + 清别名）。
+			const rawActivation = {
+				headed: typeof value.activeTargetIdHeaded === 'string' ? value.activeTargetIdHeaded : '',
+				headless: typeof value.activeTargetIdHeadless === 'string' ? value.activeTargetIdHeadless : '',
+				legacy: typeof value.activeTargetId === 'string' ? value.activeTargetId : '',
+			}
+			const activation = readActivation(links, rawActivation)
+			const headedChoices = activationChoices(links, 'headed')
+			const headlessChoices = activationChoices(links, 'headless')
 
 			const errState = React.useState('')
 			const errText = errState[0], setErrText = errState[1]
@@ -1851,6 +1865,27 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			const badgeStyle = { fontSize: '10px', fontWeight: 600, letterSpacing: '.04em', flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))', borderRadius: '6px', padding: '0 5px', lineHeight: '16px' }
 			const inputStyle = { font: 'inherit', fontSize: '12px', color: 'inherit', background: 'var(--dsw-alias-bg-module-platform, rgba(127,127,127,.08))', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.35))', borderRadius: '8px', padding: '3px 8px' }
 
+			const FORM_BADGE_KEY: Record<string, string> = { headed: 'formBadgeHeaded', headless: 'formBadgeHeadless', 'headless-shell': 'formBadgeShell' }
+			function formBadgeStyle(form: string) {
+				return { fontSize: '10px', fontWeight: 600, letterSpacing: '.04em', flex: '0 0 auto', borderRadius: '6px', padding: '0 5px', lineHeight: '16px',
+					border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25))',
+					color: form === 'headed' ? '#30d158' : form === 'headless-shell' ? '#ff9f0a' : 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))' }
+			}
+			// 一次选择 = 一次整组写：每个差异字段恰一次 set（宿主 inFlight/pending 合并）。
+			function commitActivation(next: any) {
+				const patch = patchFor(rawActivation, activation, next)
+				for (let pi = 0; pi < patch.length; pi++) void commitField(scope, patch[pi].field, patch[pi].value)
+			}
+			function slotOptions(choices: any, value: any) {
+				const opts = choices.map(function (c: any) {
+					return h('option', { key: c.id, value: c.id, disabled: c.disabled }, c.label)
+				})
+				// 值不在可选集里（行被删/形态被覆盖）时补一个占位项，避免 select 显示首项冒充已选。
+				if (value !== '' && !choices.some(function (c: any) { return c.id === value })) {
+					opts.unshift(h('option', { key: '__stale', value: value }, value + ' · ' + wt('linksFormStale')))
+				}
+				return opts
+			}
 			function writeLinks(next: any) {
 				commitField(scope, 'links', next).then(function (ok: any) {
 					if (ok === false) setErrText(wt('linksWriteFailed'))
@@ -1862,9 +1897,9 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				const res = addRow(links, buildCdpRow({ label: addLabel, endpoint: addEndpoint }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksEndpointInvalid')); return }
 				writeLinks(res.links)
-				if (activeId === '') {
+				if (activation.headed === '' && activation.headless === '') {
 					// 空序列的第一个目标入列即激活（无歧义）；后续行保持不自动激活。
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddLabel(''); setAddEndpoint(''); setErrText('')
 			}
@@ -1872,9 +1907,9 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				const res = addRow(links, buildCliRow({ label: '', cliPath: addCliPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddCliExists')); return }
 				writeLinks(res.links)
-				if (activeId === '') {
+				if (activation.headed === '' && activation.headless === '') {
 					// 空序列的第一个目标入列即激活（无歧义）；后续行保持不自动激活。
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddCliPath(''); setErrText('')
 			}
@@ -1882,9 +1917,9 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				const res = addRow(links, buildLpRow({ label: '', servePath: addLpPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddLpExists')); return }
 				writeLinks(res.links)
-				if (activeId === '') {
+				if (activation.headed === '' && activation.headless === '') {
 					// 空序列的第一个目标入列即激活（无歧义）；后续行保持不自动激活。
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddLpPath(''); setErrText('')
 			}
@@ -1892,8 +1927,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				const res = addRow(links, buildTabbitRow({ label: '', cliPath: addTabbitPath }))
 				if (res.code) { setErrText(res.code === 'link-limit-reached' ? limitText() : wt('linksAddTabbitExists')); return }
 				writeLinks(res.links)
-				if (activeId === '') {
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+				if (activation.headed === '' && activation.headless === '') {
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddTabbitPath(''); setErrText('')
 			}
@@ -1910,8 +1945,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 					return
 				}
 				writeLinks(res.links)
-				if (activeId === '') {
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+				if (activation.headed === '' && activation.headless === '') {
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddObscuraPath(''); setErrText('')
 			}
@@ -1926,18 +1961,19 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 					return
 				}
 				writeLinks(res.links)
-				if (activeId === '') {
-					void commitField(scope, 'activeTargetId', res.links[res.links.length - 1].id)
+				if (activation.headed === '' && activation.headless === '') {
+					commitActivation(withRow(activation, res.links[res.links.length - 1]))
 				}
 				setAddMoliPath(''); setErrText('')
 			}
 			function removeOne(row: any) {
 				const res = removeRow(links, row.id)
 				writeLinks(res.links)
-				// 删激活行 = 清空激活，不顺延（先 links 后 activeId；两次触发被
+				// 删激活行 = 清空命中的那个储备，不顺延（先 links 后槽位；两次触发被
 				// 宿主 inFlight/pending 合并，瞬态悬挂无害）。
-				if (res.removed && res.removed.id !== undefined && res.removed.id === activeId) {
-					void commitField(scope, 'activeTargetId', '')
+				const removedId = res.removed && res.removed.id !== undefined ? res.removed.id : null
+				if (removedId !== null) {
+					commitActivation({ headed: activation.headed === removedId ? '' : activation.headed, headless: activation.headless === removedId ? '' : activation.headless, source: 'split' })
 				}
 			}
 			function probeOne(row: any) {
@@ -1980,6 +2016,21 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			return h('div', { style: linksHeadStyle },
 				h('div', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.9))', padding: '2px 0 4px' } },
 					wt('linksTitle')),
+				// 两个激活下拉：有窗 / 无窗各自储备。空储备 = 该形态无目标，绝不回借另一形态。
+				h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+					h('span', { style: { fontSize: '11px', fontWeight: 600, color: '#30d158', flex: '0 0 auto' } }, wt('linksFormHeaded')),
+					h('select', { value: activation.headed, disabled: !writable, title: wt('linksFormHint'), style: inputStyle,
+						onChange: function (e: any) { commitActivation(withReservation(activation, 'headed', e.target.value)) } },
+						h('option', { value: '' }, wt('linksFormUnset')),
+						slotOptions(headedChoices, activation.headed)),
+					headedChoices.length === 0 ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))' } }, wt('linksFormNoTarget')) : null,
+					h('span', { style: { fontSize: '11px', fontWeight: 600, color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.85))', flex: '0 0 auto' } }, wt('linksFormHeadless')),
+					h('select', { value: activation.headless, disabled: !writable, title: wt('linksFormHint'), style: inputStyle,
+						onChange: function (e: any) { commitActivation(withReservation(activation, 'headless', e.target.value)) } },
+						h('option', { value: '' }, wt('linksFormUnset')),
+						slotOptions(headlessChoices, activation.headless)),
+					headlessChoices.length === 0 ? h('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.7))' } }, wt('linksFormNoTarget')) : null,
+					h('span', { style: badgeStyle, title: wt('linksFormHint') }, wt(activation.source === 'split' ? 'linksFormSplit' : 'linksFormLegacy'))),
 				links.length === 0
 					? h('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, rgba(127,127,127,.8))', padding: '2px 0' } },
 						wt('linksEmpty'))
@@ -1989,7 +2040,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 						const isTabbit = row.kind === 'tabbit-cli'
 						const isObscura = row.kind === 'obscura'
 						const isMoli = row.kind === 'moli'
-						const isActive = row.id !== undefined && row.id === activeId
+						// 双储备：任一条储备点名该行即为「已激活」（同一行可以同时占据两条）。
+						const isActive = row.id !== undefined && (row.id === activation.headed || row.id === activation.headless)
 						let probeBadge: any = null
 						if (row.probeStatus === 'ok' || row.probeStatus === 'error') {
 							probeBadge = h('span', { title: row.probeError || row.probeCode || '',
@@ -2003,6 +2055,10 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 									title: wt('linksEnabled'),
 									onToggle: function (next: boolean) { writeLinks(updateRow(links, row.id, { enabled: next })) } }),
 								h('span', { style: badgeStyle }, isCli ? 'CLI' : isLp ? wt('badgeLpHeadless') : isTabbit ? 'TABBIT' : isMoli ? wt('badgeMoli') : isObscura ? wt('badgeObscuraHeadless') : 'CDP'),
+								// 形态徽标：这一行**能**服侍哪种形态（推导 + 显式覆盖），路由只认这个集合。
+								formsOfRow(row).map(function (form: any) {
+									return h('span', { key: form, style: formBadgeStyle(form), title: wt('linksFormHint') }, wt(FORM_BADGE_KEY[form]))
+								}),
 								h(FamRowInput, { v: row.label || '', writable: writable, placeholder: wt('linksLabel'),
 									onCommit: function (v: any) { writeLinks(updateRow(links, row.id, { label: v })) } }),
 								probeBadge,
@@ -2011,7 +2067,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 									: h('button', { type: 'button', disabled: !writable || row.enabled === false,
 										title: row.enabled === false ? wt('linksDisabledHint') : undefined, style: btnStyle,
 										onClick: function () {
-											void commitField(scope, 'activeTargetId', row.id)
+											// 激活 = 该行能服侍的每条储备都指向它（只能服侍一条的，另一条保留原值）。
+											commitActivation(withRow(activation, row))
 											// 从受管本地切回目标序列：local 模式无视激活项，不同步模式就是点了没反应。
 											if (cdpMode === 'local') { void commitField(scope, 'cdpMode', 'auto') }
 										} },

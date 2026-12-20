@@ -11,9 +11,13 @@ describe("FamLinks v2 write discipline (source contracts)", () => {
     expect(end).toBeGreaterThan(start);
     const fn = source.slice(start, end);
     const linksWrite = fn.indexOf("writeLinks(res.links)");
-    const activeClear = fn.indexOf("commitField(scope, 'activeTargetId', '')");
+    // T6：删行清的是**命中的那条储备**（headed/headless 各自判），顺序仍是先 links 后槽位。
+    const activeClear = fn.indexOf("commitActivation({ headed: activation.headed === removedId");
     expect(linksWrite).toBeGreaterThan(-1);
     expect(activeClear).toBeGreaterThan(linksWrite);
+    // 旧别名路径必须消失：删行不许顺延、也不许写 legacy 单槽。
+    expect(fn).not.toMatch(/commitField\(scope, 'activeTargetId'/);
+    expect(fn).toMatch(/headless: activation\.headless === removedId \? '' : activation\.headless/);
   });
 
   it("row inputs commit on blur/Enter only — never per keystroke (each set is a host patch flush)", () => {
@@ -69,7 +73,10 @@ describe("FamLinks v2 write discipline (source contracts)", () => {
   });
 
   it("the first target added to an empty sequence activates itself", () => {
-    expect(source).toMatch(/activeId === ''/);
+    // T6：空的是**两条储备都空**才算空序列；新行按自身形态填它能服侍的槽。
+    expect(source).toMatch(/activation\.headed === '' && activation\.headless === ''/);
+    expect(source).toMatch(/commitActivation\(withRow\(activation, res\.links\[res\.links\.length - 1\]\)\)/);
+    expect(source).not.toMatch(/activeId === ''/);
   });
   it("the cast worker state file is plugin-namespaced (upstream ego-cast.json coexistence)", async () => {
     expect(source).toMatch(/void commitField\(scope, 'cdpMode', 'local'\)/);

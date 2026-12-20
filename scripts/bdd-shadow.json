@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 125,
-    "mirrors": 125,
-    "anchors": 616
+    "files": 127,
+    "mirrors": 127,
+    "anchors": 624
   },
   "mirrors": [
     {
@@ -172,6 +172,14 @@
     {
       "src": "src/client/index.ts",
       "mirror": "bdd/src/client/index.feature"
+    },
+    {
+      "src": "src/client/link-form-locale.ts",
+      "mirror": "bdd/src/client/link-form-locale.feature"
+    },
+    {
+      "src": "src/client/link-form-view.ts",
+      "mirror": "bdd/src/client/link-form-view.feature"
     },
     {
       "src": "src/client/locales.ts",

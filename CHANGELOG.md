@@ -1,3 +1,25 @@
+## 1.33.4 (2026-12-20)
+
+**修复：吸收 ego-browser 雷达确认的四处同款缺陷——Mac Retina 模糊、macOS 孤儿 Chrome 锁死、滚动读数滞后、worker 冷启动白等。**
+
+### 现象
+1. Mac Retina 上 `--force-device-scale-factor=1` 把 DPR 钉成 1，Chrome UI 以半分辨率渲染，界面发虚。
+2. macOS 没有 `/proc`，`ownsOurProfile()` / `reapOrphanedBrowsers()` / `clearProfileLock()` 三处依赖它，被 kill -9 的孤儿 Chrome 占着 `--user-data-dir`，profile 永久锁死，只能重启机器。
+3. `bcdp_scroll` 发一次 wheel 就读一次 `page.info()`：compositor 尚未应用时读数滞后一调用；到边界或被 preventDefault 时页面根本没动仍报 `ok:true`，调用方误判滚动成功。
+4. worker 冷启动崩溃时 `handle.done.catch(() => null)` 吞掉退出信号，面板白等满 8 秒。
+
+### 改了什么
+- **#143**：`LAUNCH_FLAGS` 改由 `launchFlagsForPlatform(platform)` 工厂产出；darwin 跳过 DPR flag，其余平台保留，`...LAUNCH_FLAGS` 消费点不变。
+- **#125**：新增 `listDarwinProcesses()`（`ps -ww -Ao pid=,command=`，10s 上限）与纯函数 `matchProfileOwner()`（`--user-data-dir=` 全边界正则 + 元字符转义）；三处 `/proc` 依赖补 darwin 分支，`clearProfileLock()` 经 `killDarwinProfileOwners()` 清 `Singleton*`。不用截断命令以免漏长路径，不用子串匹配以免误杀用户个人 Chrome。
+- **#110**：`bcdp_scroll` 动作前记 `__s0`，动作后 400ms 内每 50ms 轮询至连续两次 sx/sy 相同，回报 `before/after/moved/settled/atEnd/deltaX/deltaY`，并保留 `scrollX/scrollY` 向后兼容别名。
+- **#108**：`handle.done.finally(() => { workerExited = true }).catch(() => null)`，等待循环改 `while (!workerExited && Date.now() < deadline)`，worker 一退出立即结束等待；失败路径仍 `return null`。
+- 配套：`tests/env.test.ts` 新增工厂/纯函数与源码断言，新建 `tests/scroll-script.test.ts` 与 `tests/cast-server-worker-exit.test.ts`（后者含 revert 即红实测），`runtime/PATCHES.md` 登记 A/B 两行，BDD shadow 同步重生成。
+
+### 兼容性
+未设 viewport 的 Mac 用户才受益 #143：显式设 viewport 时 `viewportPrelude()` 仍按用户选择钉 DPR=1，行为不变。`bcdp_scroll` 原有调用方只读 `scrollX/scrollY`，本版保留这两个别名，新增字段为增量。#125 只在 darwin 生效，Linux/Windows 分支未动；未设相关条件的安装行为逐一不变。`lib/`、`bin/` 与 BDD shadow 由本仓重新生成并随提交。
+
+**English:** Absorbed four same-root defects confirmed by the ego-browser radar: (1) macOS Retina no longer gets DPR pinned to 1, so the Chrome UI renders at native resolution; (2) darwin process enumeration via `ps -ww` with exact profile-owner matching unblocks orphan-held profile locks on macOS; (3) `bcdp_scroll` now polls `page.info()` until the scroll settles and reports `moved/settled/atEnd/deltaX/deltaY` while keeping the legacy `scrollX/scrollY` aliases; (4) a worker that exits during cold start now interrupts the 8s port-wait instead of having its exit signal swallowed. All four changes have revert-red assertions.
+
 ## 1.33.3 (2026-12-19)
 
 **修复：插件自己的落盘路径跟随 `$DSH_HOME`，不再写死 `~/.dsh`（吸收 PR #41，@tomriddly）。**

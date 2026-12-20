@@ -1,3 +1,15 @@
+## 1.33.5-rc.18 (2026-12-20)
+
+**RC 18/23 — scrollX/scrollY 向后兼容别名。**
+
+### 本轮细分
+- 第 18 个 rc：scrollX/scrollY 向后兼容别名。承接 1.33.4 已封顶的四条修复（#143/#125/#110/#108），本次只做发版节奏上的极致细分，不改动 1.33.4 的代码，也不触碰线上 latest 与 dsh-* 线标签。
+
+### 兼容性
+rc 通道预发布，不影响 latest / dsh-* 线标签 / Latest 徽标；正式版 1.33.5 最后封顶。
+
+**English:** RC 18/23 — scrollX/scrollY 向后兼容别名. Published to the rc dist-tag; latest and dsh-* line tags are untouched.
+
 ## 1.33.5-rc.17 (2026-12-20)
 
 **RC 17/23 — deltaX/deltaY 增量。**

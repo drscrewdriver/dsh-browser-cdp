@@ -812,6 +812,24 @@ async function main(): Promise<void> {
         for (const [sid, tid] of focusTargetBySession) if (tid === targetId) focusTargetBySession.delete(sid)
         return sendJson(res, 200, { ok: true })
       }
+      // POST /api/screenshot — fresh high-resolution PNG of one tab. Unlike the
+      // screencast frames (capped width/JPEG), this asks the page directly for
+      // its real pixels so the fullscreen preview stays crisp when zoomed.
+      if (req.method === 'POST' && url.pathname === '/api/screenshot') {
+        if (!active) return sendJson(res, 409, { ok: false, error: 'no live browser' })
+        const body = await readJson(req)
+        const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : ''
+        if (targetId === '') return sendJson(res, 400, { ok: false, error: 'targetId required' })
+        try {
+          const shot = await active.sessions.call(targetId, 'Page.captureScreenshot', { format: 'png', fromSurface: true }, 15000) as { data?: string } | null
+          if (!shot || typeof shot.data !== 'string' || shot.data === '') {
+            return sendJson(res, 502, { ok: false, error: 'empty screenshot' })
+          }
+          return sendJson(res, 200, { ok: true, mime: 'image/png', dataUrl: 'data:image/png;base64,' + shot.data })
+        } catch (error) {
+          return sendJson(res, 502, { ok: false, error: (error as Error).message || String(error) })
+        }
+      }
       // POST /api/switch-tab — make one tab the browser's active target. Unlike
       // the passive frame capture, a user clicking a tab in the panel MEANS
       // "show me that tab", so activating it is the intended side effect; the

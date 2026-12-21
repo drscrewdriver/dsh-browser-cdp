@@ -12,11 +12,15 @@
     ".cjs"
   ],
   "expect": {
-    "files": 130,
-    "mirrors": 130,
-    "anchors": 638
+    "files": 131,
+    "mirrors": 131,
+    "anchors": 644
   },
   "mirrors": [
+    {
+      "src": "src/antibot-evidence.ts",
+      "mirror": "bdd/src/antibot-evidence.feature"
+    },
     {
       "src": "src/browser-fetch.ts",
       "mirror": "bdd/src/browser-fetch.feature"

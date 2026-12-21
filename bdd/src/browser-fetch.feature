@@ -5,7 +5,7 @@
 # @bdd-anchor: BrowserFetchErrorCode
 # @bdd-anchor: FetchRenderedErr
 # @bdd-anchor: ResolveUrlRequest
-# @bdd-hash: 3a803b8068ac
+# @bdd-hash: 8e2c29d489a4
 
 Feature: browser-fetch
   作为本仓维护者

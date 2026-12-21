@@ -32,6 +32,7 @@ import { defaultLauncherStatePath } from './cdp/launcher.ts'
 import { resolveEgoStateDir } from './login-import.ts'
 import { CdpClient } from './worker/cdp-client.ts'
 import { HUMAN_CHECK_PROBE } from './captcha.ts'
+import { detectVerificationPage, saveAntibotEvidence, verificationRecord, type VerificationRecord } from './antibot-evidence.ts'
 import { ensureQuickSearchChrome, escalateQuickSearchChromeToHeaded, noteQuickSearchSuccess, normalizeQuickSearchWindowMode, type ChromeSlotKey, type QuickSearchWindowMode } from './search-chrome.ts'
 
 // ── contract ─────────────────────────────────────────────────────────────────
@@ -154,6 +155,12 @@ export interface FetchRenderedOk {
    */
   humanCheck?: { detected: boolean; kind: string | null }
   /**
+   * Anti-bot evidence (1.35.0): present when the landed page carried verification signals
+   * (URL/title/body hints or humanCheck.detected). Holds the signal list, the saved evidence
+   * location (or why it failed) and a one-line note. Consumers decide whether to stop.
+   */
+  verification?: VerificationRecord
+  /**
    * 1.17.0: which browser runtime actually served this fetch. THIS IS NOT
    * the user's ego app — it is the ego-LITE CLI runtime (a system Chrome
    * with --class=ego-lite-linux and its own profile dir). kind is 'ego-lite'
@@ -177,6 +184,8 @@ export type BrowserFetchErrorCode =
 export interface FetchRenderedErr {
   ok: false
   error: { code: BrowserFetchErrorCode; message: string }
+  /** Anti-bot evidence for bot-wall errors (same shape as on FetchRenderedOk). */
+  verification?: VerificationRecord
 }
 
 /**
@@ -422,13 +431,35 @@ export function createBrowserFetchService(deps: BrowserFetchDeps = {}): BrowserF
       }
       if (!html) return err('nav-failed', 'rendered page produced empty DOM')
       const truncated = Buffer.byteLength(html, 'utf8') > byteCap
+      const pageHtml = truncated ? clipUtf8(html, byteCap) : html
+      const pageUrl = settledUrl ?? docUrl ?? req.url
+      // Anti-bot evidence at the transport layer: any caller's page (not only search) can
+      // land on a captcha/slider/consent wall. Record the raw page once per fetch.
+      const detection = detectVerificationPage(pageUrl, html)
+      const hcSignals = humanCheck.detected ? [`humanCheck:${humanCheck.kind ?? 'generic'}`] : []
+      const signals = [...new Set([...detection.signals, ...hcSignals])]
+      let verification: VerificationRecord | undefined
+      if (signals.length > 0) {
+        const evidence = saveAntibotEvidence({
+          url: req.url,
+          finalUrl: pageUrl,
+          statusCode,
+          html: pageHtml,
+          humanCheck,
+          htmlTruncated: truncated,
+          signals,
+          rootDir: path.join(deps.stateDir !== undefined ? deps.stateDir : resolveEgoStateDir(), 'anti-bot-evidence'),
+        })
+        verification = verificationRecord(signals, evidence)
+      }
       return {
         ok: true,
-        finalUrl: settledUrl ?? docUrl ?? req.url,
+        finalUrl: pageUrl,
         statusCode,
-        html: truncated ? clipUtf8(html, byteCap) : html,
+        html: pageHtml,
         truncated,
         humanCheck,
+        ...(verification ? { verification } : {}),
       }
     } catch (error) {
       return err('nav-failed', error instanceof Error ? error.message : String(error))
@@ -531,7 +562,9 @@ export function createBrowserFetchService(deps: BrowserFetchDeps = {}): BrowserF
                 continue
               }
             }
-            return finish(err('bot-wall', botWallMessage(req.url, wallKind, allowTakeover, tookOver, windowMode)))
+            const wall = err('bot-wall', botWallMessage(req.url, wallKind, allowTakeover, tookOver, windowMode) + (last.verification?.note ?? ''))
+            if (last.verification) wall.verification = last.verification
+            return finish(wall)
           }
           return finish(last)
         }
@@ -623,7 +656,9 @@ export function createBrowserFetchService(deps: BrowserFetchDeps = {}): BrowserF
         return err('no-redirect', `${url} did not resolve to a new address (final: ${final || '(empty)'})`)
       }
       if (res.humanCheck?.detected === true) {
-        return err('bot-wall', botWallMessage(final, res.humanCheck.kind ?? 'captcha', req.quickSearchOptions?.allowHeadedTakeover !== false, false))
+        const wall = err('bot-wall', botWallMessage(final, res.humanCheck.kind ?? 'captcha', req.quickSearchOptions?.allowHeadedTakeover !== false, false) + (res.verification?.note ?? ''))
+        if (res.verification) wall.verification = res.verification
+        return wall
       }
       return { ok: true, url: final }
     },

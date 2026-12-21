@@ -554,6 +554,21 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		function openFullscreenPreview(dataUrl: string, title: string): void {
 			if (typeof dataUrl !== 'string' || dataUrl === '') return
 			closeFullscreenPreview()
+			// Inject the overlay CSS at open-time instead of relying on the panel's
+			// stylesheet: the sidebar Tab path injects TAB_CSS, not PANEL_CSS, so a
+			// static rule would leave the layer unstyled (rendered at page bottom).
+			if (document.getElementById('dsh-ego-fs-styles') === null) {
+				const fsStyle = document.createElement('style')
+				fsStyle.id = 'dsh-ego-fs-styles'
+				fsStyle.textContent = '#dsh-ego-fullscreen { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column; background:rgba(10,10,12,.96); color:#f5f5f7; }' +
+					'.dsh-ego-fs-head { display:flex; align-items:center; gap:8px; padding:10px 14px; flex:0 0 auto; border-bottom:1px solid rgba(255,255,255,.08); }' +
+					'.dsh-ego-fs-title { font-size:12.5px; font-weight:600; flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
+					'.dsh-ego-fs-hint { font-size:11px; color:#86868b; flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
+					'.dsh-ego-fs-body { position:relative; flex:1 1 auto; overflow:hidden; cursor:grab; touch-action:none; }' +
+					'.dsh-ego-fs-body.dragging { cursor:grabbing; }' +
+					'.dsh-ego-fs-img { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; max-height:none; user-select:none; -webkit-user-select:none; pointer-events:none; border-radius:4px; box-shadow:0 8px 40px rgba(0,0,0,.55); }'
+				document.head.appendChild(fsStyle)
+			}
 			const layer = document.createElement('div')
 			layer.id = 'dsh-ego-fullscreen'
 			const head = document.createElement('div')

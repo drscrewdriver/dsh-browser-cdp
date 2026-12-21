@@ -8077,6 +8077,38 @@ async function main() {
 				for (const [sid, tid] of focusTargetBySession) if (tid === targetId) focusTargetBySession.delete(sid);
 				return sendJson(res, 200, { ok: true });
 			}
+			if (req.method === "POST" && url.pathname === "/api/screenshot") {
+				if (!active) return sendJson(res, 409, {
+					ok: false,
+					error: "no live browser"
+				});
+				const body = await readJson(req);
+				const targetId = typeof body?.targetId === "string" ? body.targetId.trim() : "";
+				if (targetId === "") return sendJson(res, 400, {
+					ok: false,
+					error: "targetId required"
+				});
+				try {
+					const shot = await active.sessions.call(targetId, "Page.captureScreenshot", {
+						format: "png",
+						fromSurface: true
+					}, 15e3);
+					if (!shot || typeof shot.data !== "string" || shot.data === "") return sendJson(res, 502, {
+						ok: false,
+						error: "empty screenshot"
+					});
+					return sendJson(res, 200, {
+						ok: true,
+						mime: "image/png",
+						dataUrl: "data:image/png;base64," + shot.data
+					});
+				} catch (error) {
+					return sendJson(res, 502, {
+						ok: false,
+						error: error.message || String(error)
+					});
+				}
+			}
 			if (req.method === "POST" && url.pathname === "/api/switch-tab") {
 				const body = await readJson(req);
 				const targetId = typeof body?.targetId === "string" ? body.targetId : "";

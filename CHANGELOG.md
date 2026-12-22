@@ -1,3 +1,24 @@
+## 1.36.0 (2026-12-22)
+
+**浮窗观察三项缺陷修复（issue #55）：watch 租约不再丢失或永久锁死，停更黄条不再每秒闪烁，空闲条不再误报「agent 正在操作」。**
+
+### 修复
+- 新增 `src/client/watch-lease.ts`：统一首获/续约/切换/重连/停止状态机，请求带超时与 AbortSignal，重试有上限且退避，显式重连重置阶梯；首次失败不再永久 latch，关闭后 1.5 秒内重开也会重新取得租约。
+- 新增 `src/client/live-view.ts`：停更黄条节点终身复用，`createStalePill` 未挂载即可先更新状态；`renderLiveMain` 按依赖 key 复用 DOM，1 Hz `spaces` 心跳只更新数值字段，不再整块重建导致黄条闪隐与图片闪动。
+- `src/client/handoff-bar.ts` / `locales.ts`：区分 `owner=none`（`handoffWaiting`）与 `owner=agent`（`handoffAgentControl`）文案，移除误导性的 `handoffIdle`；空闲时仍保留「我接手」入口。
+- 新增回归测试 `tests/watch-lease.test.ts`、`tests/live-view.test.ts` 并扩充 `tests/handoff-bar.test.ts`，覆盖超时/写失败/重试上限/重连/目标切换、黄条稳定节点与 handoff 文案。
+
+**English:** Fixes all three floating-watch defects (issue #55). A new `src/client/watch-lease.ts` owns start/renew/switch/reconnect/stop with timeouts, AbortSignal, bounded backoff and a retry ladder reset on explicit reconnect or target change; failed starts are no longer latched and a stop/reopen within 1.5s re-acquires the lease. `src/client/live-view.ts` keeps the stale pill node stable and keys `renderLiveMain` DOM reuse so the 1 Hz `spaces` heartbeat no longer rebuilds the panel (which made the yellow pill and images flicker). The handoff bar distinguishes `owner=none` (`handoffWaiting`) from `owner=agent` (`handoffAgentControl`) and drops `handoffIdle`, while keeping the take-over entry available. New regression suites cover watch-lease timeouts/write failures/retry cap/reconnect/target change, stale-pill stability and handoff copy.
+
+**本地受管浏览器的存活判据改为「端口 + 实例身份」：pid 不再是复用/停止/探活的否决条件（issue #56）。** Windows 上 detached 启动记录的 pid 可能是随即退出的 wrapper，真实浏览器仍占着调试端口与 profile；旧判据据此误判「浏览器已死」，导致每次 `bcdp_*` 都冷启动并撞 profile 锁。
+
+### 修复
+- `src/cdp/launcher.ts`：复用判据改为「记录的 endpoint 应答 `/json/version` 且实例身份匹配」，删去 `isAlive(pid)` 前置；旧记录（无 `instanceId`）命中后回填探到的身份；冷启动写记录带上 `instanceId`（`webSocketDebuggerUrl` 尾段 uuid）。
+- 停止（`stopLocalBrowser`）：记录 pid 已死但真实浏览器仍占端口时，按端口反查监听进程（win32 `netstat -ano -p tcp`，新文件 `src/cdp/port-owner.ts`）并 kill-tree；等待条件改为「端点静默且候选 pid 均不存活」；端口应答身份不符时不杀任何监听者、只丢记录。引擎切换统一走该停止路径。
+- `localBrowserInfo()` 改为异步、按端口判活；7 处调用方（卸载 / `managedBrowserIsUp` / `ensureManagedBrowser` / 面板停止 / 空闲 reaper / `readLocalAttachState` / doctor）逐一 `await`，`ensureManagedBrowser` 删除重复的二次探测。
+
+**English:** The liveness contract for the locally managed browser is now "port + instance identity": the recorded pid is never a veto for reuse, stop or liveness probes (issue #56). On Windows the detached spawn pid may be a wrapper that exits immediately while the real browser keeps the debugging port and profile lock; the old pid-based check misjudged it as dead and cold-started on every `bcdp_*` call. Reuse now requires the recorded endpoint to answer `/json/version` with a matching instance identity (legacy records are backfilled); stop finds the real listener by port (`netstat -ano -p tcp` on win32, new `src/cdp/port-owner.ts`) and kills its tree, waiting for endpoint silence plus candidate-pid death; a port answering as a different instance is never killed. Engine switches go through the same stop path. `localBrowserInfo()` is now async and port-based; all 7 call sites await it and `ensureManagedBrowser` drops its duplicate second probe.
+
 ## 1.35.0 (2026-12-21)
 
 **反机器人验证取证下沉到传输层：`browser-fetch` 在渲染页结果上附带 `verification` 记录，并把疑似验证页落盘为 `page.html` + `meta.json`。** 以 `next` 通道发布（不设 Latest 徽标、跳过 dsh-* 线标签），`latest` 维持 1.33.5。

@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 131,
-    "mirrors": 131,
-    "anchors": 644
+    "files": 134,
+    "mirrors": 134,
+    "anchors": 659
   },
   "mirrors": [
     {
@@ -110,6 +110,10 @@
       "mirror": "bdd/src/cdp/page.feature"
     },
     {
+      "src": "src/cdp/port-owner.ts",
+      "mirror": "bdd/src/cdp/port-owner.feature"
+    },
+    {
       "src": "src/cdp/proxy-base.ts",
       "mirror": "bdd/src/cdp/proxy-base.feature"
     },
@@ -194,6 +198,10 @@
       "mirror": "bdd/src/client/link-form-view.feature"
     },
     {
+      "src": "src/client/live-view.ts",
+      "mirror": "bdd/src/client/live-view.feature"
+    },
+    {
       "src": "src/client/locales.ts",
       "mirror": "bdd/src/client/locales.feature"
     },
@@ -220,6 +228,10 @@
     {
       "src": "src/client/star-row-copy.ts",
       "mirror": "bdd/src/client/star-row-copy.feature"
+    },
+    {
+      "src": "src/client/watch-lease.ts",
+      "mirror": "bdd/src/client/watch-lease.feature"
     },
     {
       "src": "src/config.ts",

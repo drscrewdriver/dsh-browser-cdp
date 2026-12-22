@@ -5,7 +5,7 @@
 # @bdd-anchor: obscuraSessionFor
 # @bdd-anchor: disposeObscuraSession
 # @bdd-anchor: coveredFailure
-# @bdd-hash: 29def3fe7dc4
+# @bdd-hash: de13ffaa5db7
 
 Feature: obscura/tools
   作为本仓维护者

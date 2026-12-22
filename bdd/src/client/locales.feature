@@ -1,7 +1,7 @@
 # @bdd-source: src/client/locales.ts
 # @bdd-anchor: SPACE_META_EN
 # @bdd-anchor: SPACE_META_ZH
-# @bdd-hash: ae459e362cd6
+# @bdd-hash: 6f067c06557a
 
 Feature: client/locales
   作为本仓维护者

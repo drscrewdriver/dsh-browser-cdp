@@ -5,7 +5,7 @@
 # @bdd-anchor: HandoffBarModel
 # @bdd-anchor: handoffBarModel
 # @bdd-anchor: handoffButtonHint
-# @bdd-hash: 8a64b4c4d9ef
+# @bdd-hash: 77b9ec0d442a
 
 Feature: client/handoff-bar
   作为本仓维护者

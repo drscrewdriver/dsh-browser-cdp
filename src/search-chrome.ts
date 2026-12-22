@@ -31,6 +31,7 @@ import path from 'node:path'
 import { buildLaunchArgs, discoverChromeBinary } from './cdp/launcher.ts'
 import { resolveEgoStateDir } from './login-import.ts'
 import { selectEgressProxy, type ProbeDeps } from './proxy-group.ts'
+import { withSlotLock } from './slot-lock.ts'
 
 /**
  * 池槽位标识。粒度**锁死**：
@@ -361,6 +362,11 @@ export async function resolveSlotProxy(options: QuickSearchOptions = {}): Promis
 }
 
 export async function ensureQuickSearchChrome(options: QuickSearchOptions = {}): Promise<QuickSearchEndpoint> {
+  const key = options.slotKey ?? DEFAULT_SLOT_KEY
+  return withSlotLock(statePathFor(options.stateDir, key), () => ensureQuickSearchChromeLocked(options))
+}
+
+async function ensureQuickSearchChromeLocked(options: QuickSearchOptions = {}): Promise<QuickSearchEndpoint> {
   const stateDir = options.stateDir
   const key = options.slotKey ?? DEFAULT_SLOT_KEY
   const resolved = await resolveSlotProxy(options)
@@ -489,13 +495,16 @@ function armIdleTimer(slot: Slot, keepAliveMs?: number): void {
   const ms = keepAliveMs ?? 90_000
   if (ms <= 0) return
   const stateDir = stateDirOf(slot)
-  slot.idleTimer = setTimeout(() => { void shutdownSlot(stateDir, slot.key) }, ms)
+  slot.idleTimer = setTimeout(() => {
+    void withSlotLock(statePathFor(stateDir, slot.key), () => shutdownSlot(stateDir, slot.key))
+  }, ms)
   slot.idleTimer.unref?.()
 }
 
 /**
  * 关掉指定槽并清其状态文件。幂等，永不抛。
  *
+ * 调用方必须已持有 `withSlotLock(statePathFor(stateDir, key))`。
  * `stateDir` 缺省时从该槽的 `record.profileDir` 反推（profileDir 一定是 `<stateDir>/search-profile-…`）。
  */
 async function shutdownSlot(stateDir: string | undefined, key: ChromeSlotKey): Promise<void> {
@@ -553,7 +562,8 @@ export async function shutdownQuickSearchChrome(
 ): Promise<void> {
   const key = slotKey ?? DEFAULT_SLOT_KEY
   const slot = slots.get(key)
-  await shutdownSlot(stateDir ?? (slot ? stateDirOf(slot) : undefined), key)
+  const dir = stateDir ?? (slot ? stateDirOf(slot) : undefined)
+  await withSlotLock(statePathFor(dir, key), () => shutdownSlot(dir, key))
 }
 
 /** 有头接管的结果（`ok:false` 永不抛，调用方只需看 reason）。 */
@@ -601,6 +611,7 @@ async function clearProfileLocks(profileDir: string): Promise<void> {
  * 所以已经攒下的 cookie（含人工过验证码后拿到的放行 cookie）跟着过去。
  *
  * 永不抛：起不来就 `{ok:false, reason}`，由调用方决定前缀（`escalate-failed:` / `revert-failed:`）。
+ * 调用方必须已持有 `withSlotLock(statePathFor(dir, key))`；内部走 Locked 版，避免重入死锁。
  */
 async function respawnSlot(
   dir: string | undefined,
@@ -614,7 +625,7 @@ async function respawnSlot(
   await waitForPidGone(rec.pid, options.timeoutMs)
   await clearProfileLocks(profileBefore)
   try {
-    const endpoint = await ensureQuickSearchChrome({
+    const endpoint = await ensureQuickSearchChromeLocked({
       stateDir: dir,
       slotKey: key,
       proxy: (rec.proxy ?? '').trim(),
@@ -649,6 +660,17 @@ export async function escalateQuickSearchChromeToHeaded(
   options: { keepAliveMs?: number; chromePath?: string; timeoutMs?: number } = {},
 ): Promise<QuickSearchEscalation> {
   const key = slotKey ?? DEFAULT_SLOT_KEY
+  const entry = slots.get(key)
+  const dir = stateDir ?? (entry ? stateDirOf(entry) : undefined)
+  return withSlotLock(statePathFor(dir, key), () => escalateQuickSearchChromeToHeadedLocked(dir, key, options))
+}
+
+async function escalateQuickSearchChromeToHeadedLocked(
+  stateDir: string | undefined,
+  slotKey: ChromeSlotKey,
+  options: { keepAliveMs?: number; chromePath?: string; timeoutMs?: number },
+): Promise<QuickSearchEscalation> {
+  const key = slotKey
   const entry = slots.get(key)
   const rec = entry?.record ?? (await readRecord(statePathFor(stateDir, key)))
   // 槽不存在（内存没有、磁盘也没有）→ 没有「升级」可言，交回调用方
@@ -714,6 +736,17 @@ export async function revertQuickSearchChromeToHeadless(
 ): Promise<QuickSearchRevert> {
   const key = slotKey ?? DEFAULT_SLOT_KEY
   const entry = slots.get(key)
+  const dir = stateDir ?? (entry ? stateDirOf(entry) : undefined)
+  return withSlotLock(statePathFor(dir, key), () => revertQuickSearchChromeToHeadlessLocked(dir, key, options))
+}
+
+async function revertQuickSearchChromeToHeadlessLocked(
+  stateDir: string | undefined,
+  slotKey: ChromeSlotKey,
+  options: { keepAliveMs?: number; chromePath?: string; timeoutMs?: number },
+): Promise<QuickSearchRevert> {
+  const key = slotKey
+  const entry = slots.get(key)
   const rec = entry?.record ?? (await readRecord(statePathFor(stateDir, key)))
   if (!rec) return { ok: false, reverted: false, successStreak: 0, headless: false, reason: 'slot-not-running' }
   if (!entry && rec.pid > 0 && !isAlive(rec.pid)) {
@@ -758,6 +791,17 @@ export async function noteQuickSearchSuccess(
 ): Promise<QuickSearchRevert> {
   const key = slotKey ?? DEFAULT_SLOT_KEY
   const entry = slots.get(key)
+  const dir = stateDir ?? (entry ? stateDirOf(entry) : undefined)
+  return withSlotLock(statePathFor(dir, key), () => noteQuickSearchSuccessLocked(dir, key, options))
+}
+
+async function noteQuickSearchSuccessLocked(
+  stateDir: string | undefined,
+  slotKey: ChromeSlotKey,
+  options: { revertAfter?: number; keepAliveMs?: number; chromePath?: string; timeoutMs?: number },
+): Promise<QuickSearchRevert> {
+  const key = slotKey
+  const entry = slots.get(key)
   // 落了盘的槽状态目录是确定的；既没有内存槽、也没给 stateDir → 不写盘（永不猜用户的真实路径）
   const dir = stateDir ?? (entry ? stateDirOf(entry) : undefined)
   const file = dir === undefined ? null : statePathFor(dir, key)
@@ -775,7 +819,7 @@ export async function noteQuickSearchSuccess(
   if (streak < threshold) {
     return { ok: true, reverted: false, successStreak: streak, headless: false, pid: rec.pid, port: rec.port, profileDir: rec.profileDir }
   }
-  return revertQuickSearchChromeToHeadless(stateDir, key, options)
+  return revertQuickSearchChromeToHeadlessLocked(stateDir, key, options)
 }
 
 /**
@@ -787,11 +831,12 @@ export async function noteQuickSearchSuccess(
  */
 export async function shutdownAllQuickSearchChrome(stateDir?: string): Promise<void> {
   for (const [key, slot] of [...slots.entries()]) {
-    await shutdownSlot(stateDir ?? stateDirOf(slot), key)
+    const dir = stateDir ?? stateDirOf(slot)
+    await withSlotLock(statePathFor(dir, key), () => shutdownSlot(dir, key))
   }
   const dir = stateDir ?? resolveEgoStateDir()
   for (const file of await listSlotStateFiles(dir)) {
-    await killStaleRecordFromDisk(file)
+    await withSlotLock(file, () => killStaleRecordFromDisk(file))
   }
 }
 

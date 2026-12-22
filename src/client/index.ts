@@ -29,6 +29,8 @@ import { shouldShowGen1SettingsGear } from './gen1-gate'
 import { GuidePanel, GuideRestartButton, guideSteps, isGuideSkipped } from './guide'
 import { BROWSER_CDP_GUIDE_STEPS } from './guide-steps'
 import { mountStarRow } from './star-row-copy'
+import { createWatchLease, type WatchLeaseReply, type WatchWireKind } from './watch-lease'
+import { createStalePill, stalePillView, liveMainKey, type StalePill, type StalePillCopy } from './live-view'
 
 /**
  * Which CLIENT bundle is running, shown next to the panel title.
@@ -2529,13 +2531,6 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 					metaEl.hidden = metaEl.textContent === ''
 				}
 				const watchClientId = 'floating-' + Math.random().toString(36).slice(2)
-				let watchStarted = false, watchTargetId: any = null, watchRenewTimer: any = null, watchStopTimer: any = null, watchRequest: any = null
-				// Watch-loop guards. The old code re-entered syncWatch from an in-flight
-				// request's `finally`, and re-armed a 5 s renew even after a refusal —
-				// measured: 1728 POSTs to /watch/start, every one a 409. `unsupported`
-				// latches the first refusal; `pendingTarget` remembers one switch.
-				let watchUnsupported = false, watchRequestTarget: any = null, watchRequestPendingTarget: any = null
-				const watchRequestPending: any = null
 				let captureBackend = 'cdp', streamGeneration = 0, streamState = 'idle', streamMessage = '', streamMime = 'video/mp4; codecs="avc1.42E01E"', videoCleanup: any = null
 				let streamEngineUnsupported = false
 				const effectiveVisible = () => !panel.hidden
@@ -2553,52 +2548,54 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 					captureBackend = nextBackend; streamGeneration = nextGeneration; streamState = nextState; streamMessage = status.message || status.code || ''; streamMime = nextMime; streamEngineUnsupported = nextUnsupported
 					if (changed) { stopVideo(); const current = lastList.find((s) => s.targetId === (selectedTabId || currentActiveId)); if (current) renderLiveMain(current, selectedTabId !== null) }
 				}
-				const requestWatch = (route: any, body: any) => {
-					if (watchRequest) return null
-					watchRequest = postJson(route, body).finally(() => { watchRequest = null })
-					return watchRequest
-				}
-				const syncWatch = (targetId: any) => {
-					if (disposed || !effectiveVisible() || !targetId) return
-					// CDP screencast does not exist on CLI channels (tabbit / ego-cli /
-					// lightpanda): frames arrive over the SSE poll instead. Asking
-					// `/watch/start` there returns 409, and the old retry chain turned
-					// that into a request storm (observed: 1728 POSTs, all 409).
-					const kind = panelLink && panelLink.kind ? String(panelLink.kind) : ''
-					if (kind === 'tabbit-cli' || kind === 'ego-cli' || kind === 'lightpanda') return
-					if (watchUnsupported) return
-					if (watchStopTimer) { window.clearTimeout(watchStopTimer); watchStopTimer = null }
-					if (watchStarted && watchTargetId === targetId) return
-					if (watchRequest) {
-						// One in-flight request at a time; do NOT re-enter on settle —
-						// that loop is what hammered the host.
-						if (watchRequestTarget !== targetId) watchRequestPendingTarget = targetId
-						return
+				// postWatch normalizes fetch results into the lease reply shape: HTTP non-2xx,
+				// network exceptions, and Abort all settle as {ok:false, error}, and signal is
+				// passed through transparently — a hung port no longer drags down the caller.
+				const postWatch = async (kind: WatchWireKind, body: Record<string, unknown>, signal?: AbortSignal): Promise<WatchLeaseReply> => {
+					const route = kind === 'start' ? WATCH_START_ROUTE : WATCH_STOP_ROUTE
+					try {
+						const res = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}), signal })
+						const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
+						return { ...json, ok: res.ok && json.ok !== false, httpStatus: res.status, error: typeof json.error === 'string' ? json.error : (res.ok ? undefined : `HTTP ${res.status}`) }
+					} catch (err) {
+						return { ok: false, error: err instanceof Error ? err.message : String(err) }
 					}
-					const request = requestWatch(watchStarted ? WATCH_SWITCH_ROUTE : WATCH_START_ROUTE, { clientId: watchClientId, targetId }) as any
-					if (!request) return
-					watchRequestTarget = targetId
-					request.then((status: any) => {
-						// A refusal (409 etc.) means this channel/session cannot stream:
-						// remember it and stop asking instead of retrying every 5 s.
-						if (!status || status.ok === false) { watchUnsupported = true; if (watchRenewTimer) { window.clearInterval(watchRenewTimer); watchRenewTimer = null } return }
-						watchStarted = true
-						watchTargetId = status.targetId || targetId
-						if (watchTargetId !== targetId) { selectedTabId = null; currentActiveId = watchTargetId }
-						applyCaptureStatus(status)
-						if (!effectiveVisible()) stopWatch(true)
-						const pending = watchRequestPendingTarget
-						watchRequestPendingTarget = null
-						if (pending && pending !== watchTargetId) syncWatch(pending)
-					}).catch(() => { watchUnsupported = true })
-					// Renew only something that actually streams.
-					if (!watchRenewTimer) watchRenewTimer = window.setInterval(() => { if (watchStarted && effectiveVisible() && watchTargetId) { const renewal = requestWatch(WATCH_START_ROUTE, { clientId: watchClientId, targetId: watchTargetId }); if (renewal) renewal.then(applyCaptureStatus).catch(() => {}) } }, 5000)
 				}
-				const stopWatch = (immediate: any) => {
-					if (watchRenewTimer) { window.clearInterval(watchRenewTimer); watchRenewTimer = null }
-					const stop = () => { watchStopTimer = null; watchStarted = false; watchTargetId = null; postJson(WATCH_STOP_ROUTE, { clientId: watchClientId }).catch(() => {}) }
-					if (immediate) stop(); else { if (watchStopTimer) window.clearTimeout(watchStopTimer); watchStopTimer = window.setTimeout(stop, 1500) }
-				}
+				// The watch lease state machine lives in ./watch-lease (single-flight + token, timeout
+				// Abort, bounded backoff, 1.5s grace stop). Here we only wire callbacks:
+				// onStatus → capture status; onAcquired → reset stale baseline (renew never reaches it);
+				// onError → record the failure reason for the yellow bar.
+				let liveReconnectPending = false
+				let liveWatchError: string | null = null
+				const watchLease = createWatchLease({
+					clientId: watchClientId,
+					transport: { post: postWatch },
+					visible: effectiveVisible,
+					supported: () => {
+						// CDP screencast does not exist on CLI channels (tabbit / ego-cli /
+						// lightpanda): frames arrive over the SSE poll instead. Asking
+						// `/watch/start` there returns 409, and the old retry chain turned
+						// that into a request storm (observed: 1728 POSTs, all 409).
+						const kind = panelLink && panelLink.kind ? String(panelLink.kind) : ''
+						return !(kind === 'tabbit-cli' || kind === 'ego-cli' || kind === 'lightpanda')
+					},
+					onStatus: (reply) => { applyCaptureStatus(reply) },
+					onAcquired: (_reply, targetId) => {
+						// Successful acquire/switch/reconnect: reset the stale baseline.
+						liveStaleLastTs = Date.now()
+						if (liveStaleTargetId !== targetId) {
+							liveStaleTargetId = targetId
+							// Host returned a different target: align panel selection (old syncWatch semantics).
+							if (targetId !== (selectedTabId || currentActiveId)) { selectedTabId = null; currentActiveId = targetId }
+						}
+						liveReconnectPending = false
+						liveWatchError = null
+					},
+					onError: (message) => {
+						liveReconnectPending = false
+						liveWatchError = message
+					},
+				})
 
 				// ── browser interaction: map panel pointer → real browser pixels ──
 				const INPUT_ROUTE = bcdpRoute('/api/bcdp/input')
@@ -2920,7 +2917,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 							selectedTabId = s.targetId
 							pinned = null
 							renderLiveMain(s, true)
-							syncWatch(s.targetId)
+							watchLease.sync(s.targetId)
 							// No cached picture for this tab: ask the host for one instead of
 							// showing "暂无截图" until it happens to become active.
 							if (!frameCache.has(s.targetId)) {
@@ -3087,7 +3084,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						focusSessionId: ownerOf(current.targetId)?.sessionId ?? null,
 						handoffOwner: lastLeaseOwner
 					})
-					syncWatch(current.targetId)
+					watchLease.sync(current.targetId)
 					setTitle(sel ? wt('title') : wt('titleLive'))
 					renderLiveMain(current, sel)
 				}
@@ -3107,32 +3104,54 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				// host has not said, so fall back to 2× the 3s CLI cadence). The
 				// pill is recomputed on a 1s timer because the whole point is to
 				// notice the ABSENCE of frames — no event fires for silence.
-				let liveStaleEl: any = null
-				let liveStaleLabelEl: any = null
+				let liveStalePill: StalePill | null = null
 				let liveStaleLastTs = 0
+				let liveStaleTargetId: any = null
 				let liveStaleAfterMs = 0
 				const staleBudget = () => (liveStaleAfterMs > 0 ? liveStaleAfterMs : 6000)
-				const updateStalePill = () => {
-					if (!liveStaleEl || !liveStaleEl.isConnected) return
-					const last = liveStaleLastTs
-					const age = last > 0 ? Date.now() - last : 0
-					const stale = last > 0 && age > staleBudget()
-					if (!stale) {
-						liveStaleEl.style.display = 'none'
-						liveStaleEl.classList.remove('is-stale')
-						return
-					}
-					liveStaleEl.style.display = ''
-					liveStaleEl.classList.add('is-stale')
-					const mins = Math.max(1, Math.round(age / 60000))
-					if (liveStaleLabelEl) {
-						liveStaleLabelEl.textContent = `${wt('staleTitle')} · ${wt('staleAgo', { n: mins })}`
-					}
+				// Copy is injected via wt() (task_10): the module itself never hardcodes zh/en.
+				const stalePillCopy = (): StalePillCopy => ({
+					staleTitle: wt('staleTitle'),
+					staleAgo: (mins) => wt('staleAgo', { n: mins }),
+					reconnecting: wt('staleSent'),
+					reconnect: wt('staleReconnect'),
+					reconnectFailed: (reason) => wt('staleReconnectFailed', { reason }),
+				})
+				const refreshStalePill = () => {
+					if (!liveStalePill) return
+					liveStalePill.update(stalePillView({
+						pending: liveReconnectPending,
+						error: liveWatchError,
+						lastTs: liveStaleLastTs,
+						now: Date.now(),
+						budget: staleBudget(),
+					}, stalePillCopy()))
 				}
 				if (staleTicker !== null) window.clearInterval(staleTicker)
-				staleTicker = window.setInterval(updateStalePill, 1000)
+				staleTicker = window.setInterval(refreshStalePill, 1000)
 
+				let liveViewEl: HTMLElement | null = null
+				let renderedLiveKey: string | null = null
 				const renderLiveMain = (current: any, isPinned: any) => {
+					// Early-exit key: only render fields participate (./live-view liveMainKey);
+					// heartbeat fields like lastActive/capturing do not — 1 Hz never rebuilds.
+					const key = liveMainKey({
+						current,
+						isPinned: !!isPinned,
+						trackAll,
+						captureBackend,
+						streamGeneration,
+						streamState,
+						streamMime,
+						streamEngineUnsupported,
+						hasFrame: captureBackend === 'ffmpeg' || frameCache.has(current.targetId),
+					})
+					if (liveViewEl && renderedLiveKey === key && liveViewEl.parentNode === body) {
+						// View still in the DOM and fields unchanged: refresh the meta row only.
+						metaRow = current
+						paintMeta()
+						return
+					}
 					body.innerHTML = ''
 					const view = document.createElement('div')
 					view.className = 'dsh-ego-liveview' + (isPinned ? '' : ' is-live')
@@ -3146,28 +3165,27 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 					// silently by design (the last frame is kept instead of blanking
 					// the panel), so without this the panel rendered a 66-minute-old
 					// picture as if it were live — from a tab that no longer existed.
-					const staleEl = document.createElement('div')
-					staleEl.className = 'dsh-ego-stalepill'
-					staleEl.style.display = 'none'
-					const staleLabel = document.createElement('span')
-					staleLabel.className = 'dsh-ego-stalelabel'
-					staleEl.appendChild(staleLabel)
-					const staleBtn = document.createElement('button')
-					staleBtn.type = 'button'
-					staleBtn.className = 'dsh-ego-back'
-					staleBtn.textContent = wt('staleReconnect')
-					staleBtn.addEventListener('click', () => {
-						staleBtn.textContent = wt('staleSent')
-						// A fresh EventSource re-subscribes to the host frame route and
-						// the poller's watchdog resets its guard on the same nudge, so
-						// one click revives a stalled pipeline.
-						try { openStream() } catch {}
-					})
-					staleEl.appendChild(staleBtn)
-					view.appendChild(staleEl)
-					liveStaleEl = staleEl
-					liveStaleLabelEl = staleLabel
-					updateStalePill()
+					// The pill node is created once and lives forever (./live-view): re-renders
+					// only MOVE the node, never rebuild it — that is what stops the flicker.
+					if (!liveStalePill) {
+						liveStalePill = createStalePill(document, stalePillCopy(), () => {
+							// Reconnect = re-ensure the watch lease + reopen SSE; the bar enters
+							// pending, and onAcquired resets the baseline on success.
+							liveReconnectPending = true
+							liveWatchError = null
+							refreshStalePill()
+							// A fresh EventSource re-subscribes to the host frame route and
+							// the poller's watchdog resets its guard on the same nudge, so
+							// one click revives a stalled pipeline.
+							try { openStream() } catch {}
+							watchLease.reconnect(selectedTabId || currentActiveId)
+						})
+						liveStalePill.root.className = 'dsh-ego-stalepill'
+						liveStalePill.label.className = 'dsh-ego-stalelabel'
+						liveStalePill.button.type = 'button'
+						liveStalePill.button.className = 'dsh-ego-back'
+					}
+					view.appendChild(liveStalePill.root)
 					const t = document.createElement('div')
 					t.className = 'dsh-ego-livetitle'
 					t.textContent = current.title || (current.url || wt('newTab'))
@@ -3375,6 +3393,9 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 					metaEl.hidden = metaEl.textContent === ''
 					view.appendChild(metaEl)
 					body.appendChild(view)
+					liveViewEl = view
+					renderedLiveKey = key
+					refreshStalePill()
 				}
 
 				// ── spaces loading ────────────────────────────────────────────
@@ -3541,9 +3562,11 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 							// Fresh frame ⇒ clear the stale label immediately
 							// instead of waiting up to 1s for the ticker.
 							if (Number.isFinite(m.ts)) {
-								liveStaleLastTs = m.ts
-								if (Number.isFinite(m.staleAfterMs) && m.staleAfterMs > 0) liveStaleAfterMs = m.staleAfterMs
-								updateStalePill()
+																if (liveStaleTargetId == null || m.targetId === liveStaleTargetId) {
+									liveStaleLastTs = m.ts
+									if (Number.isFinite(m.staleAfterMs) && m.staleAfterMs > 0) liveStaleAfterMs = m.staleAfterMs
+								}
+								refreshStalePill()
 							}
 						} catch {}
 					})
@@ -3840,7 +3863,7 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						}).catch(() => {})
 						refresh()
 						openStream()
-						if (currentActiveId) syncWatch(selectedTabId || currentActiveId)
+						if (currentActiveId) watchLease.sync(selectedTabId || currentActiveId)
 					} else {
 						panel.classList.remove('dsh-ego-panel-open')
 						// after the close transition ends, fully hide to free layout.
@@ -3852,7 +3875,7 @@ clearTimeout((panel as any)._dshHideT)
 						}, 280)
 						try { if (sse) sse.close() } catch {}
 						sse = null
-						stopWatch(false)
+						watchLease.deactivate()
 						stopVideo()
 					}
 					try { localStorage.setItem(OPEN_KEY, open ? '1' : '0') } catch {}
@@ -3991,7 +4014,7 @@ clearTimeout((panel as any)._dshHideT)
 				panel.hidden = true
 				fab.classList.remove('on')
 				refresh()
-				const onVisibility = () => { if (document.visibilityState !== 'hidden' && !panel.hidden) { if (!sse) openStream(); syncWatch(selectedTabId || currentActiveId) } }
+				const onVisibility = () => { if (document.visibilityState !== 'hidden' && !panel.hidden) { if (!sse) openStream(); watchLease.sync(selectedTabId || currentActiveId) } }
 				document.addEventListener('visibilitychange', onVisibility)
 
 				return () => {
@@ -4001,9 +4024,7 @@ clearTimeout((panel as any)._dshHideT)
 					if (followTimer) window.clearTimeout(followTimer)
 					if (reconnectFallbackTimer) window.clearTimeout(reconnectFallbackTimer)
 					document.removeEventListener('visibilitychange', onVisibility)
-					if (watchRenewTimer) window.clearInterval(watchRenewTimer)
-					if (watchStopTimer) window.clearTimeout(watchStopTimer)
-					stopWatch(true); stopVideo()
+					watchLease.dispose(); stopVideo()
 					keyboardProxy.dispose()
 					try { pickCtl.disable() } catch {}
 					try { if (sse) sse.close() } catch {}

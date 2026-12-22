@@ -46,7 +46,7 @@ describe('the handoff bar is wired into the panel, not just importable', () => {
   })
 
   it('keeps every word of the strip in the dictionary files', () => {
-    for (const key of ['handoffTitle', 'handoffDetail', 'handoffIdle', 'handoffRelease', 'handoffTakeover', 'handoffReleaseHint', 'handoffTakeoverHint']) {
+    for (const key of ['handoffTitle', 'handoffDetail', 'handoffWaiting', 'handoffAgentControl', 'handoffRelease', 'handoffTakeover', 'handoffReleaseHint', 'handoffTakeoverHint']) {
       expect(LOCALES, `${key} missing from the en dictionary`).toContain(`${key}:`)
     }
     // zh 与 en 必须成对：只有 en 时中文面板会显示英文（回退不是错误，但那是残缺）。

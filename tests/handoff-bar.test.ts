@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { handoffBarModel, handoffButtonHint } from '../src/client/handoff-bar.ts'
+import { SPACE_META_EN, SPACE_META_ZH } from '../src/client/locales.ts'
 
 // 面板横幅是「人正拿着页面」这件事唯一的可视证据。它算错一边，后果都具体：该亮的
 // 不亮，人就不知道 agent 已被自己的接管封住了；不该亮的亮，人就以为页面被抢走了。
@@ -59,5 +60,39 @@ describe('handoff bar model', () => {
   it('names the hint for each verb', () => {
     expect(handoffButtonHint('release')).toBe('handoffReleaseHint')
     expect(handoffButtonHint('takeover')).toBe('handoffTakeoverHint')
+  })
+})
+
+describe('handoff bar idle copy by owner', () => {
+  it('names the waiting state for owner=none', () => {
+    const bar = handoffBarModel({ owner: 'none', handoffActive: false, remainingMs: 0 })
+    expect(bar.titleKey).toBe('handoffWaiting')
+  })
+
+  it('names agent control for owner=agent', () => {
+    const bar = handoffBarModel({ owner: 'agent', handoffActive: false, remainingMs: 0 })
+    expect(bar.titleKey).toBe('handoffAgentControl')
+  })
+
+  it('keeps the active banner untouched for a human holding the lease', () => {
+    const bar = handoffBarModel({ owner: 'human', handoffActive: true, remainingMs: 61_400 })
+    expect(bar.active).toBe(true)
+    expect(bar.titleKey).toBe('handoffTitle')
+    expect(bar.buttons.map((b) => b.op)).toEqual(['release'])
+  })
+
+  it('falls back to agent-control copy for a released human', () => {
+    const bar = handoffBarModel({ owner: 'human', handoffActive: false, remainingMs: 0 })
+    expect(bar.titleKey).toBe('handoffAgentControl')
+    expect(bar.buttons.map((b) => b.op)).toEqual(['takeover'])
+  })
+
+  it('ships both idle keys in zh and en and drops handoffIdle', () => {
+    expect(SPACE_META_EN.handoffWaiting).toBe('Waiting')
+    expect(SPACE_META_EN.handoffAgentControl).toBe('The agent has control')
+    expect(SPACE_META_ZH.handoffWaiting).toBe('等待指令')
+    expect(SPACE_META_ZH.handoffAgentControl).toBe('agent 持有控制权')
+    expect('handoffIdle' in SPACE_META_EN).toBe(false)
+    expect('handoffIdle' in SPACE_META_ZH).toBe(false)
   })
 })

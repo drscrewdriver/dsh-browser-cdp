@@ -86,11 +86,13 @@ export function handoffBarModel(lease: HandoffLeaseView | null | undefined, now:
     }
   }
   // 空闲/agent 持有：给一个安静的「我接手」，它是人从观看切到操作的入口。
+  // 文案按 owner 分：没人持有 = 等待指令；agent 持有（含已释放的空闲态）= agent 持有控制权。
+  // 不再用进行时「正在操作 / is driving」——那会让人以为 agent 正在改页面。
   return {
     show: true,
     active: false,
     tone: 'idle',
-    titleKey: 'handoffIdle',
+    titleKey: owner === 'none' ? 'handoffWaiting' : 'handoffAgentControl',
     titleParams: {},
     detailKey: '',
     detailParams: {},

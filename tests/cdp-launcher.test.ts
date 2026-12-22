@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { buildLaunchArgs, buildServeArgs, discoverChromeBinary, discoverLightpandaBinary, launchLocalBrowser, stopLocalBrowser, windowsEnvChromeCandidates, WSL_LAUNCH } from '../src/cdp/launcher.ts'
+import { buildLaunchArgs, buildServeArgs, discoverChromeBinary, discoverLightpandaBinary, launchLocalBrowser, localBrowserInfo, stopLocalBrowser, windowsEnvChromeCandidates, WSL_LAUNCH } from '../src/cdp/launcher.ts'
 
 /** T2.12 — binary discovery is platform-table driven with explicit override. */
 describe('launcher binary discovery', () => {
@@ -277,10 +277,121 @@ describe('launcher lifecycle', () => {
   it('stop kills the recorded tree and drops the registry (T2.14)', async () => {
     const f = fakeIo({ port: 9444, pid: 4242 })
     await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, f.io)
-    f.io.isAlive = () => false
-    const stop = await stopLocalBrowser({ statePath: 'C:/fake/launcher.json' }, f.io)
+    // Pid alive, port silent (browser dying): stop kills the tree, waits it out.
+    let endpointUp = true
+    const io = {
+      ...f.io,
+      listenerPid: () => null,
+      fetchVersion: async (url: string) => (endpointUp ? f.io.fetchVersion(url) : { ok: false }),
+      killTree: (pid: number) => { endpointUp = false; f.io.killTree(pid) },
+    }
+    const stop = await stopLocalBrowser({ statePath: 'C:/fake/launcher.json' }, io)
     expect(stop).toMatchObject({ ok: true, code: 'stopped' })
+    expect(f.calls).toContain('kill:4242')
     expect(f.io.exists('C:/fake/launcher.json')).toBe(false)
+  })
+
+  // ── issue #56: liveness = port + instance identity, never the recorded pid ──
+
+  it('reuses the recorded instance when the recorded pid is dead but the port answers (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    const first = await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, f.io)
+    expect(first.ok).toBe(true)
+    // The wrapper pid exits right after spawn (issue #56) while the real
+    // browser keeps listening on the recorded port.
+    f.io.isAlive = () => false
+    const second = await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, f.io)
+    expect(second).toMatchObject({ ok: true, reused: true, pid: 4242 })
+    expect(f.spawned).toHaveLength(1)
+  })
+
+  it('does not reuse when the port answers with a different instance identity (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome', instanceId: 'A',
+    }))
+    // Pid alive AND port answering — the old criterion would reuse blindly —
+    // but the endpoint belongs to a DIFFERENT browser instance.
+    const io = { ...f.io, isAlive: () => true, fetchVersion: async () => ({ ok: true, instanceId: 'B' }) }
+    const out = await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, io)
+    expect(out.ok).toBe(true)
+    expect(out).toMatchObject({ reused: false })
+    expect(f.spawned).toHaveLength(1)
+    expect(f.calls.some((c) => c.startsWith('kill:'))).toBe(false)
+  })
+
+  it('reuses a legacy record without instanceId and backfills the probed identity (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome',
+    }))
+    const io = { ...f.io, isAlive: () => false, fetchVersion: async () => ({ ok: true, instanceId: 'uuid-xyz' }) }
+    const out = await launchLocalBrowser({ chromePath: 'C:/x/chrome.exe', statePath: 'C:/fake/launcher.json' }, io)
+    expect(out).toMatchObject({ ok: true, reused: true })
+    expect(f.spawned).toHaveLength(0)
+    expect(JSON.parse(f.state['C:/fake/launcher.json']!).instanceId).toBe('uuid-xyz')
+  })
+
+  it('stop kills the real listener found by port when the recorded pid is dead (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome',
+    }))
+    let endpointUp = true
+    const io = {
+      ...f.io,
+      isAlive: () => false,
+      listenerPid: () => 777,
+      fetchVersion: async () => (endpointUp ? { ok: true } : { ok: false }),
+      killTree: (pid: number) => { if (pid === 777) endpointUp = false; f.calls.push(`kill:${pid}`) },
+    }
+    const stop = await stopLocalBrowser({ statePath: 'C:/fake/launcher.json' }, io)
+    expect(stop).toMatchObject({ ok: true, code: 'stopped' })
+    expect(f.calls).toContain('kill:777')
+    expect(f.io.exists('C:/fake/launcher.json')).toBe(false)
+  })
+
+  it('stop does not kill anything when the port answers with a different identity (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome', instanceId: 'A',
+    }))
+    const io = {
+      ...f.io,
+      isAlive: () => true,
+      listenerPid: () => 777,
+      fetchVersion: async () => ({ ok: true, instanceId: 'B' }),
+    }
+    const stop = await stopLocalBrowser({ statePath: 'C:/fake/launcher.json' }, io)
+    expect(stop).toMatchObject({ ok: true, code: 'stopped' })
+    expect(f.calls.some((c) => c.startsWith('kill:'))).toBe(false)
+    expect(f.io.exists('C:/fake/launcher.json')).toBe(false)
+  })
+
+  it('localBrowserInfo reports alive when the pid is dead but the port answers (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome',
+    }))
+    const io = { ...f.io, isAlive: () => false }
+    const info = await localBrowserInfo('C:/fake/launcher.json', io)
+    expect(info).toEqual({ endpoint: 'http://127.0.0.1:9444', pid: 4242 })
+  })
+
+  it('localBrowserInfo reports null when the port is silent (issue #56)', async () => {
+    const f = fakeIo({ port: 9444, pid: 4242 })
+    f.io.writeFile('C:/fake/launcher.json', JSON.stringify({
+      pid: 4242, port: 9444, userDataDir: 'C:/fake/profile', endpoint: 'http://127.0.0.1:9444',
+      startedAt: 1000, engine: 'chrome',
+    }))
+    const io = { ...f.io, isAlive: () => true, fetchVersion: async () => ({ ok: false }) }
+    const info = await localBrowserInfo('C:/fake/launcher.json', io)
+    expect(info).toBeNull()
   })
 })
 
@@ -298,6 +409,9 @@ describe('lightpanda managed serve', () => {
       removeFile: (p: string) => { delete state[p] },
       isAlive: (pid: number) => alive.has(pid),
       killTree: (pid: number) => { alive.delete(pid); options.onKill?.() },
+      // Hermetic: the default listenerPid would run a REAL netstat lookup on
+      // win32 hosts and find unrelated listeners (issue #56 test hygiene).
+      listenerPid: () => null,
       spawn: (bin: string, args: readonly string[], env?: Record<string, string>) => {
         const pid = 4242
         alive.add(pid)

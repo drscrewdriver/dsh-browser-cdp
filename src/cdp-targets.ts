@@ -26,7 +26,7 @@ import type { BrowserLink, BrowserLinkKind, CdpLink, CdpMode, EgoCliLink, Lightp
 import { discoverWebSocketUrl, normalizeEndpoint, type CdpErrorCode } from './cdp/endpoint.ts'
 import { coerceWindowForms, supportsForm, type FormDerivation, type WindowForm } from './cdp/window-form.ts'
 import { engineOf, type EngineId } from './cdp/capabilities.ts'
-import { launchLocalBrowser, localBrowserInfo } from './cdp/launcher.ts'
+import { launchLocalBrowser, localBrowserInfo, localBrowserRecord } from './cdp/launcher.ts'
 import type { CliLinkIo } from './cdp/cli-link.ts'
 // Runtime registry (R1): the per-kind readiness logic lives behind this lookup,
 // so this module keeps exactly ONE place that knows a link kind can differ.
@@ -1009,8 +1009,27 @@ export async function refreshLocalProbe(input: {
     engine: undefined,
     resolvedAt: now(),
   }
-  const info = localBrowserInfo(undefined, input.launcherIo as never)
-  if (info === null) return cache.patch(suggested)
+  const info = await localBrowserInfo(undefined, input.launcherIo as never)
+  if (info === null) {
+    // Issue #56: null = the endpoint did not confirm OUR instance. A record may
+    // still exist though — that "recorded but unreachable" state is exactly what
+    // makes a duplicate-Chrome diagnosis possible; plain `local` would clobber
+    // it (the regression this branch guards).
+    const record = localBrowserRecord(undefined, input.launcherIo as never)
+    if (record === null) return cache.patch(suggested)
+    const diag = await probeEndpoint(record.endpoint, { timeoutMs: input.timeoutMs, now })
+    return cache.patch({
+      ...suggested,
+      status: 'unreachable',
+      endpoint: record.endpoint,
+      engine: undefined,
+      code: 'local-launch-not-ready',
+      message: diag.ok
+        ? `managed local browser pid ${record.pid} is recorded but its endpoint answered as a different instance: ${diag.message}`
+        : `managed local browser pid ${record.pid} is recorded but its endpoint did not answer: ${diag.message}`,
+      latencyMs: diag.latencyMs,
+    })
+  }
   const probe = await probeEndpoint(info.endpoint, { timeoutMs: input.timeoutMs, now })
   if (probe.ok && probe.wsUrl) {
     return cache.patch({

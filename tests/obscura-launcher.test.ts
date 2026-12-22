@@ -106,7 +106,16 @@ describe('obscura serve singleton & stop', () => {
   it('stops the recorded serve and leaves no pid behind', async () => {
     const alive = { value: true }
     const events: string[] = []
-    const io = ioWith({ pid: 777, port: 9335, endpoint: 'http://127.0.0.1:9335', engine: 'obscura' }, alive, events)
+    // Issue #56: stop now waits for the ENDPOINT to go silent (plus candidate
+    // pids to die), so the fake must model the browser actually dying — an
+    // immortal endpoint with a constant clock would spin forever.
+    let endpointUp = true
+    const io = {
+      ...ioWith({ pid: 777, port: 9335, endpoint: 'http://127.0.0.1:9335', engine: 'obscura' }, alive, events),
+      listenerPid: () => null,
+      fetchVersion: async () => (endpointUp ? { ok: true } : { ok: false }),
+      killTree: () => { events.push('kill'); alive.value = false; endpointUp = false },
+    }
     const out = await stopLocalBrowser({ graceMs: 50 }, io)
     expect(out.ok).toBe(true)
     expect(alive.value).toBe(false)

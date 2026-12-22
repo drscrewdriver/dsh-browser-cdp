@@ -430,7 +430,7 @@ async function dispatch(session: ObscuraSession, toolName: string, args: Record<
     case 'bcdp_doctor': {
       const version = await session.version()
       const { localBrowserInfo } = await import('../cdp/launcher.ts')
-      const live = localBrowserInfo()
+      const live = await localBrowserInfo()
       const storageDir = meta.storageDir !== undefined && meta.storageDir !== '' ? meta.storageDir : ''
       return {
         ok: true,

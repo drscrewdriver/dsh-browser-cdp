@@ -102,7 +102,7 @@ describe("launcher record reading (stale pid must stay visible)", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("localBrowserInfo hides a record whose pid died, localBrowserRecord keeps it", () => {
+  it("localBrowserInfo hides a record whose endpoint is silent, localBrowserRecord keeps it", async () => {
     writeFileSync(statePath, JSON.stringify({
       pid: 999_999,
       port: 1772,
@@ -111,9 +111,11 @@ describe("launcher record reading (stale pid must stay visible)", () => {
       startedAt: 1,
       engine: "chrome",
     }));
-    // "may I reuse this?" -> no. "was there ever a browser?" -> yes, and that
-    // difference is what makes a duplicate-Chrome state diagnosable.
-    expect(localBrowserInfo(statePath)).toBeNull();
+    // Issue #56: liveness is the endpoint answering /json/version, not the pid.
+    // Nothing listens on 1772 -> "may I reuse this?" -> no. "was there ever a
+    // browser?" -> yes, and that difference is what makes a duplicate-Chrome
+    // state diagnosable.
+    expect(await localBrowserInfo(statePath)).toBeNull();
     expect(localBrowserRecord(statePath)).toMatchObject({ port: 1772, endpoint: "http://127.0.0.1:1772" });
   });
 });

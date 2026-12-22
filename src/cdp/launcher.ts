@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { pluginCacheRoot } from '../dsh-home.ts'
 import { obscuraFontArgv, resolveObscuraFontPlan, type FontProbe } from '../fonts.ts'
 import type { MoliLayout } from '../types.ts'
+import { windowsListenerPid } from './port-owner.ts'
 
 // ── injectable IO ───────────────────────────────────────────────────────────
 
@@ -36,8 +37,11 @@ export interface LaunchIo {
   removeFile?: (path: string) => void
   isAlive?: (pid: number) => boolean
   killTree?: (pid: number) => void
+  /** PID listening on a TCP port (issue #56). win32: netstat lookup finds the
+   *  REAL browser when the recorded pid was a wrapper that exited. */
+  listenerPid?: (port: number) => number | null
   spawn?: (bin: string, args: readonly string[], env?: Record<string, string>) => { pid: number }
-  fetchVersion?: (url: string) => Promise<{ ok: boolean }>
+  fetchVersion?: (url: string) => Promise<{ ok: boolean; instanceId?: string }>
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   makePort?: () => Promise<number>
@@ -80,9 +84,22 @@ const defaultIo = (): Required<LaunchIo> => ({
     return { pid: child.pid ?? 0 }
   },
   fetchVersion: async (url) => {
-    const res = await fetch(url)
-    return { ok: res.ok }
+    // Issue #56: the timeout keeps a port that accepts TCP but never answers
+    // HTTP from dragging the caller down; the body carries the instance
+    // identity (webSocketDebuggerUrl tail) used for reuse/stop matching.
+    const res = await fetch(url, { signal: AbortSignal.timeout(1500) })
+    if (!res.ok) return { ok: false }
+    try {
+      const json = (await res.json()) as { webSocketDebuggerUrl?: string }
+      const ws = json.webSocketDebuggerUrl
+      if (typeof ws !== 'string' || ws === '') return { ok: true }
+      const tail = new URL(ws).pathname.split('/').filter(Boolean).pop()
+      return { ok: true, ...(tail ? { instanceId: tail } : {}) }
+    } catch {
+      return { ok: true }
+    }
   },
+  listenerPid: (port) => (process.platform === 'win32' ? windowsListenerPid(port) : null),
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   euid: () => (typeof process.geteuid === 'function' ? process.geteuid() : -1),
@@ -805,6 +822,12 @@ export interface LauncherRecord {
   /** Managed serve backend (obscura/moli) — cookie/profile dir the serve was started with. */
   storageDir?: string
   /**
+   * Issue #56 — instance identity: the tail uuid of the /json/version
+   * webSocketDebuggerUrl. Unique per browser start, stable across reconnects.
+   * Absent on legacy records; backfilled on the first successful reuse probe.
+   */
+  instanceId?: string
+  /**
    * Moli backend — the layout the serve was started with. A capability switch,
    * so a reuse must compare it: `mock` cannot screenshot, and silently keeping
    * a mock serve after the user asks for `lazy` would look like a broken plugin.
@@ -846,11 +869,36 @@ function readRecord(path: string, io: ReturnType<typeof defaultIo>): LauncherRec
       // Managed serve backends (obscura/moli) — the serve's own identity, so the
       // doctor can report pid/port/profile without re-reading anything else.
       ...(asLaunchEngine(parsed.engine) !== 'chrome' && typeof parsed.storageDir === 'string' ? { storageDir: parsed.storageDir } : {}),
+      ...(typeof parsed.instanceId === 'string' ? { instanceId: parsed.instanceId } : {}),
       ...(parsed.engine === 'moli' ? { layout: asMoliLayout(parsed.layout) } : {}),
     }
   } catch {
     return null
   }
+}
+
+/**
+ * Issue #56 — the single liveness contract: a managed browser is alive when
+ * its recorded endpoint answers /json/version AND the instance identity
+ * matches. The recorded pid is NEVER a liveness criterion (it may be a
+ * wrapper that exits right after spawn); pids are only kill candidates.
+ */
+async function probeVersion(io: ReturnType<typeof defaultIo>, record: Pick<LauncherRecord, 'port'>): Promise<{ ok: boolean; instanceId?: string }> {
+  try {
+    return await io.fetchVersion(`http://127.0.0.1:${record.port}/json/version`)
+  } catch {
+    return { ok: false }
+  }
+}
+
+/**
+ * Identity gate: a missing instanceId on EITHER side is compatible (legacy
+ * records, endpoints without webSocketDebuggerUrl). Both present and unequal
+ * means the port belongs to a different browser instance.
+ */
+function identityMatches(record: Pick<LauncherRecord, 'instanceId'>, probe: { instanceId?: string }): boolean {
+  if (record.instanceId === undefined || probe.instanceId === undefined) return true
+  return record.instanceId === probe.instanceId
 }
 
 // ── launch / stop ───────────────────────────────────────────────────────────
@@ -928,14 +976,26 @@ export async function launchLocalBrowser(
   // T2.13 — reuse only OUR recorded instance, and only while it still answers
   // — and only when it is the SAME engine the caller asked for.
   const record = readRecord(statePath, ioImpl)
-  if (record && record.engine !== engine && ioImpl.isAlive(record.pid)) {
+  if (record && record.engine !== engine) {
     // Engine switch: the previous managed instance loses the singleton slot.
-    ioImpl.killTree(record.pid)
-    ioImpl.removeFile(statePath)
+    // Issue #56: stop it through the port-aware path — the recorded pid may
+    // be a dead wrapper while the real browser still holds port/profile.
+    await stopLocalBrowser({ statePath }, ioImpl)
   }
   const live = readRecord(statePath, ioImpl)
-  if (live && live.engine === engine && ioImpl.isAlive(live.pid) && (await ioImpl.fetchVersion(`http://127.0.0.1:${live.port}/json/version`)).ok) {
-    return { ok: true, reused: true, endpoint: live.endpoint, pid: live.pid, port: live.port }
+  if (live && live.engine === engine) {
+    // Issue #56: liveness = the endpoint answers AND the identity matches.
+    // The recorded pid is never consulted here.
+    const probe = await probeVersion(ioImpl, live)
+    if (probe.ok && identityMatches(live, probe)) {
+      if (live.instanceId === undefined && probe.instanceId !== undefined) {
+        // Legacy record: backfill the probed identity so future switches are exact.
+        ioImpl.writeFile(statePath, JSON.stringify({ ...live, instanceId: probe.instanceId }, null, 2))
+      }
+      return { ok: true, reused: true, endpoint: live.endpoint, pid: live.pid, port: live.port }
+    }
+    // Probe failed, or the port belongs to another instance: cold-start on a
+    // fresh port. Never kill the listener, never treat it as reusable.
   }
 
   let bin: string
@@ -1016,9 +1076,14 @@ export async function launchLocalBrowser(
   // (issue #19). A dead pid with a silent port still keeps polling until
   // the deadline — the successor process may be about to bind it.
   let spawnPidGone = false
+  let readyProbe: { ok: boolean; instanceId?: string } = { ok: false }
   for (;;) {
     let versionOk = false
-    try { versionOk = (await ioImpl.fetchVersion(`${endpoint}/json/version`)).ok } catch { /* not up yet */ }
+    try {
+      const probe = await ioImpl.fetchVersion(`${endpoint}/json/version`)
+      versionOk = probe.ok
+      if (versionOk) readyProbe = probe
+    } catch { /* not up yet */ }
     if (versionOk) break
     if (!ioImpl.isAlive(pid)) spawnPidGone = true
     if (now() >= deadline) {
@@ -1040,6 +1105,8 @@ export async function launchLocalBrowser(
     pid, port, userDataDir, endpoint, startedAt: now(),
     headless: options.localHeadless === true,
     engine,
+    // Issue #56: persist the instance identity the readiness probe saw.
+    ...(readyProbe.instanceId !== undefined ? { instanceId: readyProbe.instanceId } : {}),
   } satisfies LauncherRecord & { headless: boolean }, null, 2))
   return { ok: true, reused: false, endpoint, pid, port }
 }
@@ -1242,8 +1309,16 @@ export async function launchMoliServe(
 }
 
 /**
- * Stop the managed instance: kill-tree, wait for the pid to disappear, drop
- * the registry entry. T2.14 — the reaper and plugin unmount both call this.
+ * Stop the managed instance: kill-tree, wait for the endpoint to go silent
+ * AND every kill candidate to die, drop the registry entry. T2.14 — the
+ * reaper and plugin unmount both call this.
+ *
+ * Issue #56: the recorded pid may be a wrapper that exited while the REAL
+ * browser still holds the port/profile. Ownership and liveness come from
+ * the endpoint probe; pids (recorded + the port's actual listener on
+ * win32) are only kill candidates. A port answering as a DIFFERENT
+ * instance is never killed — the record is simply dropped.
+ *
  * Lightpanda on win32 rides `wsl.exe`, and taskkill /T does not reach the
  * Linux-side process — add a targeted pkill of OUR serve argv as backstop.
  */
@@ -1255,28 +1330,50 @@ export async function stopLocalBrowser(
   const statePath = options.statePath ?? defaultLauncherStatePath()
   const record = readRecord(statePath, ioImpl)
   if (!record) return { ok: true, code: 'not-running' }
-  if (ioImpl.isAlive(record.pid)) {
-    ioImpl.killTree(record.pid)
-    if (record.engine === 'lightpanda' && process.platform === 'win32') {
-      try {
-        nodeSpawn('wsl.exe', ['--', 'sh', '-c', `pkill -f 'lightpanda serve --host 127.0.0.1 --port ${record.port}' || true`], { stdio: 'ignore' }).unref()
-      } catch { /* best-effort */ }
-    }
-    const deadline = ioImpl.now() + (options.graceMs ?? 5000)
-    while (ioImpl.isAlive(record.pid) && ioImpl.now() < deadline) {
-      await ioImpl.sleep(100)
-    }
-    if (ioImpl.isAlive(record.pid)) return { ok: false, code: 'stop-timeout' }
+  const probe = await probeVersion(ioImpl, record)
+  const ours = probe.ok && identityMatches(record, probe)
+  if (probe.ok && !identityMatches(record, probe)) {
+    // The port answers as a different instance: our recorded browser is not
+    // there (and the recorded pid may have been recycled). Kill nothing.
+    ioImpl.removeFile(statePath)
+    return { ok: true, code: 'stopped' }
+  }
+  const pids = new Set<number>()
+  if (ioImpl.isAlive(record.pid)) pids.add(record.pid)
+  const listener = ioImpl.listenerPid?.(record.port) ?? null
+  // Kill the port's listener when it is ours, or when the port is silent but
+  // something still binds it (a half-started browser holding the profile).
+  if (listener !== null && (ours || !probe.ok)) pids.add(listener)
+  for (const pid of pids) ioImpl.killTree(pid)
+  if (record.engine === 'lightpanda' && process.platform === 'win32' && (pids.size > 0 || ours)) {
+    try {
+      nodeSpawn('wsl.exe', ['--', 'sh', '-c', `pkill -f 'lightpanda serve --host 127.0.0.1 --port ${record.port}' || true`], { stdio: 'ignore' }).unref()
+    } catch { /* best-effort */ }
+  }
+  const deadline = ioImpl.now() + (options.graceMs ?? 5000)
+  for (;;) {
+    const stillUp = (await probeVersion(ioImpl, record)).ok
+    const anyAlive = [...pids].some((pid) => ioImpl.isAlive(pid))
+    if (!stillUp && !anyAlive) break
+    if (ioImpl.now() >= deadline) return { ok: false, code: 'stop-timeout' }
+    await ioImpl.sleep(100)
   }
   ioImpl.removeFile(statePath)
   return { ok: true, code: 'stopped' }
 }
 
-/** Is a managed local browser alive right now? (reaper + doctor helper) */
-export function localBrowserInfo(statePath?: string, io?: LaunchIo): { endpoint: string; pid: number } | null {
+/**
+ * Is a managed local browser alive right now? (reaper + doctor helper)
+ *
+ * Issue #56: alive = the recorded endpoint answers /json/version AND the
+ * instance identity matches. The recorded pid is never the criterion.
+ */
+export async function localBrowserInfo(statePath?: string, io?: LaunchIo): Promise<{ endpoint: string; pid: number } | null> {
   const ioImpl = { ...defaultIo(), ...(io ?? {}) }
   const record = readRecord(statePath ?? defaultLauncherStatePath(), ioImpl)
-  if (!record || !ioImpl.isAlive(record.pid)) return null
+  if (!record) return null
+  const probe = await probeVersion(ioImpl, record)
+  if (!probe.ok || !identityMatches(record, probe)) return null
   return { endpoint: record.endpoint, pid: record.pid }
 }
 
@@ -1284,7 +1381,8 @@ export function localBrowserInfo(statePath?: string, io?: LaunchIo): { endpoint:
  * The launcher record AS RECORDED, without the liveness gate.
  *
  * `localBrowserInfo()` answers "may I reuse this?" and therefore says no the
- * moment the pid is gone. This one answers "is there a record at all?", which
+ * moment the endpoint goes silent or answers as another instance. This one
+ * answers "is there a record at all?", which
  * is the question a failed-launch diagnosis needs: a record whose browser has
  * died is exactly the state that leaves TWO Chromes behind (measured:
  * launcher.json pid gone + port refused, browser.json pid alive), and hiding it

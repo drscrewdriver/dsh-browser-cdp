@@ -1,3 +1,9 @@
+## 1.36.1 (2026-12-22)
+
+**修复 quick-search 槽冷启动并发重复 spawn（issue #58）。** 同一 `(stateDir, slotKey)` 的 `ensureQuickSearchChrome` 现在按状态文件路径串行，后到调用等待前一个完成后重新走复用与窗口模式判据，不会共享进行中的结果；`respawnSlot`、`shutdownSlot`、升级/回落、成功计数、空闲自毁与全量关闭均与 ensure 共用同一把槽锁，内部路径改走 `…Locked` 版本避免重入死锁。新增 `src/slot-lock.ts`（按 key 的 FIFO 异步互斥，异常不毒化队列）、`tests/search-chrome-concurrency.test.ts` 与 `tests/slot-lock.test.ts`。
+
+**English:** Fix concurrent cold-start quick-search Chrome spawns (issue #58). `ensureQuickSearchChrome` now serializes by state-file path for the same `(stateDir, slotKey)`; waiters re-run the reuse and window-mode checks after the holder finishes instead of sharing its in-flight result. Respawn/shutdown, headed escalation/revert, success counting, idle shutdown and shutdown-all share the same per-slot lock, while internal paths call the `…Locked` variants to avoid re-entry. Added `src/slot-lock.ts` (FIFO per-key async mutex; a rejected task does not poison its queue), `tests/search-chrome-concurrency.test.ts` and `tests/slot-lock.test.ts`.
+
 ## 1.36.0 (2026-12-22)
 
 **浮窗观察三项缺陷修复（issue #55）：watch 租约不再丢失或永久锁死，停更黄条不再每秒闪烁，空闲条不再误报「agent 正在操作」。**

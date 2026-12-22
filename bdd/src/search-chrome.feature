@@ -5,7 +5,7 @@
 # @bdd-anchor: quickSearchStartsWithHeadless
 # @bdd-anchor: QuickSearchOptions
 # @bdd-anchor: QuickSearchEndpoint
-# @bdd-hash: 531e2c761416
+# @bdd-hash: b3aeaff547a7
 
 Feature: search-chrome
   作为本仓维护者

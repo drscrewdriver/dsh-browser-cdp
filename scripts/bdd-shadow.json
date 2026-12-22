@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 134,
-    "mirrors": 134,
-    "anchors": 659
+    "files": 135,
+    "mirrors": 135,
+    "anchors": 660
   },
   "mirrors": [
     {
@@ -432,6 +432,10 @@
     {
       "src": "src/skill/index.ts",
       "mirror": "bdd/src/skill/index.feature"
+    },
+    {
+      "src": "src/slot-lock.ts",
+      "mirror": "bdd/src/slot-lock.feature"
     },
     {
       "src": "src/support/cross-layer.ts",

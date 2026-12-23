@@ -287,6 +287,14 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizePresetsHint: 'Resize the ego-LITE browser window to a fixed aspect ratio',
 			maximizeWindow: 'Maximize',
 			maximizeHint: 'Maximize the real ego-LITE browser window',
+			screenshot: 'Screenshot',
+			screenshotHint: 'Capture a high-resolution screenshot of this page and preview it full screen',
+			screenshotFailed: 'Screenshot failed',
+			fsPreviewTitle: 'Screenshot preview',
+			zoomIn: 'Zoom in',
+			zoomOut: 'Zoom out',
+			zoomReset: 'Reset',
+			fsHint: 'Scroll to zoom · drag to pan · double-click to reset · Esc to close',
 			resizeHint: 'Drag to resize the real agent browser window',
 			sizeApiOutdated: 'Size API not ready — restart DSH to load the new host build',
 			actionFailed: 'Action failed',
@@ -426,6 +434,14 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizePresetsHint: '按固定比例设置 agent 浏览器窗口',
 			maximizeWindow: '最大化',
 			maximizeHint: '最大化真实 agent 浏览器窗口',
+			screenshot: '截图',
+			screenshotHint: '截取当前页面的高清截图并全屏预览',
+			screenshotFailed: '截图失败',
+			fsPreviewTitle: '截图预览',
+			zoomIn: '放大',
+			zoomOut: '缩小',
+			zoomReset: '复位',
+			fsHint: '滚轮缩放 · 拖动平移 · 双击复位 · Esc 关闭',
 			resizeHint: '拖动调整 agent 浏览器窗口大小',
 			sizeApiOutdated: '尺寸接口未就绪：请重启 DSH 以加载最新 host 构建',
 			actionFailed: '操作失败',
@@ -507,6 +523,169 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).then(function (res) { return res.json().catch(function () { return {} }) })
 		}
 
+		const SCREENSHOT_ROUTE = bcdpRoute('/api/bcdp/screenshot')
+
+		/** Ask the host for a high-resolution screenshot of one tab. '' on failure or unsupported channel. */
+		function captureHighResScreenshot(targetId: string): Promise<string> {
+			if (typeof targetId !== 'string' || targetId === '') return Promise.resolve('')
+			return postJson(SCREENSHOT_ROUTE, { targetId: targetId }).then(function (res: any) {
+				if (res && res.ok === true && typeof res.dataUrl === 'string' && res.dataUrl !== '') return res.dataUrl as string
+				return ''
+			}).catch(function () { return '' })
+		}
+
+		/** Take a screenshot and open the fullscreen preview; falls back to a cached live frame on CLI channels. */
+		function previewScreenshot(targetId: string, title: string, fallback?: () => string, onFail?: () => void): void {
+			const tid = typeof targetId === 'string' ? targetId : ''
+			void captureHighResScreenshot(tid).then(function (dataUrl: string) {
+				if (dataUrl !== '') { openFullscreenPreview(dataUrl, title); return }
+				const cached = fallback ? fallback() : ''
+				if (typeof cached === 'string' && cached !== '') { openFullscreenPreview(cached, title); return }
+				if (onFail) onFail()
+			})
+		}
+
+		let fsPreviewKeyHandler: ((e: KeyboardEvent) => void) | null = null
+
+		function closeFullscreenPreview(): void {
+			const existing = document.getElementById('dsh-ego-fullscreen')
+			if (existing) existing.remove()
+			if (fsPreviewKeyHandler) {
+				document.removeEventListener('keydown', fsPreviewKeyHandler, true)
+				fsPreviewKeyHandler = null
+			}
+		}
+
+		/** Fullscreen screenshot preview: wheel zoom at cursor, drag pan, dblclick reset, Esc close. */
+		function openFullscreenPreview(dataUrl: string, title: string): void {
+			if (typeof dataUrl !== 'string' || dataUrl === '') return
+			closeFullscreenPreview()
+			// Inject the overlay CSS at open-time instead of relying on the panel's
+			// stylesheet: the sidebar Tab path injects TAB_CSS, not PANEL_CSS, so a
+			// static rule would leave the layer unstyled (rendered at page bottom).
+			if (document.getElementById('dsh-ego-fs-styles') === null) {
+				const fsStyle = document.createElement('style')
+				fsStyle.id = 'dsh-ego-fs-styles'
+				fsStyle.textContent = '#dsh-ego-fullscreen { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column; background:rgba(10,10,12,.96); color:#f5f5f7; }' +
+					'.dsh-ego-fs-head { display:flex; align-items:center; gap:8px; padding:10px 14px; flex:0 0 auto; border-bottom:1px solid rgba(255,255,255,.08); }' +
+					'.dsh-ego-fs-title { font-size:12.5px; font-weight:600; flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
+					'.dsh-ego-fs-hint { font-size:11px; color:#86868b; flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
+					'.dsh-ego-fs-body { position:relative; flex:1 1 auto; overflow:hidden; cursor:grab; touch-action:none; }' +
+					'.dsh-ego-fs-body.dragging { cursor:grabbing; }' +
+					'.dsh-ego-fs-img { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; max-height:none; user-select:none; -webkit-user-select:none; pointer-events:none; border-radius:4px; box-shadow:0 8px 40px rgba(0,0,0,.55); }'
+				document.head.appendChild(fsStyle)
+			}
+			const layer = document.createElement('div')
+			layer.id = 'dsh-ego-fullscreen'
+			const head = document.createElement('div')
+			head.className = 'dsh-ego-fs-head'
+			const titleEl = document.createElement('div')
+			titleEl.className = 'dsh-ego-fs-title'
+			titleEl.textContent = title || wt('fsPreviewTitle')
+			head.appendChild(titleEl)
+			const hintEl = document.createElement('div')
+			hintEl.className = 'dsh-ego-fs-hint'
+			hintEl.textContent = wt('fsHint')
+			head.appendChild(hintEl)
+			const body = document.createElement('div')
+			body.className = 'dsh-ego-fs-body'
+			const img = document.createElement('img')
+			img.className = 'dsh-ego-fs-img'
+			img.alt = title || wt('fsPreviewTitle')
+			const view = { scale: 1, tx: 0, ty: 0 }
+			const apply = () => {
+				img.style.transform = 'translate(' + view.tx + 'px, ' + view.ty + 'px) scale(' + view.scale + ')'
+			}
+			const bodyBox = () => ({
+				w: body.clientWidth || window.innerWidth,
+				h: body.clientHeight || window.innerHeight,
+			})
+			const fit = () => {
+				const iw = img.naturalWidth || 0
+				const ih = img.naturalHeight || 0
+				if (iw <= 0 || ih <= 0) return
+				const box = bodyBox()
+				const s = Math.min(box.w / iw, box.h / ih)
+				view.scale = s > 0 ? s : 1
+				view.tx = (box.w - iw * view.scale) / 2
+				view.ty = (box.h - ih * view.scale) / 2
+				apply()
+			}
+			const zoomAt = (cx: number, cy: number, factor: number) => {
+				const next = Math.min(Math.max(view.scale * factor, 0.05), 40)
+				const k = next / view.scale
+				view.tx = cx - (cx - view.tx) * k
+				view.ty = cy - (cy - view.ty) * k
+				view.scale = next
+				apply()
+			}
+			const zoomBy = (factor: number) => {
+				const box = bodyBox()
+				zoomAt(box.w / 2, box.h / 2, factor)
+			}
+			const headBtn = (label: string, title: string, onClick: () => void) => {
+				const b = document.createElement('button')
+				b.type = 'button'
+				b.className = 'dsh-ego-back'
+				b.textContent = label
+				b.title = title
+				b.addEventListener('click', onClick)
+				head.appendChild(b)
+				return b
+			}
+			headBtn('−', wt('zoomOut'), () => zoomBy(1 / 1.25))
+			headBtn('1:1', wt('zoomReset'), () => fit())
+			headBtn('+', wt('zoomIn'), () => zoomBy(1.25))
+			headBtn('×', wt('closeTab'), () => closeFullscreenPreview())
+			img.addEventListener('load', fit)
+			img.addEventListener('error', () => closeFullscreenPreview())
+			let dragging = false
+			let lastX = 0
+			let lastY = 0
+			body.addEventListener('pointerdown', (e) => {
+				if (e.button !== 0) return
+				dragging = true
+				lastX = e.clientX
+				lastY = e.clientY
+				body.classList.add('dragging')
+				try { body.setPointerCapture(e.pointerId) } catch {}
+			})
+			body.addEventListener('pointermove', (e) => {
+				if (!dragging) return
+				view.tx += e.clientX - lastX
+				view.ty += e.clientY - lastY
+				lastX = e.clientX
+				lastY = e.clientY
+				apply()
+			})
+			const endDrag = (e: PointerEvent) => {
+				if (!dragging) return
+				dragging = false
+				body.classList.remove('dragging')
+				try { body.releasePointerCapture(e.pointerId) } catch {}
+			}
+			body.addEventListener('pointerup', endDrag)
+			body.addEventListener('pointercancel', endDrag)
+			body.addEventListener('wheel', (e) => {
+				e.preventDefault()
+				const rect = body.getBoundingClientRect()
+				zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0015))
+			}, { passive: false })
+			body.addEventListener('dblclick', () => fit())
+			img.src = dataUrl
+			body.appendChild(img)
+			layer.appendChild(head)
+			layer.appendChild(body)
+			document.body.appendChild(layer)
+			fsPreviewKeyHandler = (e: KeyboardEvent) => {
+				if (e.key === 'Escape') {
+					e.preventDefault()
+					e.stopPropagation()
+					closeFullscreenPreview()
+				}
+			}
+			document.addEventListener('keydown', fsPreviewKeyHandler, true)
+		}
 		/** Make one tab the browser's active target (panel click = "show me that tab"). */
 		function switchTabRemote(targetId: any): Promise<any> {
 			if (targetId === undefined || targetId === null || targetId === '') return Promise.resolve(null)
@@ -1024,6 +1203,21 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 
 #dsh-ego-cols { display:flex; flex:1; min-height:0; }
 .dsh-ego-maincol { flex:1; min-width:0; display:flex; flex-direction:column; }
+
+/* ---- fullscreen screenshot preview ---- */
+#dsh-ego-fullscreen { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column;
+  background: rgba(10,10,12,.96); color:#f5f5f7; }
+.dsh-ego-fs-head { display:flex; align-items:center; gap:8px; padding:10px 14px; flex:0 0 auto;
+  border-bottom:1px solid rgba(255,255,255,.08); }
+.dsh-ego-fs-title { font-size:12.5px; font-weight:600; flex:1 1 auto; min-width:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dsh-ego-fs-hint { font-size:11px; color:#86868b; flex:0 1 auto; min-width:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dsh-ego-fs-body { position:relative; flex:1 1 auto; overflow:hidden; cursor:grab; touch-action:none; }
+.dsh-ego-fs-body.dragging { cursor:grabbing; }
+.dsh-ego-fs-img { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; max-height:none;
+  user-select:none; -webkit-user-select:none; pointer-events:none; border-radius:4px;
+  box-shadow: 0 8px 40px rgba(0,0,0,.55); }
 `;
 
 		// ── SF-Symbols-style linear icons (inline SVG, zero deps) ──
@@ -1056,6 +1250,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		const ICON_LINK = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.5 6.3"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.3-1.3"/></svg>`;
 		// 全模式 (track every tab) vs 仅激活 (one tab).
 		const ICON_GRID = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>`;
+		const ICON_CAMERA = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2 2 0 0 1 6 6.5h2l1.4-2h5.2L16 6.5h2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><circle cx="12" cy="13" r="3.4"/></svg>`;
 		const ICON_SQUARE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2.4"/></svg>`;
 
 		// ── 设置卡双轨数据源的桥轨（session-guard BridgeDocHandle 同式收缩版）──
@@ -3326,6 +3521,15 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 						runPanelAction(fitBtn, panelWindowSize({ width: verdict.target.width, height: verdict.target.height }), () => refresh())
 					})
 					badge.appendChild(fitBtn)
+					const shotBtn = document.createElement('button')
+					shotBtn.type = 'button'
+					shotBtn.className = 'dsh-ego-back'
+					shotBtn.title = wt('screenshotHint')
+					shotBtn.innerHTML = `${ICON_CAMERA}<span style="margin-left:4px">${wt('screenshot')}</span>`
+					shotBtn.addEventListener('click', () => {
+						previewScreenshot(String(current.targetId || ''), current.title || current.url || wt('fsPreviewTitle'), () => { const c = frameCache.get(String(current.targetId || '')); return typeof c === 'string' ? c : '' }, () => liveNotice(wt('screenshotFailed')))
+					})
+					badge.appendChild(shotBtn)
 					const presetBtn = document.createElement('button')
 					presetBtn.type = 'button'
 					presetBtn.className = 'dsh-ego-back'
@@ -6315,9 +6519,12 @@ clearTimeout((panel as any)._dshHideT)
 
 				body = h('div', { className: 'dsh-ego-side-body' },
 					h('div', { className: 'dsh-ego-side-liveview' },
+						// Status text lives on its own line above the button row so the row
+						// wraps cleanly and every action button (incl. screenshot) stays in
+						// one line (flex-wrap + flex:1 text span forced buttons to line 2).
+						h('div', { className: 'dsh-ego-side-livebadge' }, (state.backend === 'ffmpeg' ? 'FFmpeg · H.264' : 'CDP') + ' · ' + (state.streamState === 'failed' ? (state.streamMessage || wt('failed')) : state.streamState === 'unsupported' ? wt('engineUnsupportedBanner') : state.streamState) + (state.currentTargetId ? (state.wiringStale ? ' · ' + wt('stale') : ' · ' + wt('captured')) : '') + (state.spaceMeta ? ' · ' + state.spaceMeta : '')),
 						h('div', { className: 'dsh-ego-side-livebadge' },
 							h('span', { className: 'dsh-ego-side-state-dot' + (state.pinned ? ' pin' : state.busy ? ' busy' : '') }),
-							h('span', { style: { flex: 1 } }, (state.backend === 'ffmpeg' ? 'FFmpeg · H.264' : 'CDP') + ' · ' + (state.streamState === 'failed' ? (state.streamMessage || wt('failed')) : state.streamState === 'unsupported' ? wt('engineUnsupportedBanner') : state.streamState) + (state.currentTargetId ? (state.wiringStale ? ' · ' + wt('stale') : ' · ' + wt('captured')) : '') + (state.spaceMeta ? ' · ' + state.spaceMeta : '')),
 							state.pinned
 								? h('button', {
 									className: 'dsh-ego-side-back', type: 'button',
@@ -6390,6 +6597,13 @@ clearTimeout((panel as any)._dshHideT)
 								title: wt('maximizeHint'),
 								onClick: maximizeWindow,
 							}, icon(ICON_MAXIMIZE), wt('maximizeWindow')),
+							h('button', {
+								className: 'dsh-ego-side-back', type: 'button',
+								title: wt('screenshotHint'),
+								onClick: function () {
+									previewScreenshot(String(state.currentTargetId || ''), currentSpace.title || currentSpace.url || wt('fsPreviewTitle'), function () { const c = controller.frameCache.get(String(state.currentTargetId || '')); return typeof c === 'string' ? c : '' }, function () { setSizeNotice(wt('screenshotFailed')) })
+								},
+							}, icon(ICON_CAMERA), wt('screenshot')),
 							presetOpen
 								? h('div', { className: 'dsh-ego-side-presets' },
 									SIZE_PRESETS.map(function (preset: any) {

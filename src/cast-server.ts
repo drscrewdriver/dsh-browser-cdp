@@ -210,6 +210,8 @@ export const EGO_HELLO_ROUTE = '/api/bcdp/hello'
  * the 3 s polls.
  */
 export const EGO_CAPTURE_ROUTE = '/api/bcdp/capture'
+// On-demand high-resolution screenshot of one tab (fullscreen preview).
+export const EGO_SCREENSHOT_ROUTE = '/api/bcdp/screenshot'
 export const EGO_VIDEO_ROUTE = '/api/bcdp/video'
 export const EGO_VIDEO_STATUS_ROUTE = '/api/bcdp/video/status'
 // ego-cli degraded frame source: serves the newest CLI-captured viewport PNG to
@@ -1400,6 +1402,26 @@ export function initCastServer(
       }
       const sw = await proxyPost(port, '/api/switch-tab', { targetId })
       return sendJson(res, 200, { ok: true, action: 'activate', deferred: true, switch: sw?.status ?? null })
+    },
+  })
+
+  // POST /api/bcdp/screenshot — fresh Page.captureScreenshot (PNG, full
+  // resolution) for the fullscreen preview. Proxied to the worker so the panel
+  // gets the real pixels instead of an upscaled streaming frame.
+  server.register({
+    kind: 'exact',
+    path: EGO_SCREENSHOT_ROUTE,
+    handler: async (reqRaw: unknown, resRaw: unknown) => {
+      const req = reqRaw as IncomingMessage
+      const res = resRaw as ServerResponse
+      const body = await readJsonBody(req).catch(() => ({}) as Record<string, unknown>)
+      const targetId = typeof body.targetId === 'string' ? body.targetId.trim() : ''
+      if (!targetId) return sendJson(res, 400, { ok: false, error: 'targetId required' })
+      const port = await ensureWorker()
+      if (port === null) return sendJson(res, 501, { ok: false, error: 'screenshot requires the CDP worker' })
+      const out = await proxyPost(port, '/api/screenshot', { targetId }, 16000)
+      if (out === null) return sendJson(res, 502, { ok: false, error: 'worker did not respond' })
+      return sendJson(res, out.status === 200 ? 200 : 502, out.body)
     },
   })
 

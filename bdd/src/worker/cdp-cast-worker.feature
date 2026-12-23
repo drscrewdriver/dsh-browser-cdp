@@ -1,6 +1,6 @@
 # @bdd-source: src/worker/cdp-cast-worker.ts
 # @bdd-anchor: module
-# @bdd-hash: 6e546d08f58a
+# @bdd-hash: c47daafe0be9
 
 Feature: worker/cdp-cast-worker
   作为本仓维护者

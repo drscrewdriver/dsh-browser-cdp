@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 136,
-    "mirrors": 136,
-    "anchors": 666
+    "files": 137,
+    "mirrors": 137,
+    "anchors": 668
   },
   "mirrors": [
     {
@@ -216,6 +216,10 @@
     {
       "src": "src/client/proxy-locale.ts",
       "mirror": "bdd/src/client/proxy-locale.feature"
+    },
+    {
+      "src": "src/client/screenshot-locale.ts",
+      "mirror": "bdd/src/client/screenshot-locale.feature"
     },
     {
       "src": "src/client/screenshot-preview.ts",

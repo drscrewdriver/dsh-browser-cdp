@@ -21,8 +21,6 @@ const stateFile = join(stateDir, 'dsh-browser-cdp.cast.json')
 const previousStateDir = process.env.EGO_LINUX_STATE_DIR
 process.env.EGO_LINUX_STATE_DIR = stateDir
 
-const TRUST = { headers: { cookie: 'dsh-auth-abc=1' } }
-
 class MockRes {
   statusCode = 0
   headers: Record<string, unknown> = {}

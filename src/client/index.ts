@@ -32,6 +32,7 @@ import { mountStarRow } from './star-row-copy'
 import { createWatchLease, type WatchLeaseReply, type WatchWireKind } from './watch-lease'
 import { createStalePill, stalePillView, liveMainKey, type StalePill, type StalePillCopy } from './live-view'
 import { openFullscreenPreview } from './screenshot-preview'
+import { SCREENSHOT_COPY_EN, SCREENSHOT_COPY_ZH } from './screenshot-locale'
 
 /**
  * Which CLIENT bundle is running, shown next to the panel title.
@@ -288,15 +289,6 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizePresetsHint: 'Resize the ego-LITE browser window to a fixed aspect ratio',
 			maximizeWindow: 'Maximize',
 			maximizeHint: 'Maximize the real ego-LITE browser window',
-			screenshot: 'Screenshot',
-			screenshotHint: 'Capture a high-resolution screenshot of this page and preview it full screen',
-			screenshotFailed: 'Screenshot failed',
-			fsPreviewTitle: 'Screenshot preview',
-			closePreview: 'Close preview',
-			zoomIn: 'Zoom in',
-			zoomOut: 'Zoom out',
-			zoomReset: 'Reset',
-			fsHint: 'Scroll to zoom · drag to pan · double-click to reset · Esc to close',
 			resizeHint: 'Drag to resize the real agent browser window',
 			sizeApiOutdated: 'Size API not ready — restart DSH to load the new host build',
 			actionFailed: 'Action failed',
@@ -436,15 +428,6 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			sizePresetsHint: '按固定比例设置 agent 浏览器窗口',
 			maximizeWindow: '最大化',
 			maximizeHint: '最大化真实 agent 浏览器窗口',
-			screenshot: '截图',
-			screenshotHint: '截取当前页面的高清截图并全屏预览',
-			screenshotFailed: '截图失败',
-			fsPreviewTitle: '截图预览',
-			closePreview: '关闭预览',
-			zoomIn: '放大',
-			zoomOut: '缩小',
-			zoomReset: '复位',
-			fsHint: '滚轮缩放 · 拖动平移 · 双击复位 · Esc 关闭',
 			resizeHint: '拖动调整 agent 浏览器窗口大小',
 			sizeApiOutdated: '尺寸接口未就绪：请重启 DSH 以加载最新 host 构建',
 			actionFailed: '操作失败',
@@ -458,6 +441,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		Object.assign(watchZh, LINK_FORM_ZH)
 		Object.assign(watchEn, FIT_EN)
 		Object.assign(watchZh, FIT_ZH)
+		Object.assign(watchEn, SCREENSHOT_COPY_EN)
+		Object.assign(watchZh, SCREENSHOT_COPY_ZH)
 		/**
 		 * 动作药丸取词：host 送来的 {zh,en} 对，按当前界面语言挑一个。
 		 * 不塞进 watchEn/watchZh 是因为这些词**由 host 侧单一真源产生**
@@ -1066,20 +1051,6 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 #dsh-ego-cols { display:flex; flex:1; min-height:0; }
 .dsh-ego-maincol { flex:1; min-width:0; display:flex; flex-direction:column; }
 
-/* ---- fullscreen screenshot preview ---- */
-#dsh-ego-fullscreen { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column;
-  background: rgba(10,10,12,.96); color:#f5f5f7; }
-.dsh-ego-fs-head { display:flex; align-items:center; gap:8px; padding:10px 14px; flex:0 0 auto;
-  border-bottom:1px solid rgba(255,255,255,.08); }
-.dsh-ego-fs-title { font-size:12.5px; font-weight:600; flex:1 1 auto; min-width:0;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.dsh-ego-fs-hint { font-size:11px; color:#86868b; flex:0 1 auto; min-width:0;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.dsh-ego-fs-body { position:relative; flex:1 1 auto; overflow:hidden; cursor:grab; touch-action:none; }
-.dsh-ego-fs-body.dragging { cursor:grabbing; }
-.dsh-ego-fs-img { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; max-height:none;
-  user-select:none; -webkit-user-select:none; pointer-events:none; border-radius:4px;
-  box-shadow: 0 8px 40px rgba(0,0,0,.55); }
 `;
 
 		// ── SF-Symbols-style linear icons (inline SVG, zero deps) ──

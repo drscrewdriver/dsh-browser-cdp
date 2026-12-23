@@ -5,7 +5,7 @@
 # @bdd-anchor: fitView
 # @bdd-anchor: zoomViewAt
 # @bdd-anchor: ensurePreviewStyles
-# @bdd-hash: c789b58802f0
+# @bdd-hash: d112e476077b
 
 Feature: client/screenshot-preview
   作为本仓维护者

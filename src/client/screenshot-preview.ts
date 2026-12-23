@@ -61,7 +61,7 @@ export function closeFullscreenPreview(doc: Document = document): void {
 }
 
 /** Open a fullscreen screenshot preview: wheel zoom at cursor, drag pan, dblclick reset, Esc close. */
-export function openFullscreenPreview(dataUrl: string, title: string, wt: (key: string, params?: any) => string, doc: Document = document): void {
+export function openFullscreenPreview(dataUrl: string, title: string, wt: (key: string, params?: Record<string, unknown>) => string, doc: Document = document): void {
 	if (typeof dataUrl !== 'string' || dataUrl === '') return
 	closeFullscreenPreview(doc)
 	ensurePreviewStyles(doc)
@@ -138,7 +138,7 @@ export function openFullscreenPreview(dataUrl: string, title: string, wt: (key: 
 		lastX = e.clientX
 		lastY = e.clientY
 		body.classList.add('dragging')
-		try { body.setPointerCapture(e.pointerId) } catch {}
+		try { body.setPointerCapture(e.pointerId) } catch { /* jsdom has no pointer capture */ }
 	})
 	body.addEventListener('pointermove', (e: PointerEvent) => {
 		if (!dragging) return
@@ -152,7 +152,7 @@ export function openFullscreenPreview(dataUrl: string, title: string, wt: (key: 
 		if (!dragging) return
 		dragging = false
 		body.classList.remove('dragging')
-		try { body.releasePointerCapture(e.pointerId) } catch {}
+		try { body.releasePointerCapture(e.pointerId) } catch { /* jsdom has no pointer capture */ }
 	}
 	body.addEventListener('pointerup', endDrag)
 	body.addEventListener('pointercancel', endDrag)

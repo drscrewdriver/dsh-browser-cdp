@@ -8,6 +8,7 @@ import { fitView, zoomViewAt, ensurePreviewStyles, openFullscreenPreview, closeF
 const here = dirname(fileURLToPath(import.meta.url))
 const clientSrc = readFileSync(resolve(here, '../src/client/index.ts'), 'utf8')
 const previewSrc = readFileSync(resolve(here, '../src/client/screenshot-preview.ts'), 'utf8')
+const localeSrc = readFileSync(resolve(here, '../src/client/screenshot-locale.ts'), 'utf8')
 
 const WT: Record<string, string> = {
   fsPreviewTitle: 'Screenshot preview', fsHint: 'Scroll to zoom', zoomOut: 'Zoom out', zoomIn: 'Zoom in',
@@ -152,6 +153,7 @@ describe('source wiring contracts', () => {
     expect(fallbacks.length).toBeGreaterThanOrEqual(2)
     expect(clientSrc).not.toContain('function openFullscreenPreview')
     expect(clientSrc).not.toContain("document.getElementById('dsh-ego-fs-styles')")
+    expect(clientSrc).not.toContain('.dsh-ego-fs-head')
     expect(clientSrc).toContain("import { openFullscreenPreview } from './screenshot-preview'")
   })
 
@@ -162,8 +164,10 @@ describe('source wiring contracts', () => {
   })
 
   it('ships bilingual preview labels and no misleading 1:1 reset label', () => {
-    expect(clientSrc).toContain("closePreview: 'Close preview'")
-    expect(clientSrc).toContain("closePreview: '关闭预览'")
+    expect(localeSrc).toContain("closePreview: 'Close preview'")
+    expect(localeSrc).toContain("closePreview: '关闭预览'")
+    expect(clientSrc).toContain("Object.assign(watchEn, SCREENSHOT_COPY_EN)")
+    expect(clientSrc).toContain("Object.assign(watchZh, SCREENSHOT_COPY_ZH)")
     expect(previewSrc).not.toContain("'1:1'")
     expect(previewSrc).toContain("wt('closePreview')")
     expect(previewSrc).toContain("wt('zoomReset')")

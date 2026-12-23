@@ -31,6 +31,7 @@ import { BROWSER_CDP_GUIDE_STEPS } from './guide-steps'
 import { mountStarRow } from './star-row-copy'
 import { createWatchLease, type WatchLeaseReply, type WatchWireKind } from './watch-lease'
 import { createStalePill, stalePillView, liveMainKey, type StalePill, type StalePillCopy } from './live-view'
+import { openFullscreenPreview } from './screenshot-preview'
 
 /**
  * Which CLIENT bundle is running, shown next to the panel title.
@@ -291,6 +292,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			screenshotHint: 'Capture a high-resolution screenshot of this page and preview it full screen',
 			screenshotFailed: 'Screenshot failed',
 			fsPreviewTitle: 'Screenshot preview',
+			closePreview: 'Close preview',
 			zoomIn: 'Zoom in',
 			zoomOut: 'Zoom out',
 			zoomReset: 'Reset',
@@ -438,6 +440,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			screenshotHint: '截取当前页面的高清截图并全屏预览',
 			screenshotFailed: '截图失败',
 			fsPreviewTitle: '截图预览',
+			closePreview: '关闭预览',
 			zoomIn: '放大',
 			zoomOut: '缩小',
 			zoomReset: '复位',
@@ -538,154 +541,13 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 		function previewScreenshot(targetId: string, title: string, fallback?: () => string, onFail?: () => void): void {
 			const tid = typeof targetId === 'string' ? targetId : ''
 			void captureHighResScreenshot(tid).then(function (dataUrl: string) {
-				if (dataUrl !== '') { openFullscreenPreview(dataUrl, title); return }
+				if (dataUrl !== '') { openFullscreenPreview(dataUrl, title, wt); return }
 				const cached = fallback ? fallback() : ''
-				if (typeof cached === 'string' && cached !== '') { openFullscreenPreview(cached, title); return }
+				if (typeof cached === 'string' && cached !== '') { openFullscreenPreview(cached, title, wt); return }
 				if (onFail) onFail()
 			})
 		}
 
-		let fsPreviewKeyHandler: ((e: KeyboardEvent) => void) | null = null
-
-		function closeFullscreenPreview(): void {
-			const existing = document.getElementById('dsh-ego-fullscreen')
-			if (existing) existing.remove()
-			if (fsPreviewKeyHandler) {
-				document.removeEventListener('keydown', fsPreviewKeyHandler, true)
-				fsPreviewKeyHandler = null
-			}
-		}
-
-		/** Fullscreen screenshot preview: wheel zoom at cursor, drag pan, dblclick reset, Esc close. */
-		function openFullscreenPreview(dataUrl: string, title: string): void {
-			if (typeof dataUrl !== 'string' || dataUrl === '') return
-			closeFullscreenPreview()
-			// Inject the overlay CSS at open-time instead of relying on the panel's
-			// stylesheet: the sidebar Tab path injects TAB_CSS, not PANEL_CSS, so a
-			// static rule would leave the layer unstyled (rendered at page bottom).
-			if (document.getElementById('dsh-ego-fs-styles') === null) {
-				const fsStyle = document.createElement('style')
-				fsStyle.id = 'dsh-ego-fs-styles'
-				fsStyle.textContent = '#dsh-ego-fullscreen { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column; background:rgba(10,10,12,.96); color:#f5f5f7; }' +
-					'.dsh-ego-fs-head { display:flex; align-items:center; gap:8px; padding:10px 14px; flex:0 0 auto; border-bottom:1px solid rgba(255,255,255,.08); }' +
-					'.dsh-ego-fs-title { font-size:12.5px; font-weight:600; flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
-					'.dsh-ego-fs-hint { font-size:11px; color:#86868b; flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }' +
-					'.dsh-ego-fs-body { position:relative; flex:1 1 auto; overflow:hidden; cursor:grab; touch-action:none; }' +
-					'.dsh-ego-fs-body.dragging { cursor:grabbing; }' +
-					'.dsh-ego-fs-img { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; max-height:none; user-select:none; -webkit-user-select:none; pointer-events:none; border-radius:4px; box-shadow:0 8px 40px rgba(0,0,0,.55); }'
-				document.head.appendChild(fsStyle)
-			}
-			const layer = document.createElement('div')
-			layer.id = 'dsh-ego-fullscreen'
-			const head = document.createElement('div')
-			head.className = 'dsh-ego-fs-head'
-			const titleEl = document.createElement('div')
-			titleEl.className = 'dsh-ego-fs-title'
-			titleEl.textContent = title || wt('fsPreviewTitle')
-			head.appendChild(titleEl)
-			const hintEl = document.createElement('div')
-			hintEl.className = 'dsh-ego-fs-hint'
-			hintEl.textContent = wt('fsHint')
-			head.appendChild(hintEl)
-			const body = document.createElement('div')
-			body.className = 'dsh-ego-fs-body'
-			const img = document.createElement('img')
-			img.className = 'dsh-ego-fs-img'
-			img.alt = title || wt('fsPreviewTitle')
-			const view = { scale: 1, tx: 0, ty: 0 }
-			const apply = () => {
-				img.style.transform = 'translate(' + view.tx + 'px, ' + view.ty + 'px) scale(' + view.scale + ')'
-			}
-			const bodyBox = () => ({
-				w: body.clientWidth || window.innerWidth,
-				h: body.clientHeight || window.innerHeight,
-			})
-			const fit = () => {
-				const iw = img.naturalWidth || 0
-				const ih = img.naturalHeight || 0
-				if (iw <= 0 || ih <= 0) return
-				const box = bodyBox()
-				const s = Math.min(box.w / iw, box.h / ih)
-				view.scale = s > 0 ? s : 1
-				view.tx = (box.w - iw * view.scale) / 2
-				view.ty = (box.h - ih * view.scale) / 2
-				apply()
-			}
-			const zoomAt = (cx: number, cy: number, factor: number) => {
-				const next = Math.min(Math.max(view.scale * factor, 0.05), 40)
-				const k = next / view.scale
-				view.tx = cx - (cx - view.tx) * k
-				view.ty = cy - (cy - view.ty) * k
-				view.scale = next
-				apply()
-			}
-			const zoomBy = (factor: number) => {
-				const box = bodyBox()
-				zoomAt(box.w / 2, box.h / 2, factor)
-			}
-			const headBtn = (label: string, title: string, onClick: () => void) => {
-				const b = document.createElement('button')
-				b.type = 'button'
-				b.className = 'dsh-ego-back'
-				b.textContent = label
-				b.title = title
-				b.addEventListener('click', onClick)
-				head.appendChild(b)
-				return b
-			}
-			headBtn('−', wt('zoomOut'), () => zoomBy(1 / 1.25))
-			headBtn('1:1', wt('zoomReset'), () => fit())
-			headBtn('+', wt('zoomIn'), () => zoomBy(1.25))
-			headBtn('×', wt('closeTab'), () => closeFullscreenPreview())
-			img.addEventListener('load', fit)
-			img.addEventListener('error', () => closeFullscreenPreview())
-			let dragging = false
-			let lastX = 0
-			let lastY = 0
-			body.addEventListener('pointerdown', (e) => {
-				if (e.button !== 0) return
-				dragging = true
-				lastX = e.clientX
-				lastY = e.clientY
-				body.classList.add('dragging')
-				try { body.setPointerCapture(e.pointerId) } catch {}
-			})
-			body.addEventListener('pointermove', (e) => {
-				if (!dragging) return
-				view.tx += e.clientX - lastX
-				view.ty += e.clientY - lastY
-				lastX = e.clientX
-				lastY = e.clientY
-				apply()
-			})
-			const endDrag = (e: PointerEvent) => {
-				if (!dragging) return
-				dragging = false
-				body.classList.remove('dragging')
-				try { body.releasePointerCapture(e.pointerId) } catch {}
-			}
-			body.addEventListener('pointerup', endDrag)
-			body.addEventListener('pointercancel', endDrag)
-			body.addEventListener('wheel', (e) => {
-				e.preventDefault()
-				const rect = body.getBoundingClientRect()
-				zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0015))
-			}, { passive: false })
-			body.addEventListener('dblclick', () => fit())
-			img.src = dataUrl
-			body.appendChild(img)
-			layer.appendChild(head)
-			layer.appendChild(body)
-			document.body.appendChild(layer)
-			fsPreviewKeyHandler = (e: KeyboardEvent) => {
-				if (e.key === 'Escape') {
-					e.preventDefault()
-					e.stopPropagation()
-					closeFullscreenPreview()
-				}
-			}
-			document.addEventListener('keydown', fsPreviewKeyHandler, true)
-		}
 		/** Make one tab the browser's active target (panel click = "show me that tab"). */
 		function switchTabRemote(targetId: any): Promise<any> {
 			if (targetId === undefined || targetId === null || targetId === '') return Promise.resolve(null)
@@ -6519,12 +6381,9 @@ clearTimeout((panel as any)._dshHideT)
 
 				body = h('div', { className: 'dsh-ego-side-body' },
 					h('div', { className: 'dsh-ego-side-liveview' },
-						// Status text lives on its own line above the button row so the row
-						// wraps cleanly and every action button (incl. screenshot) stays in
-						// one line (flex-wrap + flex:1 text span forced buttons to line 2).
-						h('div', { className: 'dsh-ego-side-livebadge' }, (state.backend === 'ffmpeg' ? 'FFmpeg · H.264' : 'CDP') + ' · ' + (state.streamState === 'failed' ? (state.streamMessage || wt('failed')) : state.streamState === 'unsupported' ? wt('engineUnsupportedBanner') : state.streamState) + (state.currentTargetId ? (state.wiringStale ? ' · ' + wt('stale') : ' · ' + wt('captured')) : '') + (state.spaceMeta ? ' · ' + state.spaceMeta : '')),
 						h('div', { className: 'dsh-ego-side-livebadge' },
 							h('span', { className: 'dsh-ego-side-state-dot' + (state.pinned ? ' pin' : state.busy ? ' busy' : '') }),
+							h('span', { style: { flex: '0 1 auto', minWidth: 0 } }, (state.backend === 'ffmpeg' ? 'FFmpeg · H.264' : 'CDP') + ' · ' + (state.streamState === 'failed' ? (state.streamMessage || wt('failed')) : state.streamState === 'unsupported' ? wt('engineUnsupportedBanner') : state.streamState) + (state.currentTargetId ? (state.wiringStale ? ' · ' + wt('stale') : ' · ' + wt('captured')) : '') + (state.spaceMeta ? ' · ' + state.spaceMeta : '')),
 							state.pinned
 								? h('button', {
 									className: 'dsh-ego-side-back', type: 'button',

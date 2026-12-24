@@ -1,3 +1,16 @@
+## 1.37.3 (2026-12-24)
+
+**CDP 推流停更时默认重启 screencast，不再周期性截图（issue #59）。** 此前每 `cdpBackstopIntervalMs`（默认 3s）对停更 target 调一次 `Page.captureScreenshot` 兜底，在部分 Chromium/GPU 下会让被观察页面整页闪烁；现在默认改为原地重启 screencast（`Page.stopScreencast` + 同参数 `Page.startScreencast`），不产生截图。旧截图兜底降级为显式 opt-in `cdpBackstopScreenshot`（默认 false）。
+
+### 修复
+- `src/worker/capture-cdp.ts`：`#scheduleBackstop` 对每个停滞 target 默认走 `#restartScreencast`（同 session、同 format / quality（仅 jpeg）/ maxWidth / everyNthFrame:1；不调用 `Page.captureScreenshot`、不产生 `backstop:true` 帧）；`cdpBackstopScreenshot: true` 才走旧 `#backstopScreenshot` 路径。`metrics` 新增 `screencastRestarts` / `restartErrors` / `backstopScreenshots`。
+- 配置链：`src/config.ts` 新增 `cdpBackstopScreenshot`（`z.boolean().default(false).volatile()`）；`ResolvedConfig`（`src/types.ts`）、`EgoRuntimeConfig`（`src/index.ts`）、`src/gateway.ts` 的 `set` 白名单、`CaptureConfigPayload` / `captureConfig()`（`src/cast-server.ts`）、worker `CastConfig` / `DEFAULT_CONFIG` / `normalizeConfig` 全链透传；`cdpBackstopIntervalMs` 描述改为停流恢复间隔。
+- 设置卡：新增 `src/client/capture-locale.ts`（`CAPTURE_COPY`）承载 en/zh 文案，`src/client/index.ts` 新增 `cdpBackstopScreenshot` 开关并更新间隔文案；README 补默认行为与 opt-in 说明。
+- 测试：`tests/capture-cdp.test.ts` 新增确定性定时器用例（默认路径零截图、重启参数、fresh target 不受扰、多 target 只重启停滞者、重启失败计数、opt-in 截图与无数据）；`tests/config.test.ts` 新增默认 false / 显式 true / 非布尔值不透传 / 全链透传断言。
+- 验证：typecheck 通过；2713 tests pass / 15 existing skipped（229 files passed / 7 skipped）。
+
+**English:** Restart the stalled screencast by default instead of taking periodic screenshots (issue #59). Every `cdpBackstopIntervalMs` (default 3s) the worker used to call `Page.captureScreenshot` for each stalled target, which made the observed page flash on some Chromium/GPU builds. The default recovery now stops and restarts the target's screencast in place with the original parameters (`Page.stopScreencast` + `Page.startScreencast`), producing no screenshot; `metrics.screencastRestarts` / `restartErrors` count restarts. The old screenshot backstop is opt-in via `cdpBackstopScreenshot` (default false, `metrics.backstopScreenshots`), wired through config, ResolvedConfig, the gateway allow-list, the host capture payload, the worker CastConfig and the settings card (copy in `src/client/capture-locale.ts`).
+
 ## 1.37.2 (2026-12-24)
 
 > 重发说明：`v1.37.1` 的 CI 门禁在 `tests/bdd-anchors.test.ts` 失败（bump 后未重生成 `bdd/src/client/build.feature` 的哈希，发布前即中止，npm 未发布 1.37.1）。按发布纪律不重推 tag，改为 1.37.2 重发；内容与 1.37.1 相同。

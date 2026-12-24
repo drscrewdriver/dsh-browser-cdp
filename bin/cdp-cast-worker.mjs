@@ -3921,7 +3921,10 @@ var CdpCaptureBackend = class {
 			sentFrames: 0,
 			droppedFrames: 0,
 			ackErrors: 0,
-			targets: 0
+			targets: 0,
+			screencastRestarts: 0,
+			restartErrors: 0,
+			backstopScreenshots: 0
 		};
 		this.offFrame = cdp.on("Page.screencastFrame", (params, targetSessionId) => this.#onFrame(params, targetSessionId));
 		this.offDestroyed = sessions.onDestroyed?.((targetId) => {
@@ -4140,29 +4143,58 @@ var CdpCaptureBackend = class {
 		this.metrics.sentFrames += 1;
 		this.onJpegFrame(frame);
 	}
-	/** One shared timer: every tick, screenshot each target whose frames stalled. */
+	/** One shared timer: every tick, recover each target whose frames stalled. */
 	#scheduleBackstop() {
 		if (this.backstopTimer) return;
 		const interval = this.getConfig().cdpBackstopIntervalMs;
 		this.backstopTimer = this.setTimer(async () => {
 			this.backstopTimer = null;
 			const stale = [...this.captures.values()].filter((capture) => this.now() - capture.lastFrameAt >= interval);
-			for (const capture of stale) try {
-				const session = await this.sessions.updateViewport(capture.targetId);
-				const scale = session.viewportW > this.getConfig().cdpMaxWidth ? this.getConfig().cdpMaxWidth / session.viewportW : 1;
-				const result = await this.cdp.call("Page.captureScreenshot", {
-					format: this.imageFormat,
-					...this.imageFormat === "jpeg" ? { quality: this.getConfig().cdpQuality } : {},
-					captureBeyondViewport: false,
-					...session.viewportW && session.viewportH ? { clip: {
-						x: 0,
-						y: 0,
-						width: session.viewportW,
-						height: session.viewportH,
-						scale
-					} } : {}
-				}, capture.sessionId);
-				if (result.data) this.onJpegFrame({
+			for (const capture of stale) if (this.getConfig().cdpBackstopScreenshot === true) await this.#backstopScreenshot(capture);
+			else await this.#restartScreencast(capture);
+			if (this.captures.size > 0) this.#scheduleBackstop();
+		}, interval);
+	}
+	/**
+	* Issue #59 — default recovery for a stalled target: stop + restart the
+	* screencast in place with the original parameters. No screenshot is taken,
+	* so the page does not flash.
+	*/
+	async #restartScreencast(capture) {
+		const config = this.getConfig();
+		await this.cdp.call("Page.stopScreencast", {}, capture.sessionId).catch(() => {});
+		try {
+			await this.cdp.call("Page.startScreencast", {
+				format: this.imageFormat,
+				...this.imageFormat === "jpeg" ? { quality: config.cdpQuality } : {},
+				maxWidth: config.cdpMaxWidth,
+				everyNthFrame: 1
+			}, capture.sessionId);
+			this.metrics.screencastRestarts += 1;
+		} catch {
+			this.metrics.restartErrors += 1;
+		}
+	}
+	/** Issue #59 — opt-in legacy recovery: one screenshot for a stalled target. */
+	async #backstopScreenshot(capture) {
+		try {
+			const session = await this.sessions.updateViewport(capture.targetId);
+			const scale = session.viewportW > this.getConfig().cdpMaxWidth ? this.getConfig().cdpMaxWidth / session.viewportW : 1;
+			const result = await this.cdp.call("Page.captureScreenshot", {
+				format: this.imageFormat,
+				...this.imageFormat === "jpeg" ? { quality: this.getConfig().cdpQuality } : {},
+				captureBeyondViewport: false,
+				...session.viewportW && session.viewportH ? { clip: {
+					x: 0,
+					y: 0,
+					width: session.viewportW,
+					height: session.viewportH,
+					scale
+				} } : {}
+			}, capture.sessionId);
+			if (result.data) {
+				this.metrics.backstopScreenshots += 1;
+				this.onJpegFrame({
 					targetId: capture.targetId,
 					data: result.data,
 					vw: session.viewportW,
@@ -4170,9 +4202,8 @@ var CdpCaptureBackend = class {
 					ts: this.now(),
 					backstop: true
 				});
-			} catch {}
-			if (this.captures.size > 0) this.#scheduleBackstop();
-		}, interval);
+			}
+		} catch {}
 	}
 };
 
@@ -7145,6 +7176,7 @@ let castConfig = {
 	cdpQuality: 55,
 	cdpMaxWidth: 960,
 	cdpBackstopIntervalMs: 3e3,
+	cdpBackstopScreenshot: false,
 	ffmpegFps: 20,
 	ffmpegMaxWidth: 1280,
 	ffmpegBitrateKbps: 4e3,
@@ -7260,6 +7292,7 @@ function normalizeConfig(input) {
 	numberValue("cdpQuality", 1, 100);
 	numberValue("cdpMaxWidth", 320, 1920);
 	numberValue("cdpBackstopIntervalMs", 1e3, 1e4);
+	if (typeof input.cdpBackstopScreenshot === "boolean") next.cdpBackstopScreenshot = input.cdpBackstopScreenshot;
 	numberValue("ffmpegFps", 5, 30);
 	numberValue("ffmpegMaxWidth", 320, 1920);
 	numberValue("ffmpegBitrateKbps", 500, 2e4);

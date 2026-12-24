@@ -347,6 +347,8 @@ export interface ResolvedConfig {
   cdpQuality: number
   cdpMaxWidth: number
   cdpBackstopIntervalMs: number
+  /** Issue #59 — true = legacy periodic `Page.captureScreenshot` backstop; false (default) restarts the stalled screencast instead. */
+  cdpBackstopScreenshot: boolean
   /** CLI/Tabbit watch-panel tab tracking: 'active' = only the active tab, 'all' = every tab. */
   tabTracking: 'active' | 'all'
   /** #15 — session-scoped observation: panels follow their own session's driven tab (default true). */

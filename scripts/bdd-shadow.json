@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 139,
-    "mirrors": 139,
-    "anchors": 675
+    "files": 140,
+    "mirrors": 140,
+    "anchors": 676
   },
   "mirrors": [
     {
@@ -144,6 +144,10 @@
     {
       "src": "src/client/build.ts",
       "mirror": "bdd/src/client/build.feature"
+    },
+    {
+      "src": "src/client/capture-locale.ts",
+      "mirror": "bdd/src/client/capture-locale.feature"
     },
     {
       "src": "src/client/fab-pos.ts",

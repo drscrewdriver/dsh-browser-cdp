@@ -2,7 +2,7 @@
 # @bdd-anchor: TargetSessions
 # @bdd-anchor: CdpCaptureBackendOptions
 # @bdd-anchor: CdpCaptureBackend
-# @bdd-hash: c39948f607b4
+# @bdd-hash: 6ec7985a95e3
 
 Feature: worker/capture-cdp
   作为本仓维护者

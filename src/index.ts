@@ -2190,6 +2190,8 @@ interface EgoRuntimeConfig {
   readonly cdpQuality: number
   readonly cdpMaxWidth: number
   readonly cdpBackstopIntervalMs: number
+  /** Issue #59 — opt-in legacy periodic screenshot backstop (default false). */
+  readonly cdpBackstopScreenshot: boolean
   /** Watch-panel tab tracking: 'active' (default) or 'all' (全模式). */
   readonly tabTracking: 'active' | 'all'
   /** #15 — session-scoped observation kill switch (default true). */
@@ -3884,6 +3886,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get cdpQuality() { return resolveConfig(bridge.source() as RawConfig).cdpQuality },
     get cdpMaxWidth() { return resolveConfig(bridge.source() as RawConfig).cdpMaxWidth },
     get cdpBackstopIntervalMs() { return resolveConfig(bridge.source() as RawConfig).cdpBackstopIntervalMs },
+    get cdpBackstopScreenshot() { return resolveConfig(bridge.source() as RawConfig).cdpBackstopScreenshot },
     get tabTracking() { return resolveConfig(bridge.source() as RawConfig).tabTracking },
     get multiSessionWatch() { return resolveConfig(bridge.source() as RawConfig).multiSessionWatch },
         get viewportWidth() { return resolveConfig(bridge.source() as RawConfig).viewportWidth },

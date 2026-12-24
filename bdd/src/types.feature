@@ -5,7 +5,7 @@
 # @bdd-anchor: SpawnSpec
 # @bdd-anchor: SubprocessService
 # @bdd-anchor: ToolExec
-# @bdd-hash: 14c99f02bd27
+# @bdd-hash: 6ef08e98fb7b
 
 Feature: types
   作为本仓维护者

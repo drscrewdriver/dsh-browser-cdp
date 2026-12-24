@@ -123,6 +123,13 @@ interface CdpConfig {
   cdpMaxWidth: number
   cdpFps: number
   cdpBackstopIntervalMs: number
+  /**
+   * Issue #59 — opt-in legacy recovery: `true` keeps the periodic
+   * `Page.captureScreenshot` backstop; `false` / absent (default) restarts the
+   * stalled screencast instead, because periodic screenshots make the observed
+   * page flash on some Chromium/GPU builds.
+   */
+  cdpBackstopScreenshot?: boolean
 }
 
 interface CurrentCapture {
@@ -174,7 +181,7 @@ export class CdpCaptureBackend {
   lastSentAt: Map<string, number>
   /** Single shared backstop timer: one tick screenshots every stale target. */
   backstopTimer: NodeJS.Timeout | null
-  metrics: { sourceFrames: number; sentFrames: number; droppedFrames: number; ackErrors: number; targets: number }
+  metrics: { sourceFrames: number; sentFrames: number; droppedFrames: number; ackErrors: number; targets: number; screencastRestarts: number; restartErrors: number; backstopScreenshots: number }
   offFrame: (() => void) | null
   offDestroyed: (() => void) | null
 
@@ -193,7 +200,7 @@ export class CdpCaptureBackend {
     this.sendTimers = new Map()
     this.lastSentAt = new Map()
     this.backstopTimer = null
-    this.metrics = { sourceFrames: 0, sentFrames: 0, droppedFrames: 0, ackErrors: 0, targets: 0 }
+    this.metrics = { sourceFrames: 0, sentFrames: 0, droppedFrames: 0, ackErrors: 0, targets: 0, screencastRestarts: 0, restartErrors: 0, backstopScreenshots: 0 }
     this.offFrame = cdp.on('Page.screencastFrame', (params: unknown, targetSessionId?: string) => this.#onFrame(params as Record<string, unknown>, targetSessionId))
     this.offDestroyed = sessions.onDestroyed?.((targetId: string) => {
       if (!this.captures.has(targetId)) return
@@ -390,7 +397,7 @@ export class CdpCaptureBackend {
     this.onJpegFrame(frame)
   }
 
-  /** One shared timer: every tick, screenshot each target whose frames stalled. */
+  /** One shared timer: every tick, recover each target whose frames stalled. */
   #scheduleBackstop(): void {
     if (this.backstopTimer) return
     const interval = this.getConfig().cdpBackstopIntervalMs
@@ -398,19 +405,52 @@ export class CdpCaptureBackend {
       this.backstopTimer = null
       const stale = [...this.captures.values()].filter((capture) => this.now() - capture.lastFrameAt >= interval)
       for (const capture of stale) {
-        try {
-          const session = await this.sessions.updateViewport(capture.targetId)
-          const scale = session.viewportW! > this.getConfig().cdpMaxWidth ? this.getConfig().cdpMaxWidth / session.viewportW! : 1
-          const result = await this.cdp.call('Page.captureScreenshot', {
-            format: this.imageFormat,
-            ...(this.imageFormat === 'jpeg' ? { quality: this.getConfig().cdpQuality } : {}),
-            captureBeyondViewport: false,
-            ...(session.viewportW && session.viewportH ? { clip: { x: 0, y: 0, width: session.viewportW, height: session.viewportH, scale } } : {}),
-          }, capture.sessionId) as { data?: string }
-          if (result.data) this.onJpegFrame({ targetId: capture.targetId, data: result.data, vw: session.viewportW, vh: session.viewportH, ts: this.now(), backstop: true })
-        } catch { /* ignore */ }
+        // Issue #59: periodic screenshots are OFF by default (they make the
+        // observed page flash); the default recovery restarts the screencast.
+        if (this.getConfig().cdpBackstopScreenshot === true) await this.#backstopScreenshot(capture)
+        else await this.#restartScreencast(capture)
       }
       if (this.captures.size > 0) this.#scheduleBackstop()
     }, interval)
+  }
+
+  /**
+   * Issue #59 — default recovery for a stalled target: stop + restart the
+   * screencast in place with the original parameters. No screenshot is taken,
+   * so the page does not flash.
+   */
+  async #restartScreencast(capture: CurrentCapture): Promise<void> {
+    const config = this.getConfig()
+    await this.cdp.call('Page.stopScreencast', {}, capture.sessionId).catch(() => { /* ignore */ })
+    try {
+      await this.cdp.call('Page.startScreencast', {
+        format: this.imageFormat,
+        // quality is JPEG-only (Lightpanda rejects it) — same rule as start().
+        ...(this.imageFormat === 'jpeg' ? { quality: config.cdpQuality } : {}),
+        maxWidth: config.cdpMaxWidth,
+        everyNthFrame: 1,
+      }, capture.sessionId)
+      this.metrics.screencastRestarts += 1
+    } catch {
+      this.metrics.restartErrors += 1
+    }
+  }
+
+  /** Issue #59 — opt-in legacy recovery: one screenshot for a stalled target. */
+  async #backstopScreenshot(capture: CurrentCapture): Promise<void> {
+    try {
+      const session = await this.sessions.updateViewport(capture.targetId)
+      const scale = session.viewportW! > this.getConfig().cdpMaxWidth ? this.getConfig().cdpMaxWidth / session.viewportW! : 1
+      const result = await this.cdp.call('Page.captureScreenshot', {
+        format: this.imageFormat,
+        ...(this.imageFormat === 'jpeg' ? { quality: this.getConfig().cdpQuality } : {}),
+        captureBeyondViewport: false,
+        ...(session.viewportW && session.viewportH ? { clip: { x: 0, y: 0, width: session.viewportW, height: session.viewportH, scale } } : {}),
+      }, capture.sessionId) as { data?: string }
+      if (result.data) {
+        this.metrics.backstopScreenshots += 1
+        this.onJpegFrame({ targetId: capture.targetId, data: result.data, vw: session.viewportW, vh: session.viewportH, ts: this.now(), backstop: true })
+      }
+    } catch { /* ignore */ }
   }
 }

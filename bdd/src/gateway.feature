@@ -3,7 +3,7 @@
 # @bdd-anchor: SettingsBridge
 # @bdd-anchor: isWritableConfigKey
 # @bdd-anchor: registerEgoBrowserGateway
-# @bdd-hash: f7546ad74e29
+# @bdd-hash: 6f35dd45ee63
 
 Feature: gateway
   作为本仓维护者

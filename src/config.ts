@@ -97,7 +97,8 @@ export const Config = z.object({
   cdpFps: z.number().min(5).max(30).step(1).description('CDP preview FPS.').volatile(),
   cdpQuality: z.number().min(1).max(100).step(1).description('CDP JPEG quality.').volatile(),
   cdpMaxWidth: z.number().min(320).max(1920).step(40).description('CDP frame max width.').volatile(),
-  cdpBackstopIntervalMs: z.number().min(1000).max(10000).step(100).description('CDP recovery screenshot interval.').volatile(),
+  cdpBackstopIntervalMs: z.number().min(1000).max(10000).step(100).description('CDP stalled-stream recovery interval (ms): restarts the screencast by default; only used as the screenshot cadence when cdpBackstopScreenshot is on.').volatile(),
+  cdpBackstopScreenshot: z.boolean().default(false).description('CDP stalled-stream recovery: false (default) restarts the stalled screencast, no screenshot; true = legacy periodic Page.captureScreenshot backstop, which makes the observed page flash on some Chromium/GPU builds (issue #59).').volatile(),
   // 观察窗跟踪模式（仅 ego-cli / Tabbit 这类 3s 轮询路线生效；CDP screencast 本身
   // 就按激活 target 推帧）。`active` = 只抓激活 tab；`all` = space 内每个 tab 各
   // 一张图（上限 6），面板用绿框标出激活那个。
@@ -685,6 +686,7 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
     cdpQuality: finiteIn(config.cdpQuality, 1, 100) ? config.cdpQuality : (finiteIn(config.screencastQuality, 1, 100) ? config.screencastQuality : 55),
     cdpMaxWidth: finiteIn(config.cdpMaxWidth, 320, 1920) ? config.cdpMaxWidth : (finiteIn(config.screencastMaxWidth, 320, 1920) ? config.screencastMaxWidth : 960),
     cdpBackstopIntervalMs: finiteIn(config.cdpBackstopIntervalMs, 1000, 10000) ? config.cdpBackstopIntervalMs : (finiteIn(config.backstopIntervalMs, 200, 10000) ? Math.max(1000, config.backstopIntervalMs) : 3000),
+    cdpBackstopScreenshot: config.cdpBackstopScreenshot === true,
     tabTracking: config.tabTracking === 'all' ? 'all' : 'active',
     // 0 = leave the browser's own viewport untouched (previous behavior). Both
     // dimensions must be non-zero before the emulation prelude is emitted.

@@ -25,6 +25,7 @@ import { fromRatio, normalizeStored, toRatio, type RatioPos, type Viewport } fro
 import { commitField } from './fam-write'
 import { PROXY_COPY, PROXY_GROUP_MAX, normalizeProxyEntry, proxyDict, proxyEntryErrorKey, proxyRowsOf, reorderProxyRows, sameProxyEntry } from './proxy-locale'
 import { HEADLESS_COPY } from './headless-locale'
+import { CAPTURE_COPY } from './capture-locale'
 import { shouldShowGen1SettingsGear } from './gen1-gate'
 import { GuidePanel, GuideRestartButton, guideSteps, isGuideSkipped } from './guide'
 import { BROWSER_CDP_GUIDE_STEPS } from './guide-steps'
@@ -1391,7 +1392,8 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 				{ k: 'cdpFps', kind: 'num', min: 5, max: 30, step: 1, en: ['CDP preview FPS', ''], zh: ['CDP 预览帧率', ''] },
 				{ k: 'cdpQuality', kind: 'num', min: 1, max: 100, step: 1, en: ['CDP JPEG quality', ''], zh: ['CDP JPEG 质量', ''] },
 				{ k: 'cdpMaxWidth', kind: 'num', min: 320, max: 1920, step: 40, en: ['CDP frame max width', ''], zh: ['CDP 帧最大宽度', ''] },
-				{ k: 'cdpBackstopIntervalMs', kind: 'num', min: 1000, max: 10000, step: 100, en: ['CDP recovery interval (ms)', ''], zh: ['CDP 恢复截图间隔（ms）', ''] },
+				{ k: 'cdpBackstopIntervalMs', kind: 'num', min: 1000, max: 10000, step: 100, en: CAPTURE_COPY.en.cdpBackstopIntervalMs, zh: CAPTURE_COPY.zh.cdpBackstopIntervalMs },
+				{ k: 'cdpBackstopScreenshot', kind: 'bool', en: CAPTURE_COPY.en.cdpBackstopScreenshot, zh: CAPTURE_COPY.zh.cdpBackstopScreenshot },
 				{ k: 'ffmpegFps', kind: 'num', min: 5, max: 30, step: 1, en: ['FFmpeg video FPS', ''], zh: ['FFmpeg 视频帧率', ''] },
 				{ k: 'ffmpegMaxWidth', kind: 'num', min: 320, max: 1920, step: 40, en: ['FFmpeg max width', ''], zh: ['FFmpeg 最大宽度', ''] },
 				{ k: 'ffmpegBitrateKbps', kind: 'num', min: 500, max: 20000, step: 250, en: ['FFmpeg bitrate (kbps)', ''], zh: ['FFmpeg 码率（kbps）', ''] },

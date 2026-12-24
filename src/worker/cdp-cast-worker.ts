@@ -45,6 +45,7 @@ interface CastConfig {
   cdpQuality: number
   cdpMaxWidth: number
   cdpBackstopIntervalMs: number
+  cdpBackstopScreenshot: boolean
   ffmpegFps: number
   ffmpegMaxWidth: number
   ffmpegBitrateKbps: number
@@ -55,7 +56,7 @@ interface CastConfig {
 
 const DEFAULT_CONFIG: CastConfig = {
   captureBackend: 'auto', streamProfile: 'balanced', ffmpegFallbackReason: '',
-  cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000,
+  cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000, cdpBackstopScreenshot: false,
   ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: 'auto', ffmpegPath: '', ffmpegResolvedPath: '',
 }
 let castConfig: CastConfig = { ...DEFAULT_CONFIG }
@@ -182,6 +183,7 @@ function normalizeConfig(input: Record<string, unknown>): CastConfig {
   enumValue('streamProfile', ['low', 'balanced', 'high'])
   enumValue('ffmpegEncoder', ['auto', 'software', 'h264_mf', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'h264_vaapi'])
   numberValue('cdpFps', 5, 30); numberValue('cdpQuality', 1, 100); numberValue('cdpMaxWidth', 320, 1920); numberValue('cdpBackstopIntervalMs', 1000, 10000)
+  if (typeof input.cdpBackstopScreenshot === 'boolean') next.cdpBackstopScreenshot = input.cdpBackstopScreenshot
   numberValue('ffmpegFps', 5, 30); numberValue('ffmpegMaxWidth', 320, 1920); numberValue('ffmpegBitrateKbps', 500, 20000)
   if (typeof input.ffmpegPath === 'string') next.ffmpegPath = input.ffmpegPath
   if (typeof input.ffmpegResolvedPath === 'string') next.ffmpegResolvedPath = input.ffmpegResolvedPath

@@ -97,3 +97,174 @@ describe("CDP capture backend", () => {
     expect(jpegParams.quality).toBe(55);
   });
 });
+
+// ── Issue #59: default recovery restarts the screencast; periodic screenshots are opt-in ──
+interface Cdp59Config { cdpFps: number; cdpQuality: number; cdpMaxWidth: number; cdpBackstopIntervalMs: number; cdpBackstopScreenshot?: boolean }
+
+function makeClock(start = 1000) {
+  let t = start
+  let seq = 0
+  const timers = new Map<number, { fn: () => void; at: number }>()
+  return {
+    now: () => t,
+    setTimer: (fn: () => void, ms: number) => {
+      const id = ++seq
+      timers.set(id, { fn, at: t + ms })
+      return id as unknown as NodeJS.Timeout
+    },
+    clearTimer: (id: NodeJS.Timeout) => { timers.delete(id as unknown as number) },
+    pending: () => timers.size,
+    async tick(ms: number) {
+      t += ms
+      for (const [id, timer] of [...timers.entries()]) {
+        if (timer.at <= t) {
+          timers.delete(id)
+          timer.fn()
+        }
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    },
+  }
+}
+
+function harness(config: Partial<Cdp59Config> = {}, screenshotData: string | null = "shot-b64") {
+  const cdp = new FakeCdp()
+  cdp.call = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
+    cdp.calls.push({ method, params, sessionId })
+    if (method === "Page.captureScreenshot") return screenshotData === null ? {} : { data: screenshotData }
+    return {}
+  }
+  const clock = makeClock()
+  const sessionsByTarget = new Map<string, { targetId: string; sessionId: string; viewportW: number | null; viewportH: number | null }>()
+  const sessions = {
+    ensure: async (targetId: string) => {
+      let s = sessionsByTarget.get(targetId)
+      if (!s) { s = { targetId, sessionId: `session-${targetId}`, viewportW: 800, viewportH: 600 }; sessionsByTarget.set(targetId, s) }
+      return s
+    },
+    get: (targetId: string) => sessionsByTarget.get(targetId) ?? null,
+    updateViewport: async (targetId: string) => {
+      let s = sessionsByTarget.get(targetId)
+      if (!s) { s = { targetId, sessionId: `session-${targetId}`, viewportW: 800, viewportH: 600 }; sessionsByTarget.set(targetId, s) }
+      return s
+    },
+  } as unknown as TargetSessions
+  const frames: Array<{ targetId: string; data: string; backstop?: boolean }> = []
+  const cfg: Cdp59Config = { cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000, ...config }
+  const backend = new CdpCaptureBackend({
+    cdp: cdp as unknown as CdpClient,
+    sessions,
+    getConfig: () => cfg,
+    onStatus: () => {},
+    onJpegFrame: (frame: { targetId: string; data: string; backstop?: boolean }) => frames.push(frame),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  })
+  return { cdp, clock, backend, frames, cfg }
+}
+
+describe("CDP stalled-stream recovery (#59)", () => {
+  it("default config restarts the stale screencast with the original parameters and never screenshots", async () => {
+    const { cdp, clock, backend, frames } = harness()
+    await backend.start({ targetId: "a" })
+    const startsBefore = cdp.calls.filter((c) => c.method === "Page.startScreencast").length
+    expect(startsBefore).toBe(1)
+    expect(clock.pending()).toBe(1)
+
+    await clock.tick(3000)
+    const stops = cdp.calls.filter((c) => c.method === "Page.stopScreencast")
+    const starts = cdp.calls.filter((c) => c.method === "Page.startScreencast")
+    expect(stops).toHaveLength(1)
+    expect(stops[0]!.sessionId).toBe("session-a")
+    expect(starts).toHaveLength(2)
+    expect(starts[1]!.sessionId).toBe("session-a")
+    expect(starts[1]!.params).toEqual({ format: "jpeg", quality: 55, maxWidth: 960, everyNthFrame: 1 })
+    expect(cdp.calls.some((c) => c.method === "Page.captureScreenshot")).toBe(false)
+    expect(frames).toHaveLength(0)
+    expect(backend.metrics.screencastRestarts).toBe(1)
+    expect(backend.metrics.backstopScreenshots).toBe(0)
+    expect(clock.pending()).toBe(1) // timer re-armed while targets are watched
+    await backend.stop()
+  })
+
+  it("leaves a fresh target alone until its frames actually stall", async () => {
+    const { cdp, clock, backend } = harness()
+    await backend.start({ targetId: "a" })
+    cdp.emit("Page.screencastFrame", { sessionId: 1, data: "live", metadata: {} }, "session-a")
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    await clock.tick(2000) // 2000ms since the real frame < 3000ms interval → fresh
+    expect(cdp.calls.filter((c) => c.method === "Page.stopScreencast")).toHaveLength(0)
+    expect(backend.metrics.screencastRestarts).toBe(0)
+    await clock.tick(1000) // now 3000ms since the real frame → stalled
+    expect(backend.metrics.screencastRestarts).toBe(1)
+    expect(cdp.calls.filter((c) => c.method === "Page.captureScreenshot")).toHaveLength(0)
+    await backend.stop()
+  })
+
+  it("only restarts the stalled target when several are watched", async () => {
+    const { cdp, clock, backend } = harness()
+    await backend.start({ targetId: "a" })
+    await backend.start({ targetId: "b" })
+    // b keeps streaming, a goes silent: b's frame lands at t=2500, the backstop
+    // tick fires at t=4000 — a is 4000ms stale, b only 1500ms.
+    await clock.tick(1500)
+    cdp.emit("Page.screencastFrame", { sessionId: 2, data: "live-b", metadata: {} }, "session-b")
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    await clock.tick(1500)
+    const stops = cdp.calls.filter((c) => c.method === "Page.stopScreencast")
+    expect(stops.map((c) => c.sessionId)).toEqual(["session-a"])
+    expect(backend.metrics.screencastRestarts).toBe(1)
+    await backend.stop()
+  })
+
+  it("counts a failed screencast restart without throwing or screenshotting", async () => {
+    const { cdp, clock, backend } = harness()
+    await backend.start({ targetId: "a" })
+    let startCalls = 1 // the initial start() already succeeded once
+    cdp.call = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
+      cdp.calls.push({ method, params, sessionId })
+      if (method === "Page.startScreencast") {
+        startCalls += 1
+        if (startCalls > 1) throw new Error("restart rejected")
+      }
+      return {}
+    }
+    await clock.tick(3000)
+    expect(backend.metrics.restartErrors).toBe(1)
+    expect(backend.metrics.screencastRestarts).toBe(0)
+    expect(cdp.calls.some((c) => c.method === "Page.captureScreenshot")).toBe(false)
+    await backend.stop()
+  })
+
+  it("cdpBackstopScreenshot:true keeps the legacy screenshot backstop (clip + backstop frame, no restart)", async () => {
+    const { cdp, clock, backend, frames } = harness({ cdpBackstopScreenshot: true })
+    await backend.start({ targetId: "a" })
+    await clock.tick(3000)
+    const shots = cdp.calls.filter((c) => c.method === "Page.captureScreenshot")
+    expect(shots).toHaveLength(1)
+    expect(shots[0]!.sessionId).toBe("session-a")
+    expect(shots[0]!.params.format).toBe("jpeg")
+    expect(shots[0]!.params.quality).toBe(55)
+    expect(shots[0]!.params.captureBeyondViewport).toBe(false)
+    expect(shots[0]!.params.clip).toEqual({ x: 0, y: 0, width: 800, height: 600, scale: 800 / 960 > 1 ? 960 / 800 : 1 })
+    expect(cdp.calls.filter((c) => c.method === "Page.stopScreencast")).toHaveLength(0)
+    expect(frames).toHaveLength(1)
+    expect(frames[0]!.backstop).toBe(true)
+    expect(frames[0]!.data).toBe("shot-b64")
+    expect(backend.metrics.backstopScreenshots).toBe(1)
+    expect(backend.metrics.screencastRestarts).toBe(0)
+    await backend.stop()
+  })
+
+  it("cdpBackstopScreenshot:true emits no frame when the screenshot returns no data", async () => {
+    const { cdp, clock, backend, frames } = harness({ cdpBackstopScreenshot: true }, null)
+    await backend.start({ targetId: "a" })
+    await clock.tick(3000)
+    expect(cdp.calls.filter((c) => c.method === "Page.captureScreenshot")).toHaveLength(1)
+    expect(frames).toHaveLength(0)
+    expect(backend.metrics.backstopScreenshots).toBe(0)
+    await backend.stop()
+  })
+})

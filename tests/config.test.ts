@@ -44,7 +44,7 @@ describe("dual capture config", () => {
   it("returns canonical defaults", () => {
     expect(resolveConfig({})).toEqual({
       chromePath: "", captureBackend: "auto", streamProfile: "balanced",
-      cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000, tabTracking: "active", multiSessionWatch: true,
+      cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000, cdpBackstopScreenshot: false, tabTracking: "active", multiSessionWatch: true,
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
@@ -70,7 +70,7 @@ describe("dual capture config", () => {
   it("migrates legacy CDP fields and lets canonical fields win", () => {
     expect(resolveConfig({ castFpsCap: 60, screencastQuality: 70, screencastMaxWidth: 1200, backstopIntervalMs: 5000 })).toEqual({
       chromePath: "", captureBackend: "auto", streamProfile: "balanced",
-      cdpFps: 30, cdpQuality: 70, cdpMaxWidth: 1200, cdpBackstopIntervalMs: 5000, tabTracking: "active", multiSessionWatch: true,
+      cdpFps: 30, cdpQuality: 70, cdpMaxWidth: 1200, cdpBackstopIntervalMs: 5000, cdpBackstopScreenshot: false, tabTracking: "active", multiSessionWatch: true,
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
@@ -108,6 +108,14 @@ describe("dual capture config", () => {
     expect(resolveConfig({ streamProfile: "high", ffmpegBitrateKbps: 6000 }).ffmpegBitrateKbps).toBe(6000);
     expect(resolveConfig({ streamProfile: "high", ffmpegFps: 12 }).ffmpegFps).toBe(12);
     expect(resolveConfig({ backstopIntervalMs: 200 }).cdpBackstopIntervalMs).toBe(1000);
+  });
+
+  it("issue #59: cdpBackstopScreenshot defaults off and only an explicit true opts into periodic screenshots", () => {
+    expect(resolveConfig({}).cdpBackstopScreenshot).toBe(false);
+    expect(resolveConfig({ cdpBackstopScreenshot: true }).cdpBackstopScreenshot).toBe(true);
+    expect(resolveConfig({ cdpBackstopScreenshot: false }).cdpBackstopScreenshot).toBe(false);
+    // Non-boolean truthy values must not silently enable the flashing backstop.
+    expect(resolveConfig({ cdpBackstopScreenshot: "true" } as unknown as Parameters<typeof resolveConfig>[0]).cdpBackstopScreenshot).toBe(false);
   });
 });
 
@@ -561,3 +569,16 @@ describe("P1-B split activation + legacy alias projection (T4)", () => {
   })
 })
 })
+
+describe("cdpBackstopScreenshot plumbing (#59)", () => {
+  it("is forwarded by the host captureConfig payload and accepted by the worker CastConfig defaults", async () => {
+    const { readFileSync } = await import("node:fs");
+    const server = readFileSync(new URL("../src/cast-server.ts", import.meta.url), "utf8");
+    const worker = readFileSync(new URL("../src/worker/cdp-cast-worker.ts", import.meta.url), "utf8");
+    expect(server).toContain("cdpBackstopScreenshot: cfg.cdpBackstopScreenshot === true,");
+    expect(server).toContain("cdpBackstopScreenshot: boolean");
+    expect(worker).toContain("cdpBackstopScreenshot: false");
+    expect(worker).toContain("if (typeof input.cdpBackstopScreenshot === 'boolean') next.cdpBackstopScreenshot = input.cdpBackstopScreenshot");
+    expect(worker).toContain("cdpBackstopScreenshot: boolean");
+  });
+});

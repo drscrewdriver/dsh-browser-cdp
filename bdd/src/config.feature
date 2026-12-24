@@ -5,7 +5,7 @@
 # @bdd-anchor: VolatileRef
 # @bdd-anchor: isVolatileRef
 # @bdd-anchor: derefVolatileConfig
-# @bdd-hash: 953de3dd3b3b
+# @bdd-hash: df3565841903
 
 Feature: config
   作为本仓维护者

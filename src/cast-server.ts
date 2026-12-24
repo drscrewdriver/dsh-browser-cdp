@@ -899,6 +899,7 @@ interface CaptureConfigPayload {
   cdpQuality: number
   cdpMaxWidth: number
   cdpBackstopIntervalMs: number
+  cdpBackstopScreenshot: boolean
   ffmpegFps: number
   ffmpegMaxWidth: number
   ffmpegBitrateKbps: number
@@ -918,6 +919,7 @@ function captureConfig(cfg: ResolvedConfig, ffmpegManager: FfmpegInstallationMan
     cdpQuality: cfg.cdpQuality,
     cdpMaxWidth: cfg.cdpMaxWidth,
     cdpBackstopIntervalMs: cfg.cdpBackstopIntervalMs,
+    cdpBackstopScreenshot: cfg.cdpBackstopScreenshot === true,
     ffmpegFps: cfg.ffmpegFps,
     ffmpegMaxWidth: cfg.ffmpegMaxWidth,
     ffmpegBitrateKbps: cfg.ffmpegBitrateKbps,

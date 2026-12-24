@@ -63,7 +63,7 @@ const API_PREFIX = '/bcdp/api'
 const ALLOWED_KEYS = new Set<string>([
   'isolateSpaces', 'idleTimeoutMin',
   'chromePath', 'captureBackend', 'streamProfile', 'cdpFps', 'cdpQuality',
-  'cdpMaxWidth', 'cdpBackstopIntervalMs', 'ffmpegFps', 'ffmpegMaxWidth', 'ffmpegBitrateKbps',
+  'cdpMaxWidth', 'cdpBackstopIntervalMs', 'cdpBackstopScreenshot', 'ffmpegFps', 'ffmpegMaxWidth', 'ffmpegBitrateKbps',
   'ffmpegEncoder', 'ffmpegPath', 'githubMirror', 'runtimeArgs', 'chromeArgs',
   // egress Phase 4: the managed-browser proxy is a settings field, so the panel's
   // `set` endpoint must accept it (unknown keys are dropped silently otherwise).

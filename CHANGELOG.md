@@ -1,4 +1,6 @@
-## 1.37.1 (2026-12-24)
+## 1.37.2 (2026-12-24)
+
+> 重发说明：`v1.37.1` 的 CI 门禁在 `tests/bdd-anchors.test.ts` 失败（bump 后未重生成 `bdd/src/client/build.feature` 的哈希，发布前即中止，npm 未发布 1.37.1）。按发布纪律不重推 tag，改为 1.37.2 重发；内容与 1.37.1 相同。
 
 **ego-cli 降级帧只在观察窗连接时轮询；浏览器退出即停，不再被轮询冷启动（issue #60）。** 此前 `cliFrameActive` 只看通道 / attach / 开关，任务结束后仍每 3s 跑一次 heredoc；完全退出 ego lite 后几秒内又被拉起来。同时把 1.37.1-rc.1 已进 rc 通道的 DSH 0.4 v3 workspace 兼容带入 `next`。
 

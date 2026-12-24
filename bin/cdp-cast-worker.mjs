@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { constants, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { constants, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -4538,6 +4538,41 @@ var CaptureManager = class {
 };
 
 //#endregion
+//#region src/worker/worker-lifecycle.ts
+/** True when nothing is watching, nothing is captured, and the idle budget is spent. */
+function shouldIdleExit(input) {
+	if (!(input.idleMs > 0)) return false;
+	if (input.watchers > 0 || input.activeTargets > 0) return false;
+	if (!(input.lastActivityAt > 0)) return false;
+	return input.now - input.lastActivityAt >= input.idleMs;
+}
+function defaultIsAlive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error?.code === "EPERM";
+	}
+}
+/**
+* Has the parent process that spawned this worker gone away?
+* POSIX: an orphan is reparented to pid 1. Windows: the recorded ppid stops
+* existing (`kill(ppid, 0)` fails). Unknown/invalid ppid → false (never kill a
+* worker on a guess).
+*/
+function parentGone(ppid, options = {}) {
+	const platform$1 = options.platform ?? process.platform;
+	const isAlive = options.isAlive ?? defaultIsAlive;
+	if (!Number.isInteger(ppid) || ppid <= 0) return false;
+	if (platform$1 !== "win32" && ppid === 1) return true;
+	try {
+		return !isAlive(ppid);
+	} catch {
+		return false;
+	}
+}
+
+//#endregion
 //#region src/worker/mp4-fragments.ts
 /**
 * Incremental parser for fragmented-MP4 streams produced by FFmpeg
@@ -7799,7 +7834,7 @@ function stopSiblingWorkers() {
 			`$anc = @{}`,
 			`$cur = $procs | Where-Object { $_.ProcessId -eq $self } | Select-Object -First 1`,
 			`while ($cur) { $anc[[int]$cur.ProcessId] = $true; $cur = $procs | Where-Object { $_.ProcessId -eq $cur.ParentProcessId } | Select-Object -First 1 }`,
-			`$procs | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match 'node(\\.exe)?"?\\s+"?[^"\\s]*cdp-cast-worker\\.mjs(["\\s]|$)' -and -not $anc[[int]$_.ProcessId] } | Select-Object -ExpandProperty ProcessId`
+			`$procs | Where-Object { $_.CommandLine -and $_.CommandLine -match '(^|\\s)"?[^"\\s]*cdp-cast-worker\\.mjs"?(\\s|$)' -and $_.CommandLine -notmatch 'runner\\.js' -and -not $anc[[int]$_.ProcessId] } | Select-Object -ExpandProperty ProcessId`
 		].join("; ");
 		try {
 			const output = execFileSync("powershell.exe", [
@@ -7852,7 +7887,9 @@ function stopSiblingWorkers() {
 async function main() {
 	stopSiblingWorkers();
 	rmSync(CAST_STATE_FILE, { force: true });
+	let lastActivityAt = Date.now();
 	const server = createServer(async (req, res) => {
+		lastActivityAt = Date.now();
 		const url = new URL(req.url ?? "/", "http://127.0.0.1");
 		try {
 			if (req.method === "GET" && url.pathname === "/api/health") return sendJson(res, 200, {
@@ -8374,10 +8411,19 @@ async function main() {
 	await new Promise((resolve$1) => server.listen(0, "127.0.0.1", resolve$1));
 	const port = server.address().port;
 	mkdirSync(STATE_DIR, { recursive: true });
-	writeFileSync(CAST_STATE_FILE, JSON.stringify({
+	const stateJson = JSON.stringify({
 		port,
 		pid: process.pid
-	}, null, 2));
+	}, null, 2);
+	try {
+		const tmpState = `${CAST_STATE_FILE}.${process.pid}.tmp`;
+		writeFileSync(tmpState, stateJson);
+		renameSync(tmpState, CAST_STATE_FILE);
+	} catch {
+		try {
+			writeFileSync(CAST_STATE_FILE, stateJson);
+		} catch {}
+	}
 	const metadataTimer = setInterval(() => {
 		if (!active || sseClients.size === 0) return;
 		snapshotSpaces().then((spaces) => broadcast("spaces", spaces)).catch(() => {});
@@ -8385,9 +8431,13 @@ async function main() {
 	const endpointTimer = setInterval(() => {
 		maybeReplaceEndpoint().catch(() => {});
 	}, 5e3);
+	let idleTimer = null;
+	let parentTimer = null;
 	const shutdown = async () => {
 		clearInterval(metadataTimer);
 		clearInterval(endpointTimer);
+		if (idleTimer !== null) clearInterval(idleTimer);
+		if (parentTimer !== null) clearInterval(parentTimer);
 		await manager.dispose().catch(() => {});
 		try {
 			active?.ws?.close();
@@ -8398,6 +8448,28 @@ async function main() {
 		server.close();
 		process.exit(0);
 	};
+	const idleEnv = process.env.DSH_BCDP_WORKER_IDLE_EXIT_MS;
+	const idleParsed = idleEnv === void 0 || idleEnv === "" ? NaN : Number(idleEnv);
+	const idleMs = Number.isFinite(idleParsed) && idleParsed >= 0 ? idleParsed : 12e4;
+	idleTimer = setInterval(() => {
+		const st = manager.status();
+		const leases = typeof st.watchers === "number" ? st.watchers : 0;
+		const targets = Array.isArray(st.targetIds) ? st.targetIds.length : 0;
+		if (shouldIdleExit({
+			watchers: sseClients.size,
+			activeTargets: leases + targets,
+			idleMs,
+			now: Date.now(),
+			lastActivityAt
+		})) shutdown();
+	}, 5e3);
+	idleTimer.unref?.();
+	if (process.env.DSH_BCDP_WORKER_PARENT_WATCH !== "0") {
+		parentTimer = setInterval(() => {
+			if (parentGone(process.ppid)) shutdown();
+		}, 5e3);
+		parentTimer.unref?.();
+	}
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);
 	console.log(`${SENTINEL}${JSON.stringify({

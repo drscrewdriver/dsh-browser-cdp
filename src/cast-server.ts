@@ -27,6 +27,7 @@ import { snapshotStats } from './runtime/stats.ts'
 import { defaultFocusStore, type TargetFocus } from './runtime/focus.ts'
 import { CLIENT_BUILD } from './client/build.ts'
 import type { CliFramePoller, CliFramePollerStatus } from './cast/cli-frame-poller.ts'
+import { createWorkerSupervisor } from './cast/worker-supervisor.ts'
 import type { PanelActionRunner } from './cast/panel-actions.ts'
 import { inputAuditSite, PANEL_ACTIONS, recordPanelAction, refusalReason, routeAuditSite, withAudit } from './cast/panel-audit-wire.ts'
 import { panelHandoff } from './cast/handoff.ts'
@@ -981,64 +982,87 @@ export function isCliCaptureChannel(cfg: Pick<ResolvedConfig, 'links' | 'activeT
  * worker is brought back without a host restart. Spawn is rate-limited to
  * avoid hot-looping while a headless container has no browser yet.
  */
-function makeEnsureWorker(ctx: EgoContext, cfg: ResolvedConfig, ffmpegManager: FfmpegInstallationManager | null): EnsureWorker {
-  let lastAttempt = 0
-  async function launchedWorkerPort(): Promise<number | null> {
-    const state = await knownWorkerState()
-    if (state.pid === null || !isProcessAlive(state.pid)) return null
-    const alive = await proxyFrom(state.port!, '/api/health')
-    return alive ? state.port : null
+/** Terminate one worker pid: SIGTERM → poll ≤1.5s → SIGKILL (issue #62). */
+async function terminateWorkerPid(pid: number): Promise<void> {
+  try {
+    process.kill(pid, 'SIGTERM')
+  } catch {
+    return
   }
+  const reapDeadline = Date.now() + 1500
+  while (Date.now() < reapDeadline) {
+    if (!isProcessAlive(pid)) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  if (isProcessAlive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function makeEnsureWorker(ctx: EgoContext, cfg: ResolvedConfig, ffmpegManager: FfmpegInstallationManager | null): EnsureWorker {
+  /** The recorded worker, only when its pid is alive AND /api/health answers. */
+  async function launchedWorker(): Promise<{ pid: number; port: number } | null> {
+    const state = await knownWorkerState()
+    if (state.pid === null || state.port === null || !isProcessAlive(state.pid)) return null
+    const alive = await proxyFrom(state.port, '/api/health')
+    return alive ? { pid: state.pid, port: state.port } : null
+  }
+  // Issue #62 — one supervisor per plugin mount: single-flight spawns, reaps
+  // the previous runner+worker generation instead of leaking it, keeps the
+  // 8s spawn rate limit.
+  const ensureSupervised = createWorkerSupervisor({
+    readState: () => knownWorkerState(),
+    probeHealth: async (port) => (await proxyFrom(port, '/api/health')) !== null,
+    isAlive: (pid) => isProcessAlive(pid),
+    terminate: terminateWorkerPid,
+    now: () => Date.now(),
+    rateLimitMs: 8000,
+    spawn: async () => {
+      // Pass the current cast config to the worker as a JSON argv arg so it
+      // starts with the right screencast parameters without needing an
+      // extra round-trip POST. The worker reads process.argv[2].
+      await ffmpegManager?.check({ configuredPath: cfg.ffmpegPath, requestedEncoder: cfg.ffmpegEncoder }).catch(() => null)
+      const initCfg = JSON.stringify(captureConfig(cfg, ffmpegManager))
+      const handle = ctx.subprocess.spawn({
+        argv: [process.execPath, WORKER_BIN, initCfg],
+        // cwd is required by the dsh-subprocess provider on DSH >= 0.1.5 —
+        // omitting it throws inside spawn() and the catch below swallowed it
+        // silently, making the watch panel never start (issue #34 defect 1).
+        cwd: process.cwd(),
+        env: workerEnv(),
+        stdio: {
+          stdin: { data: '' },
+          stdout: { maxBytes: 8192 },
+          stderr: { maxBytes: 4096 },
+        },
+        graceMs: 12_000,
+      })
+      // Issue #108: a worker that dies during cold start must not leave the
+      // panel waiting out the full 8s deadline. `finally` observes both
+      // success and failure; `.catch` keeps the resulting promise from
+      // becoming an unhandled rejection when the worker crashed.
+      let workerExited = false
+      handle.done.finally(() => { workerExited = true }).catch(() => null)
+      const deadline = Date.now() + 8000
+      while (!workerExited && Date.now() < deadline) {
+        const ready = await launchedWorker()
+        if (ready !== null) return ready
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      return null
+    },
+  })
   return async function ensureWorker(): Promise<number | null> {
     // 通道门禁：在 ego-cli / tabbit-cli 上 worker 永远 attach 不上，却会抱着一个
     // 重启后已失效的 targetId 反复失败（`No target with given id found`），并把
     // `spaces: []` 每 ~1s 推入同一条 SSE——把 CLI 轮询刚送到的真帧抹掉。
     // 面板表现为「显示一秒后恢复空」。这些通道上帧的唯一数据源是 CliFramePoller。
     if (isCliCaptureChannel(cfg)) return null
-    const running = await launchedWorkerPort()
-    if (running !== null) return running
-    // Worker is dead or not yet up; spawn one, rate-limited.
-    const now = Date.now()
-    if (now - lastAttempt > 8000) {
-      lastAttempt = now
-      try {
-        // Pass the current cast config to the worker as a JSON argv arg so it
-        // starts with the right screencast parameters without needing an
-        // extra round-trip POST. The worker reads process.argv[2].
-        await ffmpegManager?.check({ configuredPath: cfg.ffmpegPath, requestedEncoder: cfg.ffmpegEncoder }).catch(() => null)
-        const initCfg = JSON.stringify(captureConfig(cfg, ffmpegManager))
-        const handle = ctx.subprocess.spawn({
-          argv: [process.execPath, WORKER_BIN, initCfg],
-          // cwd is required by the dsh-subprocess provider on DSH >= 0.1.5 —
-          // omitting it throws inside spawn() and the catch below swallowed it
-          // silently, making the watch panel never start (issue #34 defect 1).
-          cwd: process.cwd(),
-          env: workerEnv(),
-          stdio: {
-            stdin: { data: '' },
-            stdout: { maxBytes: 8192 },
-            stderr: { maxBytes: 4096 },
-          },
-          graceMs: 12_000,
-        })
-        // Issue #108: a worker that dies during cold start must not leave the
-        // panel waiting out the full 8s deadline. `finally` observes both
-        // success and failure; `.catch` keeps the resulting promise from
-        // becoming an unhandled rejection when the worker crashed.
-        let workerExited = false
-        handle.done.finally(() => { workerExited = true }).catch(() => null)
-        const deadline = Date.now() + 8000
-        while (!workerExited && Date.now() < deadline) {
-          const ready = await launchedWorkerPort()
-          if (ready !== null) return ready
-          await new Promise((resolve) => setTimeout(resolve, 100))
-        }
-        return null
-      } catch {
-        return null
-      }
-    }
-    return null
+    return ensureSupervised()
   }
 }
 

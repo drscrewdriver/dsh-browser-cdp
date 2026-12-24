@@ -5,7 +5,7 @@
 # @bdd-anchor: hostFence
 # @bdd-anchor: getCliPollStatus
 # @bdd-anchor: setAttachEndpoint
-# @bdd-hash: 85b4aea467b5
+# @bdd-hash: 5f6a83bc6934
 
 Feature: cast-server
   作为本仓维护者

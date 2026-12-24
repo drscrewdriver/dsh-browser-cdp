@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -10,6 +10,7 @@ import { WebSocket } from 'ws'
 import { CdpClient } from './cdp-client.ts'
 import { TargetSessions, CdpCaptureBackend } from './capture-cdp.ts'
 import { CaptureManager } from './capture-manager.ts'
+import { shouldIdleExit, parentGone } from './worker-lifecycle.ts'
 import { FfmpegCaptureBackend } from './capture-ffmpeg.ts'
 import { PickChannel } from './pick-channel.ts'
 import { captureMarked } from '../cdp/marks.ts'
@@ -604,7 +605,11 @@ function stopSiblingWorkers(): void {
       `$anc = @{}`,
       `$cur = $procs | Where-Object { $_.ProcessId -eq $self } | Select-Object -First 1`,
       `while ($cur) { $anc[[int]$cur.ProcessId] = $true; $cur = $procs | Where-Object { $_.ProcessId -eq $cur.ParentProcessId } | Select-Object -First 1 }`,
-      `$procs | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match 'node(\\.exe)?"?\\s+"?[^"\\s]*cdp-cast-worker\\.mjs(["\\s]|$)' -and -not $anc[[int]$_.ProcessId] } | Select-Object -ExpandProperty ProcessId`,
+      // Issue #62 — relaxed Windows sweep: any process whose command line has
+      // cdp-cast-worker.mjs as a DIRECT script argument (node.exe OR the
+      // Electron host binary), never a runner.js parent that only mentions the
+      // path. Self and ancestors are excluded via $anc.
+      `$procs | Where-Object { $_.CommandLine -and $_.CommandLine -match '(^|\\s)"?[^"\\s]*cdp-cast-worker\\.mjs"?(\\s|$)' -and $_.CommandLine -notmatch 'runner\\.js' -and -not $anc[[int]$_.ProcessId] } | Select-Object -ExpandProperty ProcessId`,
     ].join('; ')
     try {
       const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 8000 })
@@ -635,7 +640,10 @@ function stopSiblingWorkers(): void {
 async function main(): Promise<void> {
   stopSiblingWorkers()
   rmSync(CAST_STATE_FILE, { force: true })
+  // Issue #62 — idle-exit activity clock: every HTTP request refreshes it.
+  let lastActivityAt = Date.now()
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    lastActivityAt = Date.now()
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') return sendJson(res, 200, { workerOk: true, browserConnected: !!active, capture: manager.status() })
@@ -940,7 +948,16 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as AddressInfo).port
   mkdirSync(STATE_DIR, { recursive: true })
-  writeFileSync(CAST_STATE_FILE, JSON.stringify({ port, pid: process.pid }, null, 2))
+  // Issue #62 — atomic state write: temp file + rename, so a concurrent reader
+  // never sees a half-written `{ port, pid }`.
+  const stateJson = JSON.stringify({ port, pid: process.pid }, null, 2)
+  try {
+    const tmpState = `${CAST_STATE_FILE}.${process.pid}.tmp`
+    writeFileSync(tmpState, stateJson)
+    renameSync(tmpState, CAST_STATE_FILE)
+  } catch {
+    try { writeFileSync(CAST_STATE_FILE, stateJson) } catch { /* ignore */ }
+  }
   const metadataTimer = setInterval(() => {
     if (!active || sseClients.size === 0) return
     snapshotSpaces().then((spaces) => broadcast('spaces', spaces)).catch(() => { /* ignore */ })
@@ -948,14 +965,40 @@ async function main(): Promise<void> {
   // #20 — endpoint watcher; independent of the SSE tick so it also runs while
   // nobody is watching (the next panel open must not meet a stale endpoint).
   const endpointTimer = setInterval(() => { maybeReplaceEndpoint().catch(() => { /* ignore */ }) }, 5000)
+  // Issue #62 — idle exit / parent watchdog timers (assigned after shutdown).
+  let idleTimer: NodeJS.Timeout | null = null
+  let parentTimer: NodeJS.Timeout | null = null
   const shutdown = async (): Promise<void> => {
     clearInterval(metadataTimer)
     clearInterval(endpointTimer)
+    if (idleTimer !== null) clearInterval(idleTimer)
+    if (parentTimer !== null) clearInterval(parentTimer)
     await manager.dispose().catch(() => { /* ignore */ })
     try { active?.ws?.close() } catch { /* ignore */ }
     try { const state = JSON.parse(await import('node:fs/promises').then((fs) => fs.readFile(CAST_STATE_FILE, 'utf8'))) as { pid?: number }; if (state.pid === process.pid) rmSync(CAST_STATE_FILE, { force: true }) } catch { /* ignore */ }
     server.close()
     process.exit(0)
+  }
+  // Issue #62 — a worker nobody watches and that holds no capture target exits
+  // after the idle budget (default 120s; DSH_BCDP_WORKER_IDLE_EXIT_MS overrides,
+  // 0 disables). This is the server-side reaper for orphaned generations.
+  const idleEnv = process.env.DSH_BCDP_WORKER_IDLE_EXIT_MS
+  const idleParsed = idleEnv === undefined || idleEnv === '' ? NaN : Number(idleEnv)
+  const idleMs = Number.isFinite(idleParsed) && idleParsed >= 0 ? idleParsed : 120_000
+  idleTimer = setInterval(() => {
+    const st = manager.status() as { watchers?: unknown; targetIds?: unknown }
+    const leases = typeof st.watchers === 'number' ? st.watchers : 0
+    const targets = Array.isArray(st.targetIds) ? st.targetIds.length : 0
+    if (shouldIdleExit({ watchers: sseClients.size, activeTargets: leases + targets, idleMs, now: Date.now(), lastActivityAt })) void shutdown()
+  }, 5000)
+  idleTimer.unref?.()
+  // Issue #62 — parent-death watchdog: an orphan whose runner parent vanished
+  // must not stay resident. DSH_BCDP_WORKER_PARENT_WATCH=0 disables it.
+  if (process.env.DSH_BCDP_WORKER_PARENT_WATCH !== '0') {
+    parentTimer = setInterval(() => {
+      if (parentGone(process.ppid)) void shutdown()
+    }, 5000)
+    parentTimer.unref?.()
   }
   process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown)
   console.log(`${SENTINEL}${JSON.stringify({ ok: true, port, pid: process.pid })}`)

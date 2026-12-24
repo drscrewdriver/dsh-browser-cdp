@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 140,
-    "mirrors": 140,
-    "anchors": 676
+    "files": 142,
+    "mirrors": 142,
+    "anchors": 685
   },
   "mirrors": [
     {
@@ -68,6 +68,10 @@
     {
       "src": "src/cast/trajectory.ts",
       "mirror": "bdd/src/cast/trajectory.feature"
+    },
+    {
+      "src": "src/cast/worker-supervisor.ts",
+      "mirror": "bdd/src/cast/worker-supervisor.feature"
     },
     {
       "src": "src/cdp-targets.ts",
@@ -572,6 +576,10 @@
     {
       "src": "src/worker/window-size.ts",
       "mirror": "bdd/src/worker/window-size.feature"
+    },
+    {
+      "src": "src/worker/worker-lifecycle.ts",
+      "mirror": "bdd/src/worker/worker-lifecycle.feature"
     },
     {
       "src": "src/workspace-picks.ts",

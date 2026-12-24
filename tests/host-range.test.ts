@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
- * 宿主版本区间：**双侧窗口** `>=0.1.0-rc.2 <0.4.0-0`。
+ * 宿主版本区间：**双侧窗口** `>=0.1.0-rc.2 <0.5.0-0`（上界 0.5.0）。
  *
  * 0.3 线放行（0.2.3-alpha.3 起注册面换成 register(tool) + include(registry)，
  * 本仓按三路分派适配，见 tests/tool-gate-registry.test.ts；0.3 的 client 半边
- * 未实测，故 dshReleases 标 experimental）。0.4 线未实测，上界 `<0.4.0-0`
- * 拒绝 0.4.0 及其全部预发布。
+ * 未实测，故 dshReleases 标 experimental）。0.4.0-alpha.1 已做安装与基础
+ * 功能冒烟，仍标 experimental；上界 `<0.5.0-0` 拒绝 0.5.0 及其全部预发布。
  *
  * 这个文件自带 semver 比较（不引依赖）：它要断言的是**区间语义**本身，
  * 而不是某个库的实现。
@@ -53,20 +53,20 @@ function cmp(a: string, b: string): number {
   return 0;
 }
 
-/** 只支持本仓实际使用的那一种区间：">=x <y-0"（两端可带预发布）。 */
+/** 支持本仓实际使用的双侧窗口：">=x <y-0"（两端可带预发布）。 */
 function admits(range: string, version: string): boolean {
   const m = /^>=(\S+)\s+<(\S+)$/.exec(range.trim());
   if (m === null) throw new Error(`unsupported range: ${range}`);
   return cmp(version, m[1]!) >= 0 && cmp(version, m[2]!) < 0;
 }
 
-describe("engines.dsh 是双侧窗口 >=0.1.0-rc.2 <0.4.0-0", () => {
+describe("engines.dsh 是双侧窗口 >=0.1.0-rc.2 <0.5.0-0", () => {
   it("package.json 两处 engines 一致且与 peer 同串", () => {
-    expect(RANGE.engines.dsh).toBe(">=0.1.0-rc.2 <0.4.0-0");
+    expect(RANGE.engines.dsh).toBe(">=0.1.0-rc.2 <0.5.0-0");
     expect(RANGE.dsh.engines.dsh).toBe(RANGE.engines.dsh);
   });
 
-  it("真实语义：rc.1 拒；0.1.0-rc.2 ~ 0.3.x 放行；0.4 线拒绝", () => {
+  it("真实语义：rc.1 拒；0.1.0-rc.2 ~ 0.4.x 放行；0.5 线拒绝", () => {
     const r = RANGE.engines.dsh;
     expect(admits(r, "0.1.0-rc.1")).toBe(false);
     expect(admits(r, "0.1.0-rc.2")).toBe(true);
@@ -74,15 +74,21 @@ describe("engines.dsh 是双侧窗口 >=0.1.0-rc.2 <0.4.0-0", () => {
     expect(admits(r, "0.3.0-alpha.1")).toBe(true);
     expect(admits(r, "0.3.0-rc.1")).toBe(true);
     expect(admits(r, "0.3.0")).toBe(true);
-    expect(admits(r, "0.4.0-0")).toBe(false);
-    expect(admits(r, "0.4.0-alpha.1")).toBe(false);
-    expect(admits(r, "0.4.0")).toBe(false);
+    expect(admits(r, "0.4.0-0")).toBe(true);
+    expect(admits(r, "0.4.0-alpha.1")).toBe(true);
+    expect(admits(r, "0.4.0")).toBe(true);
+    expect(admits(r, "0.4.99")).toBe(true);
+    expect(admits(r, "0.5.0-0")).toBe(false);
+    expect(admits(r, "0.5.0-alpha.1")).toBe(false);
+    expect(admits(r, "0.5.0")).toBe(false);
+    expect(admits(r, "1.0.0")).toBe(false);
   });
 
-  it("dshReleases 显式登记 0.3 的两条（experimental）", () => {
+  it("dshReleases 显式登记 0.3 与 0.4.0-alpha.1（experimental）", () => {
     const rel = RANGE.dsh.compatibility.dshReleases;
     expect(rel["0.3.0-alpha.1"]).toBe("experimental");
     expect(rel["0.3.0-rc.1"]).toBe("experimental");
+    expect(rel["0.4.0-alpha.1"]).toBe("experimental");
     // 已实测的 0.2 线仍是 compatible。
     expect(rel["0.2.1-rc.5 || 0.2.2-rc.1"]).toBe("compatible");
   });

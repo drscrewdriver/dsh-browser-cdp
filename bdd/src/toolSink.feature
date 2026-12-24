@@ -5,7 +5,7 @@
 # @bdd-anchor: SinkCtx
 # @bdd-anchor: ToolSinkMode
 # @bdd-anchor: ToolSink
-# @bdd-hash: d401f5152fad
+# @bdd-hash: 8cf93c1a4b6c
 
 Feature: toolSink
   作为本仓维护者

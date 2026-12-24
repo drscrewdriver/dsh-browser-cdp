@@ -337,7 +337,7 @@ export function markEgoToolCall(sessionId?: string, toolName?: string): void {
     try {
       res.write(frame)
     } catch {
-      sseClients.delete(res)
+      removeSseClient(res)
     }
   }
 }
@@ -455,6 +455,41 @@ export function panelWatcherCount(): number {
 }
 
 /**
+ * Issue #60 — watcher-count subscribers. The ego-cli frame poller must start
+ * the moment a panel connects and stop the moment the last one leaves; without
+ * this notification nothing re-evaluated the gate until the next settings
+ * change or refresh pass, so polling either lagged behind or outlived the
+ * watcher. Listeners fire only when the SET SIZE actually changes.
+ */
+const watcherListeners = new Set<(count: number) => void>()
+
+/** Subscribe to panel watcher-count changes. Returns the unsubscribe fn. */
+export function onPanelWatcherChange(fn: (count: number) => void): () => void {
+  watcherListeners.add(fn)
+  return () => { watcherListeners.delete(fn) }
+}
+
+function notifyWatchers(count: number): void {
+  for (const fn of watcherListeners) {
+    try { fn(count) } catch { /* a listener failure must not break the stream */ }
+  }
+}
+
+/** Register a panel SSE client; notifies subscribers on a real size change. */
+function addSseClient(res: ServerResponse): void {
+  const before = sseClients.size
+  sseClients.add(res)
+  if (sseClients.size !== before) notifyWatchers(sseClients.size)
+}
+
+/** Drop a panel SSE client; notifies subscribers on a real size change. */
+function removeSseClient(res: ServerResponse): void {
+  const before = sseClients.size
+  sseClients.delete(res)
+  if (sseClients.size !== before) notifyWatchers(sseClients.size)
+}
+
+/**
  * Push the operation focus to every panel client.
  *
  * One event, one owner: the panel never has to infer "which row is current"
@@ -565,7 +600,7 @@ function writeCliImages(images: CliFrameImage[], at: number, includeSpaces = tru
       if (includeSpaces) res.write(spacesFrame)
       for (const event of events) res.write(event)
     } catch {
-      sseClients.delete(res)
+      removeSseClient(res)
     }
   }
 }
@@ -666,7 +701,7 @@ export function proxyWorkerStream(port: number, res: ServerResponse, path: strin
   const endOnce = (): void => {
     if (ended) return
     ended = true
-    sseClients.delete(res)
+    removeSseClient(res)
     try {
       res.end()
     } catch {
@@ -680,7 +715,7 @@ export function proxyWorkerStream(port: number, res: ServerResponse, path: strin
     'x-accel-buffering': 'no',
   })
   res.write(':ok\n\n')
-  sseClients.add(res)
+  addSseClient(res)
   // No worker to bridge (ensureWorker() returned null and the handler passed
   // the -1 sentinel): keep the SSE connection open and quiet so
   // markEgoToolCall() can still push `tool-call` events and EventSource does
@@ -690,10 +725,10 @@ export function proxyWorkerStream(port: number, res: ServerResponse, path: strin
   // the browser then reports net::ERR_EMPTY_RESPONSE.
   if (!Number.isInteger(port) || port <= 0) {
     res.on('close', () => {
-      sseClients.delete(res)
+      removeSseClient(res)
     })
     return () => {
-      sseClients.delete(res)
+      removeSseClient(res)
     }
   }
   // Use node:http (not fetch) to consume the worker's SSE stream. fetch buffers
@@ -733,7 +768,7 @@ export function proxyWorkerStream(port: number, res: ServerResponse, path: strin
   up.end()
   const onClose = (): void => {
     cancelled = true
-    sseClients.delete(res)
+    removeSseClient(res)
     try {
       up.destroy()
     } catch {
@@ -743,7 +778,7 @@ export function proxyWorkerStream(port: number, res: ServerResponse, path: strin
   res.on('close', onClose)
   return () => {
     cancelled = true
-    sseClients.delete(res)
+    removeSseClient(res)
     try {
       up.destroy()
     } catch {

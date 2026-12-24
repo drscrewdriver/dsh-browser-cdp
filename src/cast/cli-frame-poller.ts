@@ -63,6 +63,38 @@ export interface CliFrame {
 }
 
 /**
+ * Issue #60 — the single predicate that decides whether the degraded ego-cli
+ * frame source may run. Pure so both the refresh pass and the watcher-change
+ * hook (and the tests) evaluate the exact same gate:
+ *  - only when no CDP websocket owns the panel (`ws === null`),
+ *  - only on the ego-cli-poll channel with a ready attach,
+ *  - only while the operator kept `cliFramePollEnabled` on,
+ *  - and ONLY while someone is watching the panel (`watchers > 0`, or the
+ *    `DSH_BCDP_FAKE_WATCHER=1` test hook).
+ * Without the watcher term a task that ended hours ago kept spawning the CLI
+ * every 3s, and an exited browser was cold-started again by the poll itself.
+ */
+export interface CliFramePollActiveInput {
+  ws: string | null
+  /** `channel.frames` of the effective link (`'ego-cli-poll'` for ego-cli). */
+  frames: string | undefined
+  attachStatus: string
+  enabled: boolean
+  watchers: number
+  fakeWatcher?: boolean
+}
+
+export function cliFramePollActive(input: CliFramePollActiveInput): boolean {
+  return (
+    input.ws === null &&
+    input.frames === 'ego-cli-poll' &&
+    input.attachStatus === 'ready' &&
+    input.enabled === true &&
+    (input.watchers > 0 || input.fakeWatcher === true)
+  )
+}
+
+/**
  * Why a tick produced no frame. `watchdog-reset` is emitted by the self-heal
  * path itself, not by a decision branch.
  */
@@ -136,6 +168,21 @@ export interface CliFramePollerOptions {
    * Default 4 (i.e. 12s at the 3s cadence).
    */
   staleTicks?: number
+  /**
+   * Issue #60 — how many consecutive failed captures (timeout, empty output or
+   * missing sentinel) the poller tolerates before it stops itself. Once the
+   * browser is gone every tick would otherwise keep spawning the CLI forever.
+   * Default 3. A successful capture resets the counter.
+   */
+  maxConsecutiveFailures?: number
+  /**
+   * Issue #60 — read-only liveness probe for the backing CLI browser, run
+   * before every capture. `false` stops the poller WITHOUT capturing (so an
+   * exited browser is never cold-started by the poll); `true` / `undefined`
+   * (unknown) let the tick proceed. Must never reject; a rejection is treated
+   * as unknown.
+   */
+  isSourceAlive?: () => Promise<boolean | undefined>
 }
 
 /**
@@ -246,6 +293,8 @@ export class CliFramePoller {
   private timeouts = 0
   private noSentinel = 0
   private watchdogResets = 0
+  /** Consecutive failed captures since the last successful frame (#60). */
+  private consecutiveFailures = 0
   private lastOutcome = 'idle'
 
   constructor(opts: CliFramePollerOptions) {
@@ -329,6 +378,28 @@ export class CliFramePoller {
     return this.timer !== null
   }
 
+  /**
+   * Stop polling but KEEP the cached frame (#60): used when the source is
+   * confirmed gone / keeps failing. The panel keeps showing the last good
+   * frame (now stale) instead of blanking, and nothing respawns the CLI.
+   */
+  private halt(reason: string): void {
+    if (this.timer !== null) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+    this.inFlight = false
+    this.lastOutcome = reason
+  }
+
+  /** Count one failed capture; stop polling once the tolerance is spent. */
+  private noteFailure(): void {
+    this.consecutiveFailures += 1
+    const configured = this.opts.maxConsecutiveFailures
+    const max = typeof configured === 'number' && configured > 0 ? configured : 3
+    if (this.consecutiveFailures >= max) this.halt('source-failed')
+  }
+
   /** The newest captured frame, or null when there is none yet. */
   getFrame(): CliFrame | null {
     return this.latest
@@ -404,6 +475,19 @@ export class CliFramePoller {
       this.lastOutcome = 'busy'
       return
     }
+    // Issue #60 — never let the poll itself cold-start an exited browser. The
+    // probe is read-only; only a definite `false` stops, unknown lets it try.
+    if (this.opts.isSourceAlive) {
+      let alive: boolean | undefined
+      try { alive = await this.opts.isSourceAlive() } catch { alive = undefined }
+      // stop() may have run while the probe was awaited — do not resurrect it.
+      if (this.timer === null) return
+      if (alive === false) {
+        this.stop()
+        this.lastOutcome = 'source-gone'
+        return
+      }
+    }
     this.inFlight = true
     this.attempts += 1
     try {
@@ -412,11 +496,13 @@ export class CliFramePoller {
         // Either a timeout (already counted) or an empty capture: keep the
         // previous frame on purpose (silent degrade) and retry next interval.
         if (this.lastOutcome !== 'timeout') this.lastOutcome = 'no-space'
+        this.noteFailure()
         return
       }
       const frame = parseFrameSentinel(stdout, ++this.seq, this.now())
       // A failed capture keeps the previous frame on purpose (silent degrade).
       if (frame !== null) {
+        this.consecutiveFailures = 0
         this.latest = frame
         this.lastOkAt = this.now()
         this.ok += 1
@@ -427,6 +513,7 @@ export class CliFramePoller {
       } else {
         this.noSentinel += 1
         this.lastOutcome = 'no-sentinel'
+        this.noteFailure()
       }
     } catch {
       /* never throw out of a timer tick */

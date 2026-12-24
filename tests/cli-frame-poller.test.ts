@@ -4,6 +4,7 @@ import {
   parseFrameSentinel,
   buildFrameScript,
   FRAME_SENTINEL,
+  cliFramePollActive,
 } from "../src/cast/cli-frame-poller.ts";
 
 // A minimal valid PNG-looking base64 payload (bytes need not be a real PNG —
@@ -406,5 +407,118 @@ describe("CliFramePoller self-heal", () => {
     expect(poller.getStatus().noSentinel).toBe(0) // empty capture is not a parse failure
     expect(poller.getStatus().skippedNoSpace).toBeGreaterThanOrEqual(0)
     poller.stop()
+  })
+})
+
+/**
+ * Issue #60 — the degraded ego-cli frame source must only run while someone
+ * watches the panel, must never cold-start an exited browser, and must stop
+ * itself after repeated capture failures instead of spawning the CLI forever.
+ */
+describe("cliFramePollActive (#60)", () => {
+  const base = { ws: null, frames: "ego-cli-poll", attachStatus: "ready", enabled: true, watchers: 1 }
+  it("is active only when every term holds", () => {
+    expect(cliFramePollActive(base)).toBe(true)
+    expect(cliFramePollActive({ ...base, ws: "ws://127.0.0.1:9222" })).toBe(false)
+    expect(cliFramePollActive({ ...base, frames: "cdp-screencast" })).toBe(false)
+    expect(cliFramePollActive({ ...base, frames: undefined })).toBe(false)
+    expect(cliFramePollActive({ ...base, attachStatus: "unreachable" })).toBe(false)
+    expect(cliFramePollActive({ ...base, enabled: false })).toBe(false)
+    expect(cliFramePollActive({ ...base, watchers: 0 })).toBe(false)
+    expect(cliFramePollActive({ ...base, watchers: 0, fakeWatcher: true })).toBe(true)
+    expect(cliFramePollActive({ ...base, watchers: 3 })).toBe(true)
+  })
+})
+
+describe("CliFramePoller watcher/source gates (#60)", () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("does not capture when the source is gone, and stops itself", async () => {
+    let calls = 0
+    const poller = new CliFramePoller({
+      intervalMs: 1000,
+      capture: async () => { calls += 1; return frameLine("https://x/") },
+      isSourceAlive: async () => false,
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(0)
+    expect(poller.isRunning()).toBe(false)
+    expect(poller.getStatus().lastOutcome).toBe("source-gone")
+    expect(poller.getStatus().attempts).toBe(0)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(calls).toBe(0)
+  })
+
+  it("keeps capturing while the source is alive or unknown, stops on a definite false", async () => {
+    let calls = 0
+    let alive: boolean | undefined = true
+    const poller = new CliFramePoller({
+      intervalMs: 1000,
+      capture: async () => { calls += 1; return frameLine(`https://x${calls}/`) },
+      isSourceAlive: async () => alive,
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    alive = undefined
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toBe(2)
+    alive = false
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls).toBe(2)
+    expect(poller.isRunning()).toBe(false)
+    expect(poller.getStatus().lastOutcome).toBe("source-gone")
+  })
+
+  it("treats a rejecting liveness probe as unknown instead of stopping", async () => {
+    let calls = 0
+    const poller = new CliFramePoller({
+      intervalMs: 1000,
+      capture: async () => { calls += 1; return frameLine("https://ok/") },
+      isSourceAlive: async () => { throw new Error("probe exploded") },
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    expect(poller.getFrame()!.url).toBe("https://ok/")
+    poller.stop()
+  })
+
+  it("stops itself after maxConsecutiveFailures and keeps the last good frame", async () => {
+    let calls = 0
+    const poller = new CliFramePoller({
+      intervalMs: 1000,
+      maxConsecutiveFailures: 3,
+      capture: async () => { calls += 1; return calls === 1 ? frameLine("https://good/") : "Error: no active tab" },
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(calls).toBe(4)
+    expect(poller.isRunning()).toBe(false)
+    expect(poller.getStatus().lastOutcome).toBe("source-failed")
+    expect(poller.getFrame()!.url).toBe("https://good/")
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(calls).toBe(4)
+  })
+
+  it("resets the failure counter on a successful capture", async () => {
+    const outputs = [frameLine("https://a/"), "err", "err", frameLine("https://b/"), "err", "err", "err"]
+    let i = 0
+    const poller = new CliFramePoller({
+      intervalMs: 1000,
+      maxConsecutiveFailures: 3,
+      capture: async () => outputs[Math.min(i++, outputs.length - 1)]!,
+    })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(i).toBe(7)
+    expect(poller.isRunning()).toBe(false)
+    expect(poller.getStatus().lastOutcome).toBe("source-failed")
+    expect(poller.getFrame()!.url).toBe("https://b/")
   })
 })

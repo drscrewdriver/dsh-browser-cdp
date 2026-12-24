@@ -335,7 +335,7 @@ export const Config = z.object({
   // ego-cli 观察窗降级帧源：无 CDP screencast 时，每 5s 走一次 CLI 截图轮询
   // 供观察窗填充画面区。默认开（本地开销低）；关 = 即使激活行是 ego-cli 也不
   // 轮询，观察窗显示占位提示。热生效，无需重载插件。
-  cliFramePollEnabled: z.boolean().default(true).description('Degraded watch-panel frame source for the local ego-cli link: with no CDP screencast available, capture one viewport screenshot every 3s through the CLI channel and serve it to the panel. On (default): the poller runs while an ego-cli link owns routing. Off: the panel keeps its placeholder and no screenshot subprocess is spawned. Hot-applies without reloading the plugin.').volatile(),
+  cliFramePollEnabled: z.boolean().default(true).description('Degraded watch-panel frame source for the local ego-cli link: with no CDP screencast available, capture one viewport screenshot every 3s through the CLI channel and serve it to the panel. On (default): the poller runs ONLY while a watch panel is connected and the browser is alive — it never cold-starts an exited browser, and it stops itself after repeated capture failures. Off: the panel keeps its placeholder and no screenshot subprocess is spawned. Hot-applies without reloading the plugin.').volatile(),
   localUserDataDir: z.string().description('Profile dir for the locally launched browser. Empty = managed dir; never point at your daily Chrome profile.').volatile(),
   // ── Lightpanda backend: managed-serve knob (the row carries its own path) ──
   lightpandaArgs: z.string().description('Extra args appended to a managed `lightpanda serve` argv. --host/--port are managed and cannot be overridden.').volatile(),

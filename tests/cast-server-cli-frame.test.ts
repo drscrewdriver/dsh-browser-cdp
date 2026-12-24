@@ -127,3 +127,66 @@ describe("spaces cliFrameMode synthesis", () => {
     expect(data.reason).toBe("no live agent browser")
   })
 })
+
+// ── Issue #60: watcher-count change notifications + index wiring ──────────────
+import { readFileSync } from "node:fs";
+import { onPanelWatcherChange, panelWatcherCount, proxyWorkerStream } from "../src/cast-server.ts";
+
+class FakeSseRes {
+  handlers: Record<string, Array<() => void>> = {}
+  writeHead() { return this }
+  write() { return true }
+  end() {}
+  on(ev: string, fn: () => void) { (this.handlers[ev] ||= []).push(fn); return this }
+}
+
+describe("panel watcher change notifications (#60)", () => {
+  it("fires only when the watcher set size actually changes", () => {
+    const seen: number[] = []
+    const off = onPanelWatcherChange((n) => seen.push(n))
+    const before = panelWatcherCount()
+    const a = new FakeSseRes()
+    const b = new FakeSseRes()
+    const dropA = proxyWorkerStream(-1, a as never, "/api/bcdp/stream")
+    const dropB = proxyWorkerStream(-1, b as never, "/api/bcdp/stream")
+    expect(panelWatcherCount()).toBe(before + 2)
+    expect(seen).toEqual([before + 1, before + 2])
+    dropA()
+    dropA() // idempotent: removing an already-removed client must not notify again
+    expect(panelWatcherCount()).toBe(before + 1)
+    expect(seen).toEqual([before + 1, before + 2, before + 1])
+    dropB()
+    expect(panelWatcherCount()).toBe(before)
+    expect(seen).toEqual([before + 1, before + 2, before + 1, before])
+    off()
+    const c = new FakeSseRes()
+    const dropC = proxyWorkerStream(-1, c as never, "/api/bcdp/stream")
+    dropC()
+    expect(seen).toHaveLength(4) // unsubscribed listener no longer fires
+  })
+
+  it("a throwing listener does not break client registration or other listeners", () => {
+    const seen: number[] = []
+    const offBad = onPanelWatcherChange(() => { throw new Error("bad listener") })
+    const offGood = onPanelWatcherChange((n) => seen.push(n))
+    const before = panelWatcherCount()
+    const a = new FakeSseRes()
+    const drop = proxyWorkerStream(-1, a as never, "/api/bcdp/stream")
+    expect(panelWatcherCount()).toBe(before + 1)
+    expect(seen).toEqual([before + 1])
+    drop()
+    offBad()
+    offGood()
+  })
+})
+
+describe("index.ts cli-poll gate wiring (#60)", () => {
+  const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8")
+  it("drives the poller from the shared predicate with the watcher term", () => {
+    expect(src).toContain("cliFramePollActive({ ...cliPollGate, watchers: panelWatcherCount(), fakeWatcher })")
+    expect(src).toContain("onPanelWatcherChange(() => syncCliPoller())")
+    expect(src).toContain("isSourceAlive: probeCliSourceAlive")
+    expect(src).toContain("probeCliBrowserRunning({")
+    expect(src).not.toContain("const cliFrameActive =")
+  })
+})

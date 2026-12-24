@@ -38,8 +38,9 @@ import { workspaceMainDirectory, type WorkspaceRegistryLike } from './workspace-
 import { chromeCandidatesFor } from './cdp/launcher.ts'
 import { discoverHeadlessShellBinary, headlessShellCandidates } from './cdp/launcher.ts'
 import { importLoginCookies, resolveEgoStateDir } from './login-import.ts'
-import { TOOL_ACTION_LABELS, initCastServer, markEgoToolCall, getLastEgoActivity, onEgoActivity, setAttachEndpoint, recycleWorker, getCliPollStatus, getAttachEndpoint, broadcastCliFrames, broadcastCliSpaces, getCliTrackAll, pushFocus, panelWatcherCount, getWatchCounters } from './cast-server.ts'
-import { CliFramePoller, buildFrameScript, FRAME_SENTINEL } from './cast/cli-frame-poller.ts'
+import { TOOL_ACTION_LABELS, initCastServer, markEgoToolCall, getLastEgoActivity, onEgoActivity, setAttachEndpoint, recycleWorker, getCliPollStatus, getAttachEndpoint, broadcastCliFrames, broadcastCliSpaces, getCliTrackAll, pushFocus, panelWatcherCount, getWatchCounters, onPanelWatcherChange } from './cast-server.ts'
+import { CliFramePoller, buildFrameScript, FRAME_SENTINEL, cliFramePollActive } from './cast/cli-frame-poller.ts'
+import { probeCliBrowserRunning } from './cdp/cli-browser-liveness.ts'
 import { humanizeEnabled, humanizePath, humanizedDragScript } from './cast/trajectory.ts'
 import { BROWSER_FETCH_SERVICE_NAME, createBrowserFetchService } from './browser-fetch.ts'
 import { QUICK_SEARCH_SERVICE_NAME, createQuickSearchService } from './quick-search-service.ts'
@@ -99,7 +100,7 @@ import {
 } from './cdp-targets.ts'
 import { describeWindowForm, isWindowForm, type WindowForm } from './cdp/window-form.ts'
 import { capabilitiesFor } from './cdp/capabilities.ts'
-import { createSubprocessCliIo, mergeCliOutput, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
+import { createSubprocessCliIo, mergeCliOutput, preferredShape, resolveCliBinary, spawnArgvFor, type SpawnShape } from './cdp/cli-link.ts'
 import {
   resolveTabbitCli,
   runTabbitSnippet as runTabbitSnippetRaw,
@@ -4399,10 +4400,40 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
   // that publishes the endpoint. Started ONLY when an ego-cli link owns routing,
   // no CDP ws resolved, the CLI is ready, and the operator kept the fallback on.
   const CLI_FRAME_INTERVAL_MS = 3000
+  // Issue #60 — read-only liveness probe run before every cli-poll capture.
+  // `--status` first (authoritative on the Linux port), process table second
+  // (native ego lite has no `--status`), `undefined` when neither answers so an
+  // unknown state never disables a working panel; only a definite `false` stops.
+  const cliLivenessIo = createSubprocessCliIo(ctx.subprocess)
+  const probeCliSourceAlive = async (): Promise<boolean | undefined> => {
+    try {
+      const resolvedNow = resolveConfig(bridge.source() as RawConfig)
+      const eff = resolveEffectiveLinkForConfig(resolvedNow.links, resolvedNow)
+      const linkCliPath = eff?.link?.kind === 'ego-cli' ? eff.link.cliPath : ''
+      const resolvedCli = resolveCliBinary({ cliPath: linkCliPath, bundled: VENDORED_EGO_BIN }, cliLivenessIo)
+      const cliPath = resolvedCli.ok ? resolvedCli.path : ''
+      return await probeCliBrowserRunning({
+        cliPath,
+        runStatus: async (path) => {
+          const attempt = await cliLivenessIo.run({ argv: spawnArgvFor(preferredShape(path), path, ['--status']), stdin: '', timeoutMs: 2000 })
+          return { stdout: attempt.stdout, stderr: attempt.stderr, exitCode: attempt.exitCode, timedOut: attempt.timedOut, spawnErrorCode: attempt.spawnErrorCode }
+        },
+        listProcesses: async () => {
+          const argv = process.platform === 'win32' ? ['tasklist', '/FO', 'CSV', '/NH'] : ['ps', '-A', '-o', 'comm=']
+          const attempt = await cliLivenessIo.run({ argv, stdin: '', timeoutMs: 2500 })
+          if (attempt.timedOut || attempt.spawnErrorCode !== undefined || attempt.exitCode !== 0) return undefined
+          return attempt.stdout
+        },
+      })
+    } catch {
+      return undefined
+    }
+  }
   const cliPoller = new CliFramePoller({
     intervalMs: CLI_FRAME_INTERVAL_MS,
     capture: () => spawnCliFrameCapture(ctx.subprocess, cfg, cfg.spaceTracker.lastActiveSpace()),
     isBusy: egoLockBusy,
+    isSourceAlive: probeCliSourceAlive,
     onFrame: (frame) => broadcastCliFrames(
       frame.frames.map((f) => ({ targetId: f.targetId, png: f.png, fmt: f.fmt, url: f.url, title: f.title })),
       // Real tab inventory → the panel lists EVERY tab (multi-tab strip).
@@ -4477,6 +4508,26 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
   if (fakeWatcher) {
     ctx.logger?.warn?.('dsh-browser-cdp: DSH_BCDP_FAKE_WATCHER=1 — treating the panel as watched (test hook)')
   }
+
+  /**
+   * Issue #60 — last eligibility snapshot the refresh pass computed, minus the
+   * watcher term. `syncCliPoller()` re-evaluates the FULL predicate
+   * (`cliFramePollActive`) at the end of every refresh pass and whenever the
+   * panel watcher count changes, so the poller starts when a watcher connects
+   * and stops the moment the last one leaves (or the browser is gone).
+   */
+  let cliPollGate: { ws: string | null; frames: string | undefined; attachStatus: string; enabled: boolean } = {
+    ws: null,
+    frames: undefined,
+    attachStatus: 'unreachable',
+    enabled: false,
+  }
+  const syncCliPoller = (): void => {
+    const active = cliFramePollActive({ ...cliPollGate, watchers: panelWatcherCount(), fakeWatcher })
+    if (active) cliPoller.start()
+    else cliPoller.stop()
+  }
+  ctx.effect?.(() => onPanelWatcherChange(() => syncCliPoller()))
 
   /**
    * Snapshot of the automatic sources, refreshed every 30 s while anyone watches.
@@ -5015,13 +5066,16 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // runs only for a ready ego-cli link with no CDP screencast and the
         // operator's fallback switch on. Any other configuration stops it so it
         // never contends with a live screencast worker.
-        const cliFrameActive =
-          ws === null &&
-          runtimeOfLink(resolveEffectiveLinkForConfig(resolved.links, resolved)?.link)?.channel.frames === 'ego-cli-poll' &&
-          attach.status === 'ready' &&
-          resolved.cliFramePollEnabled === true
-        if (cliFrameActive) cliPoller.start()
-        else cliPoller.stop()
+        // Issue #60 — the degraded frame poller runs only while someone is
+        // watching: record the eligibility snapshot and let syncCliPoller()
+        // apply the shared predicate (which also carries the watcher term).
+        cliPollGate = {
+          ws,
+          frames: runtimeOfLink(resolveEffectiveLinkForConfig(resolved.links, resolved)?.link)?.channel.frames,
+          attachStatus: attach.status,
+          enabled: resolved.cliFramePollEnabled === true,
+        }
+        syncCliPoller()
       } catch {
         /* best-effort: a failed probe must never break the settings apply */
       }

@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 138,
-    "mirrors": 138,
-    "anchors": 671
+    "files": 139,
+    "mirrors": 139,
+    "anchors": 675
   },
   "mirrors": [
     {
@@ -76,6 +76,10 @@
     {
       "src": "src/cdp/capabilities.ts",
       "mirror": "bdd/src/cdp/capabilities.feature"
+    },
+    {
+      "src": "src/cdp/cli-browser-liveness.ts",
+      "mirror": "bdd/src/cdp/cli-browser-liveness.feature"
     },
     {
       "src": "src/cdp/cli-link.ts",

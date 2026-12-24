@@ -3,9 +3,9 @@
 # @bdd-anchor: CliFrameTab
 # @bdd-anchor: CliFrameImage
 # @bdd-anchor: CliFrame
-# @bdd-anchor: CliFrameSkipReason
-# @bdd-anchor: CliFramePollerStatus
-# @bdd-hash: 2173a542d759
+# @bdd-anchor: CliFramePollActiveInput
+# @bdd-anchor: cliFramePollActive
+# @bdd-hash: 9bd82e4d87bf
 
 Feature: cast/cli-frame-poller
   作为本仓维护者
@@ -14,7 +14,7 @@ Feature: cast/cli-frame-poller
 
   Scenario: 【现状】cast/cli-frame-poller 的导出面与锚点一致
     Given 源码文件 "src/cast/cli-frame-poller.ts" 存在于当前工作树
-    And 其导出面包含 `FRAME_SENTINEL`、`CliFrameTab`、`CliFrameImage`、`CliFrame`、`CliFrameSkipReason`、`CliFramePollerStatus`
+    And 其导出面包含 `FRAME_SENTINEL`、`CliFrameTab`、`CliFrameImage`、`CliFrame`、`CliFramePollActiveInput`、`cliFramePollActive`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/src/cast/cli-frame-poller.feature 的锚点与源码导出一一对应
 

@@ -1,3 +1,18 @@
+## 1.37.1 (2026-12-24)
+
+**ego-cli 降级帧只在观察窗连接时轮询；浏览器退出即停，不再被轮询冷启动（issue #60）。** 此前 `cliFrameActive` 只看通道 / attach / 开关，任务结束后仍每 3s 跑一次 heredoc；完全退出 ego lite 后几秒内又被拉起来。同时把 1.37.1-rc.1 已进 rc 通道的 DSH 0.4 v3 workspace 兼容带入 `next`。
+
+### 修复
+- `src/cast/cli-frame-poller.ts`：新增纯谓词 `cliFramePollActive`（无 CDP ws、`ego-cli-poll` 通道、attach ready、开关开，且 `watchers > 0` 或测试钩子 `DSH_BCDP_FAKE_WATCHER=1`）；`CliFramePoller` 新增只读存活探测 `isSourceAlive`（明确 `false` 即停轮询且不抓帧，`undefined` 放行）与 `maxConsecutiveFailures`（默认 3：超时 / 空输出 / 无 sentinel 连续 3 次自停并保留最后一帧，成功归零）。
+- `src/cast-server.ts`：新增 `onPanelWatcherChange` 订阅；`addSseClient` / `removeSseClient` 仅在 SSE 客户端集合大小变化时通知。
+- `src/index.ts`：refresh pass 记录 `cliPollGate`，由 `syncCliPoller()` 按 `cliFramePollActive` 统一启停；订阅观察者变化即时启停；`cliPoller` 接 `probeCliSourceAlive`。
+- 新增 `src/cdp/cli-browser-liveness.ts`：先跑只读 `--status`（解析 `{running}`）；原生 ego lite 不支持时退回进程表（win32 `tasklist /FO CSV /NH`，posix `ps -A -o comm=`，镜像名等于 CLI basename 或 `ego(.exe)?`）；都无法判定返回 `undefined`，只明确 `false` 才停。
+- 文案：`cliFramePollEnabled` 配置描述、设置卡 en/zh、README 写明「仅观察窗连接时轮询、浏览器退出即停」。
+- 测试：`tests/cli-frame-poller.test.ts` 增谓词真值表、存活探测、失败自停与计数归零；`tests/cast-server-cli-frame.test.ts` 增 watcher 通知与 index 接线断言；新增 `tests/cli-browser-liveness.test.ts`。
+- 验证：typecheck 通过；2705 tests pass / 15 existing skipped（229 files passed / 7 skipped）。
+
+**English:** Poll the ego-cli degraded frame source only while a watch panel is connected; stop when the browser exits and never cold-start it from the poll (issue #60). A new pure predicate `cliFramePollActive` requires no CDP websocket, the `ego-cli-poll` channel, a ready attach, the operator switch on, and at least one watcher (or the `DSH_BCDP_FAKE_WATCHER=1` test hook). `onPanelWatcherChange` starts/stops the poller the moment the watcher set changes; `probeCliBrowserRunning` runs a read-only `--status` probe (falling back to the process table for native ego lite, `undefined` when unknown) before each capture so an exited browser is never relaunched; three consecutive capture failures stop the poller while keeping the last good frame. This release also promotes the DSH 0.4 v3 workspace compatibility from 1.37.1-rc.1 to `next`.
+
 ## 1.37.1-rc.1 (2026-12-24)
 
 **适配 DSH 0.4.0-alpha.1 的 v3 workspace 路径解析；宿主声明上界 `<0.5.0-0`。**

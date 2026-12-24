@@ -1,3 +1,17 @@
+## 1.37.4 (2026-12-24)
+
+**cast worker 不再累积：ensureWorker 单飞、替换前回收上一代、worker 空闲/父进程消失自退（issue #62）。** Windows 长跑宿主上旧的 `runner.js` + `cdp-cast-worker.mjs` 代际从不被回收（实测 124 个 worker 占用 ~7.7GB 工作集）；现在宿主侧只有一份 ensure 在飞、新代 spawn 前先终止失效的旧代，worker 侧无人观察且无 capture target 超过空闲预算自行退出，父进程消失后也会退出。
+
+### 修复
+- 新增 `src/cast/worker-supervisor.ts`：`createWorkerSupervisor(deps)` —— ① state 记录 pid 存活且 `/api/health` 应答则复用；② 两次 spawn 尝试间隔 ≥ `rateLimitMs`（8000ms）；③ spawn 前回收「记录中存活但健康失败」的 pid 以及本 supervisor 曾 spawn 但已不是当前记录的 owned pid；④ 并发 `ensureWorker()` 共享同一个 in-flight Promise，结束后清空（不缓存失败）。全部副作用可注入。
+- `src/cast-server.ts`：`makeEnsureWorker` 改为委托 supervisor；新增 `terminateWorkerPid`（SIGTERM → 每 50ms 轮询 ≤1.5s → SIGKILL）。`#108` 的早退轮询循环保持不变。
+- 新增 `src/worker/worker-lifecycle.ts`：纯函数 `shouldIdleExit`（无 watcher、无 capture target、空闲 ≥ `idleMs`、`idleMs>0`）与 `parentGone`（POSIX ppid===1 或探活失败；Windows 仅按探活失败；无效 ppid 一律 false）。
+- `src/worker/cdp-cast-worker.ts`：state 文件改临时文件 + `renameSync` 原子替换；每个 HTTP 请求更新 `lastActivityAt`；每 5s 检查空闲（默认 120000ms，`DSH_BCDP_WORKER_IDLE_EXIT_MS` 覆盖，0 关闭）→ `shutdown()`；每 5s 父进程看门狗（`DSH_BCDP_WORKER_PARENT_WATCH=0` 关闭）。`stopSiblingWorkers` 的 Windows PowerShell 匹配放宽：任何命令行里 `cdp-cast-worker.mjs` 作为直接脚本参数（含 Electron 宿主二进制），排除 `runner.js` 与自身/祖先。
+- 测试：新增 `tests/worker-supervisor.test.ts`（并发单飞、健康复用、失效先回收再 spawn、owned 旧代回收、8s 限流、失败后重试、损坏 state）与 `tests/worker-lifecycle.test.ts`（真值表、Windows 正则命中/不命中、worker/host 接线断言）。
+- 验证：typecheck 通过；2731 tests pass / 15 existing skipped（231 files passed / 7 skipped）；真实进程冒烟：空闲预算 1500ms 的 worker ~6.0s 后以 code 0 退出并删除 state；runner 正常退出后孤儿 worker ~4–5s 内自退并删除 state。
+
+**English:** Cast workers no longer accumulate (issue #62). `createWorkerSupervisor` makes `ensureWorker` single-flight (concurrent callers share one in-flight spawn), reaps the previous runner+worker generation — a recorded pid that is alive but fails its health probe, plus owned pids no longer recorded — before spawning a replacement, and keeps the 8s spawn rate limit. The worker writes its state file atomically (temp + `renameSync`), tracks `lastActivityAt` on every HTTP request, and runs two 5s watchdogs: idle exit when nobody watches and no capture target exists (default 120s, `DSH_BCDP_WORKER_IDLE_EXIT_MS` overrides, 0 disables) and parent-death exit (`parentGone(process.ppid)`, `DSH_BCDP_WORKER_PARENT_WATCH=0` disables). The Windows sibling sweep now matches any process whose command line has `cdp-cast-worker.mjs` as a direct script argument (including the Electron host binary) while excluding `runner.js` and ancestors.
+
 ## 1.37.3 (2026-12-24)
 
 **CDP 推流停更时默认重启 screencast，不再周期性截图（issue #59）。** 此前每 `cdpBackstopIntervalMs`（默认 3s）对停更 target 调一次 `Page.captureScreenshot` 兜底，在部分 Chromium/GPU 下会让被观察页面整页闪烁；现在默认改为原地重启 screencast（`Page.stopScreencast` + 同参数 `Page.startScreencast`），不产生截图。旧截图兜底降级为显式 opt-in `cdpBackstopScreenshot`（默认 false）。

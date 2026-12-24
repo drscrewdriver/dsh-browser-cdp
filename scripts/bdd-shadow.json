@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 137,
-    "mirrors": 137,
-    "anchors": 668
+    "files": 138,
+    "mirrors": 138,
+    "anchors": 671
   },
   "mirrors": [
     {
@@ -564,6 +564,10 @@
     {
       "src": "src/worker/window-size.ts",
       "mirror": "bdd/src/worker/window-size.feature"
+    },
+    {
+      "src": "src/workspace-picks.ts",
+      "mirror": "bdd/src/workspace-picks.feature"
     }
   ]
 }

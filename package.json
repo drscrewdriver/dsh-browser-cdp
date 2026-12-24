@@ -42,7 +42,7 @@
   ],
   "dsh": {
     "engines": {
-      "dsh": ">=0.1.0-rc.2 <0.4.0-0"
+      "dsh": ">=0.1.0-rc.2 <0.5.0-0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -89,13 +89,13 @@
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-locale": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-client-store": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-client-ui-slots": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-settings": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-skill": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-system-prompt": ">=0.1.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-client-locale": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-client-store": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-settings": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-skill": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.1.0-rc.2 <0.5.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.2 <0.5.0-0",
     "react": "^18.2.0"
   },
   "peerDependenciesMeta": {
@@ -152,7 +152,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.1.0-rc.2 <0.4.0-0"
+    "dsh": ">=0.1.0-rc.2 <0.5.0-0"
   },
   "license": "MIT",
   "repository": {

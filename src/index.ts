@@ -34,6 +34,7 @@ import { existsSync, readdirSync, readFileSync, appendFileSync, mkdirSync, write
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workspaceMainDirectory, type WorkspaceRegistryLike } from './workspace-picks.ts'
 import { chromeCandidatesFor } from './cdp/launcher.ts'
 import { discoverHeadlessShellBinary, headlessShellCandidates } from './cdp/launcher.ts'
 import { importLoginCookies, resolveEgoStateDir } from './login-import.ts'
@@ -5342,15 +5343,21 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         resolveDir: (sessionId: string | undefined) => {
           try {
             const registry = (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined) as
-              | { list(): { path: string; sessionIds: readonly string[] }[] }
+              | WorkspaceRegistryLike
               | undefined
             const workspaces = (registry ? registry.list() : []) ?? []
             if (workspaces.length === 0) return undefined
             if (sessionId) {
               const owned = workspaces.find((w) => w.sessionIds.includes(sessionId))
-              if (owned) return owned.path + '/picks'
+              if (owned) {
+                const dir = workspaceMainDirectory(registry, owned)
+                return dir === undefined ? undefined : dir + '/picks'
+              }
             }
-            if (workspaces.length === 1) return workspaces[0].path + '/picks'
+            if (workspaces.length === 1) {
+              const dir = workspaceMainDirectory(registry, workspaces[0])
+              return dir === undefined ? undefined : dir + '/picks'
+            }
             return undefined
           } catch {
             return undefined

@@ -1,3 +1,11 @@
+## 1.37.1-rc.1 (2026-12-24)
+
+**适配 DSH 0.4.0-alpha.1 的 v3 workspace 路径解析；宿主声明上界 `<0.5.0-0`。**
+
+- 新增 `src/workspace-picks.ts` 的 `workspaceMainDirectory`：legacy `workspace.path` 仍优先，v3 通过 registry `environments.mainDirectory(defaultEnvironmentId)` 解析（异常降级 undefined），`resolveDir` 不再拼接 `undefined/picks`。
+- `engines.dsh`、内嵌 `dsh.engines.dsh` 与 `@deepseek-ai/dsh-*` peers 同步 `<0.5.0-0`；新增 workspace-picks 测试与 BDD 镜像。
+- 验证：typecheck，2687 tests pass / 15 existing skipped（228 files passed / 7 skipped）；rc 通道发布，`next`/`latest` 不在本步变更。
+
 ## 1.37.0 (2026-12-23)
 
 **截图全屏预览（吸收 PR #57，感谢 @anhaoyang）。** 浮窗 badge 与侧栏工具栏新增截图按钮：优先请求 `POST /api/bcdp/screenshot` 获取当前标签页的高清 PNG（host 代理至 worker 的 `Page.captureScreenshot`，`fromSurface: true`），失败或 CLI 通道回退到缓存的实时帧；全屏层由打开时注入的 `#dsh-ego-fs-styles` 独立承载样式，支持适应窗口、以光标为中心滚轮缩放（0.05–40×）、拖动平移、双击或复位按钮回中、Esc/× 关闭与图片错误自动关闭。审阅适配：合并时保留 main 新增的 fit 按钮并重建 `lib/`/`bin/`，还原无关的 `package-lock.json`；全屏逻辑抽到 `src/client/screenshot-preview.ts`，按钮样式改用随层注入的 `.dsh-ego-fs-btn`，复位文案改为复位/Reset、关闭提示改为关闭预览/Close preview，侧栏状态圆点与文字恢复同一 badge；截图词条放入 `src/client/screenshot-locale.ts` 以保持 locale 棘轮。新增 `tests/screenshot-preview.test.ts` 与 `tests/screenshot-route.test.ts` 覆盖几何、缩放/复位/Esc/重开/错误关闭、接线、host 400/501/200/502 与 worker PNG 契约。以 `next` 通道发布，`latest` 不变。

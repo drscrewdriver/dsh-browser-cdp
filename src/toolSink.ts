@@ -132,22 +132,59 @@ export function createToolSink(
   }
 }
 
+/** 宿主 agents 服务里插件用到的只读面。 */
+export interface LiveAgents {
+  get?(id: string): unknown
+  list?(): readonly unknown[]
+}
+
 /**
  * 取宿主 `agents` 服务（可能不存在，也可能**读一下就抛**）。
  *
  * cordis 对未 `inject` 的服务做属性访问会直接抛（`cannot get property "agents"
  * without inject`），`?.` 拦不住「读取本身抛错」。0.3.0-alpha.1 的 headless 实测
  * 就是这样把 `bcdp_help` 整只工具打挂的（会话 JSONL：`tool/result` 原文如此）。
+ * 0.4 起 `ctx.get('agents')` 是可选服务的无注入读取入口；先走它，再兼容旧宿主。
  *
  * @param ctx - 任意宿主上下文（结构型）。
  * @returns 服务对象，或 `undefined`（当作「这台宿主没有该服务」）。
  */
-export function safeAgents(ctx: unknown): { get?(id: string): unknown } | undefined {
+export function safeAgents(ctx: unknown): LiveAgents | undefined {
+  const get = (ctx as { get?: unknown } | undefined)?.get
+  if (typeof get === 'function') {
+    try {
+      const service = (get as (name: string) => unknown).call(ctx, 'agents')
+      if (service !== undefined && service !== null) return service as LiveAgents
+    } catch {
+      // fall through to the property lookup for older Cordis hosts
+    }
+  }
   try {
-    return (ctx as { agents?: { get?(id: string): unknown } } | undefined)?.agents
+    return (ctx as { agents?: LiveAgents } | undefined)?.agents
   } catch {
     return undefined
   }
+}
+
+/**
+ * Registry-mode hosts only announce `agent/created` for Agents created after the
+ * provider subscribed. Publish the entry face to Agents that were already live
+ * when this plugin was installed or hot-reloaded. The caller runs this after all
+ * entry tools are registered so `set()` accepts the names.
+ */
+export function syncExistingAgents(
+  sink: ToolSink,
+  ctx: unknown,
+  names: readonly string[],
+): void {
+  if (sink.mode !== 'registry') return
+  let agents: readonly unknown[]
+  try {
+    agents = safeAgents(ctx)?.list?.() ?? []
+  } catch {
+    return
+  }
+  for (const agent of agents) sink.sync(agent, names)
 }
 
 /**

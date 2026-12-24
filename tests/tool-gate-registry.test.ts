@@ -9,7 +9,7 @@ import {
   pulseSession,
   type GatePolicy,
 } from "../src/toolGate.ts";
-import { createLocalRegistry, createToolSink, pulseAgent, safeAgents, type ScopedRegistry, type SinkCtx } from "../src/toolSink.ts";
+import { createLocalRegistry, createToolSink, pulseAgent, safeAgents, syncExistingAgents, type ScopedRegistry, type SinkCtx } from "../src/toolSink.ts";
 
 /**
  * 注册面三路分派（src/toolSink.ts）。
@@ -279,6 +279,34 @@ describe("safeAgents — 未 inject 的服务读一下就抛", () => {
     expect(safeAgents({ agents: svc })).toBe(svc);
     expect(safeAgents({})).toBeUndefined();
     expect(safeAgents(undefined)).toBeUndefined();
+  });
+
+  it("DSH 0.4：未 inject 时通过 ctx.get('agents') 读取可选服务", () => {
+    const svc = { list: () => [{ id: "agent-A" }] };
+    const ctx = {
+      get(name: string) {
+        expect(name).toBe("agents");
+        return svc;
+      },
+      get agents(): never {
+        throw new Error('cannot get property "agents" without inject');
+      },
+    };
+    expect(safeAgents(ctx)).toBe(svc);
+  });
+
+  it("安装/热重载后把入口面同步给已经存活的 Agent", () => {
+    const h = fakeCtx({});
+    const { registry, sets } = fakeRegistry();
+    h.setInclude(() => () => undefined);
+    const policy = P({ injection: "lazy" });
+    const sink = createToolSink(h.ctx, false, (d) => namesAtDepth(NAMES, d, policy), () => registry);
+    sink.bind();
+    const a = { id: "agent-existing-a" };
+    const b = { id: "agent-existing-b" };
+    syncExistingAgents(sink, { get: (name: string) => (name === "agents" ? { list: () => [a, b] } : undefined) }, namesAtDepth(NAMES, 0, policy));
+    expect(sets.map((entry) => entry.agent)).toEqual([a, b]);
+    expect(sets[0]!.names).toEqual([ALLOW_ENTRY]);
   });
 });
 

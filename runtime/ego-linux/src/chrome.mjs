@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, mkdir, readdir, readFile, readlink, writeFile, rm } from "node:fs/promises";
 import { constants } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 
 import { BROWSER_STATE_FILE, PROFILE_DIR, STATE_DIR } from "./paths.mjs";
@@ -981,26 +981,90 @@ async function spawnAndAwait(binary, args, plan, lastError) {
   }
 }
 
+/** Major version from `chrome --version` output ("Google Chrome 159.0.8154.113"). */
+export function chromeMajorFromVersionOutput(text) {
+  const m = /(?:Chrome|Chromium)[\/ ](\d+)\./.exec(String(text ?? ""));
+  return m ? Number(m[1]) : null;
+}
+
+/** Ask the binary itself; used when no version directories sit beside it. */
+function probeBinaryMajor(binary) {
+  return new Promise((resolve) => {
+    let out = "";
+    let settled = false;
+    let timer = null;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve(value);
+    };
+    let child;
+    try {
+      child = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    } catch {
+      resolve(null);
+      return;
+    }
+    timer = setTimeout(() => {
+      try { child.kill(); } catch { /* already gone */ }
+      done(null);
+    }, 3000);
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.on("error", () => done(null));
+    child.on("close", () => done(chromeMajorFromVersionOutput(out)));
+  });
+}
+
+/** Build a platform-accurate Chrome UA for headless runs (no "HeadlessChrome"). */
+export async function headlessUserAgent(binary, platform = process.platform, probe = probeBinaryMajor) {
+  let major = null;
+  try {
+    for (const name of await readdir(dirname(binary))) {
+      const m = /^(\d+)\.\d+\.\d+\.\d+$/.exec(name);
+      if (m) major = Math.max(major ?? 0, Number(m[1]));
+    }
+  } catch {
+    // No readable version directories here — ask the binary below.
+  }
+  // Version directories sit beside the binary on Windows only. macOS apps
+  // live under Contents/MacOS and distro packages symlink /usr/bin/chrome, so
+  // without this fallback those headless runs kept Chrome's native
+  // "HeadlessChrome/…" UA and silently undid the issue #2 masking.
+  if (!major) major = await Promise.resolve().then(() => probe(binary)).catch(() => null);
+  if (!major) return null;
+  const v = `${major}.0.0.0`;
+  if (platform === "win32") {
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Safari/537.36`;
+  }
+  if (platform === "darwin") {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Safari/537.36`;
+  }
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v} Safari/537.36`;
+}
+
 async function launch({ headless }) {
   const binary = await resolveBinary();
   await mkdir(PROFILE_DIR, { recursive: true });
   // Ours now exists, so it cannot be mistaken for an orphan below.
   await reapOrphanedBrowsers();
 
+  const headlessUA = headless ? await headlessUserAgent(binary) : null;
   const args = [
     ...LAUNCH_FLAGS,
+    // Mask the automation-controlled Blink feature in every window form:
+    // headed Chrome 159 also reports navigator.webdriver=true without it
+    // (measured on Windows). It does not change the headed UA.
+    "--disable-blink-features=AutomationControlled",
     `${PROFILE_FLAG}${PROFILE_DIR}`,
     "--remote-debugging-port=0",
     ...(headless ? [
       "--headless=new",
-      // Headless fingerprint stripping (issue #2): the `-headless` UA and
-      // navigator.webdriver flag both mark us as automation to high-risk
-      // sites (Douyin/Doubao reject agent sessions otherwise). Only inject on
-      // the headless path so a headed window keeps its real UA. The UA version
-      // tracks the bundled Chromium major (152 in this runtime snapshot); if a
-      // future update bumps the vendored Chromium, bump it here too.
-      "--disable-blink-features=AutomationControlled",
-      "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+      // Headless fingerprint stripping (issue #2): the `-headless` UA marks us
+      // as automation to high-risk sites. Use the real platform + Chrome
+      // major of the binary being launched instead of a hard-coded Linux
+      // 152 UA that contradicted the actual platform and Chrome version.
+      ...(headlessUA ? [`--user-agent=${headlessUA}`] : []),
     ] : []),
     // Optional HTTP proxy for the agent browser, e.g. EGO_LINUX_PROXY=http://host:7890
     // (WSL2 -> Windows Clash). Explicit flags are used instead of relying on

@@ -15,3 +15,11 @@ export function ensureBrowser(options?: { headless?: boolean }): Promise<Browser
 export function launchFlagsForPlatform(platform?: string): string[];
 
 export function matchProfileOwner(commandLine: string, profileDir: string): boolean;
+
+export function headlessUserAgent(
+  binary: string,
+  platform?: string,
+  probe?: (binary: string) => Promise<number | null> | number | null,
+): Promise<string | null>;
+
+export function chromeMajorFromVersionOutput(text: string): number | null;

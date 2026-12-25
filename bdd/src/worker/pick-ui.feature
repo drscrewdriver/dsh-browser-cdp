@@ -5,7 +5,7 @@
 # @bdd-anchor: PickUiLabels
 # @bdd-anchor: showPickUi
 # @bdd-anchor: confirmPickUi
-# @bdd-hash: c4814beef1c7
+# @bdd-hash: 9ae432b19b92
 
 Feature: worker/pick-ui
   作为本仓维护者

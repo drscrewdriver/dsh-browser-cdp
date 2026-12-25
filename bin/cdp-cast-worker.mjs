@@ -3777,7 +3777,7 @@ var TargetSessions = class {
 			viewportH: null
 		};
 		this.sessions.set(targetId, session);
-		await Promise.allSettled([this.cdp.call("Page.enable", {}, session.sessionId), this.cdp.call("Runtime.enable", {}, session.sessionId)]);
+		await Promise.allSettled([this.cdp.call("Page.enable", {}, session.sessionId)]);
 		await this.updateViewport(targetId);
 		return session;
 	}
@@ -6120,6 +6120,10 @@ async function removePickUi(call, sessionId) {
 }
 async function armBinding(call, sessionId) {
 	try {
+		await call("Runtime.enable", {}, {
+			sessionId,
+			timeoutMs: 6e3
+		});
 		await call("Runtime.addBinding", { name: PICK_BINDING }, {
 			sessionId,
 			timeoutMs: 6e3

@@ -183,6 +183,12 @@ export async function removePickUi(call: PageCall, sessionId: string): Promise<P
 
 export async function armBinding(call: PageCall, sessionId: string): Promise<PickUiOutcome> {
   try {
+    // The cast worker no longer enables Runtime eagerly (it leaks automation
+    // signals into page fingerprint scripts). Runtime.bindingCalled needs the
+    // domain to be enabled, so turn it on only when the picker really binds.
+    // Not swallowed: without the domain the binding's event never arrives and
+    // the bar would render but clicks would do nothing.
+    await call('Runtime.enable', {}, { sessionId, timeoutMs: 6000 })
     await call('Runtime.addBinding', { name: PICK_BINDING }, { sessionId, timeoutMs: 6000 })
     return { ok: true, code: 'ok', message: '' }
   } catch (error) {

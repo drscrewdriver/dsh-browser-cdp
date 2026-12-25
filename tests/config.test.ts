@@ -528,6 +528,21 @@ describe('link window forms (P1-A)', () => {
     expect(Object.prototype.hasOwnProperty.call(row!, 'windows')).toBe(false)
   })
 
+  it('heals a legacy absolute-path label into cliPath instead of falling back to auto-detect', () => {
+    const win = coerceLink({ kind: 'ego-cli', id: 'c', label: 'C:\\Users\\me\\ego-browser.exe', cliPath: '' }) as { label: string; cliPath: string }
+    expect(win.label).toBe('C:\\Users\\me\\ego-browser.exe')
+    expect(win.cliPath).toBe('C:\\Users\\me\\ego-browser.exe')
+    const posix = coerceLink({ kind: 'tabbit-cli', id: 't', label: '/opt/tabbit/bin/tabbit-cli', cliPath: '' }) as { cliPath: string }
+    expect(posix.cliPath).toBe('/opt/tabbit/bin/tabbit-cli')
+  })
+
+  it('prefers explicit cliPath over a path-like label and leaves ordinary labels empty', () => {
+    const explicit = coerceLink({ kind: 'ego-cli', id: 'c', label: '/legacy/bin/ego', cliPath: ' /explicit/bin/ego ' }) as { cliPath: string }
+    expect(explicit.cliPath).toBe('/explicit/bin/ego')
+    const named = coerceLink({ kind: 'ego-cli', id: 'c2', label: 'My Local CLI', cliPath: '' }) as { cliPath: string }
+    expect(named.cliPath).toBe('')
+  })
+
 describe("P1-B split activation + legacy alias projection (T4)", () => {
   const desktop = coerceLink({ kind: "cdp", id: "desk", endpoint: "http://127.0.0.1:9222", enabled: true })!
   const windowless = coerceLink({ kind: "lightpanda", id: "lp", servePath: "/bin/lightpanda", enabled: true })!

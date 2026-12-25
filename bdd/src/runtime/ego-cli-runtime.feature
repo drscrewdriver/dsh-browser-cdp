@@ -1,6 +1,6 @@
 # @bdd-source: src/runtime/ego-cli-runtime.ts
 # @bdd-anchor: egoCliRuntime
-# @bdd-hash: 6fcea79f59e1
+# @bdd-hash: 7358d236f9e2
 
 Feature: runtime/ego-cli-runtime
   作为本仓维护者

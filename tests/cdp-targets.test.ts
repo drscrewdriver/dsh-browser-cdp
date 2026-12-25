@@ -22,6 +22,7 @@ import {
   currentWindowForm,
   resolveEffectiveLinkForConfig,
   attachMatchesLink,
+  storedCliPath,
 } from "../src/cdp-targets.ts";
 import type { BrowserLink, CdpLink, EgoCliLink } from "../src/types.ts";
 
@@ -325,17 +326,19 @@ const CLI_READY = "__BCDP_CLI_READY__";
 /** Minimal injectable CLI IO: one CLI file, scripted run outcomes. */
 function cliIo(options: {
   cliFile?: string;
+  whichFile?: string;
   status?: string;
   heredoc?: { exitCode: number | null; stdout?: string; stderr?: string; spawnErrorCode?: string; timedOut?: boolean };
   heredocFor?: (argv: readonly string[]) => { exitCode: number | null; stdout?: string; stderr?: string };
   spawnCode?: string;
 } = {}) {
   const cliFile = options.cliFile ?? "/usr/local/bin/ego-browser";
+  const whichFile = options.whichFile ?? cliFile;
   const calls: Array<{ argv: readonly string[]; stdin: string }> = [];
   const io = {
     platform: "linux" as NodeJS.Platform,
     exists: (path: string) => path === cliFile,
-    which: (name: string) => (name === "ego-browser" ? cliFile : ""),
+    which: (name: string) => (name === "ego-browser" ? whichFile : ""),
     now: (() => { let t = 0; return () => (t += 5) })(),
     run: async (request: { argv: readonly string[]; stdin: string; timeoutMs: number }) => {
       calls.push({ argv: request.argv, stdin: request.stdin });
@@ -354,6 +357,23 @@ function cliIo(options: {
 
 const cliLink = (overrides: Partial<EgoCliLink> = {}): EgoCliLink => ({
   kind: "ego-cli", id: "cli", label: "Local CLI", cliPath: "", enabled: true, note: "", ...overrides,
+});
+
+describe("storedCliPath — legacy stored executable in label", () => {
+  it("prefers an explicit cliPath over the label", () => {
+    expect(storedCliPath({ cliPath: " /opt/ego/bin ", label: "C:\\old\\ego.exe" })).toBe("/opt/ego/bin");
+  });
+
+  it("accepts Windows drive, UNC and POSIX absolute paths stored in label", () => {
+    expect(storedCliPath({ cliPath: "", label: "C:\\Users\\me\\ego-browser.exe" })).toBe("C:\\Users\\me\\ego-browser.exe");
+    expect(storedCliPath({ cliPath: "", label: "\\\\server\\share\\ego-browser.exe" })).toBe("\\\\server\\share\\ego-browser.exe");
+    expect(storedCliPath({ cliPath: "", label: " /opt/ego/ego-browser " })).toBe("/opt/ego/ego-browser");
+  });
+
+  it("never mistakes an ordinary display label for a CLI path", () => {
+    expect(storedCliPath({ cliPath: "", label: "My Local CLI" })).toBe("");
+    expect(storedCliPath({ cliPath: "   ", label: "ego-browser" })).toBe("");
+  });
 });
 
 describe("R7 refreshAttach — ego-cli link", () => {
@@ -385,6 +405,21 @@ describe("R7 refreshAttach — ego-cli link", () => {
     });
     expect(out.status).toBe("ready");
     expect(out.sdkPath).toBe("/plugin/harness.js");
+  });
+
+  it("uses a legacy absolute-path label as the explicit CLI, never the PATH/bundled fallback", async () => {
+    const stored = "C:\\Users\\me\\ego-browser.exe";
+    const fallback = "/usr/local/bin/ego-browser";
+    const cache = createAttachCache();
+    const { io: ioImpl, calls } = cliIo({ cliFile: stored, whichFile: fallback, status: JSON.stringify({ running: true }) });
+    const out = await refreshAttach({
+      targets: [cliLink({ label: stored, cliPath: "" })], activeTargetId: "cli", mode: "auto", cache,
+      cliIo: ioImpl as never, bundledCli: "/bundle/ego-browser.mjs", now: () => 0,
+    });
+    expect(out.status).toBe("ready");
+    expect(out.cliPath).toBe(stored);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call.argv[0]).toBe(stored);
   });
 
   // R-1 — the probe fell back to the CLI's own harness (flag rejected), so the

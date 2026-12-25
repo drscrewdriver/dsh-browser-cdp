@@ -96,6 +96,7 @@ import {
   EGO_CLI_KIND,
   LP_KIND,
   MOLI_KIND,
+  storedCliPath,
   probeEndpoint,
 } from './cdp-targets.ts'
 import { describeWindowForm, isWindowForm, type WindowForm } from './cdp/window-form.ts'
@@ -261,6 +262,10 @@ const VENDORED_EGO_BIN = fileURLToPath(
   new URL('../runtime/ego-linux/bin/ego-browser.mjs', import.meta.url),
 )
 const DEFAULT_EGO_BIN = VENDORED_EGO_BIN
+/** Harness bundle injected into a native ego CLI when `useSdkPath` is on. */
+const PLUGIN_SDK_PATH = fileURLToPath(
+  new URL('../runtime/ego-browser/dist/out/index.js', import.meta.url),
+)
 // DEFAULT_SPACE + AUTO_SPACE_SENTINEL now come from ./config.ts so the schema
 // default, resolveConfig fold, and the tracker share one definition (A/C).
 // C's derived per-session name keeps the historical `dsh-agent-` prefix — it is
@@ -2383,6 +2388,49 @@ export function buildEgoToolArgv(
   return [...prefix, 'nodejs', ...sdkArgs, ...extraCliArgs]
 }
 
+/**
+ * R1 — argv prefix for an ego tool run. A configured (or legacy label-stored)
+ * CLI path is used immediately, before the async probe has populated `attach`;
+ * only a channel with no stored path at all may reach the bundled-runtime
+ * fallback. The probed shape wins when it belongs to the same path.
+ */
+export function selectEgoArgvPrefix(
+  link: { kind: string; label?: string; cliPath?: string } | null | undefined,
+  attach: { cliPath?: string; cliShape?: string } | undefined,
+  egoBin: string,
+): string[] {
+  if (link?.kind === EGO_CLI_KIND) {
+    const configured = storedCliPath(link)
+    const attached = attach?.cliPath ?? ''
+    const cliPath = configured !== '' ? configured : attached
+    if (cliPath !== '') {
+      const shape: SpawnShape = attach?.cliPath === cliPath && (attach.cliShape === 'node' || attach.cliShape === 'direct')
+        ? attach.cliShape
+        : preferredShape(cliPath)
+      return spawnArgvFor(shape, cliPath, [])
+    }
+  }
+  return [process.execPath, egoBin]
+}
+
+/**
+ * R1 — give tool runs the plugin harness before the first probe resolves.
+ * An unprobed ego-cli row with `useSdkPath` (always on after coercion) must
+ * not run `nodejs` without `--sdk-path` during the mount-probe race; bounded
+ * to `resolvedAt === 0` so a probe that later rejects the flag keeps `sdkPath=''`.
+ */
+export function attachWithSdk(
+  link: { kind?: string; useSdkPath?: boolean } | null | undefined,
+  attach: AttachState,
+  defaultSdkPath: string,
+): AttachState {
+  if ((attach.sdkPath ?? '') !== '') return attach
+  if (link?.kind === EGO_CLI_KIND && link.useSdkPath === true && attach.resolvedAt === 0) {
+    return { ...attach, sdkPath: defaultSdkPath }
+  }
+  return attach
+}
+
 async function runEgoScript(subprocess: SubprocessService, script: string, exec: ExecLike, cfg: EgoRuntimeConfig, graceOverrideMs?: number): Promise<WarmupResult> {
   // HARD GUARD: if tabbit-cli is the active link, never spawn ego runtime.
   // This prevents Chrome launch via any code path (worker, probe, frame poller).
@@ -2397,10 +2445,11 @@ async function runEgoScript(subprocess: SubprocessService, script: string, exec:
     // R1 — an `ego-cli` link that opted into `useSdkPath` must get the same
     // `--sdk-path` injection the probe used. Without it the native CLI has no
     // `taskSpaces`/`browser`/`page` facade and every script dies on line 1.
-    const { attach } = effectiveChannel(cfg)
+    const { effective, attach } = effectiveChannel(cfg)
+    const sdkAttach = attachWithSdk(effective?.link, attach, PLUGIN_SDK_PATH)
     handle = subprocess.spawn({
       // Run through the node interpreter so the vendored CLI needs no +x bit.
-      argv: buildEgoToolArgv(cfg.egoArgvPrefix, attach, cfg.runtimeArgs ?? ''),
+      argv: buildEgoToolArgv(cfg.egoArgvPrefix, sdkAttach, cfg.runtimeArgs ?? ''),
       cwd: process.cwd(),
       // Issue #28 — the ONE place the per-call dialog policy reaches the browser.
       env: resolveEgoEnv(cfg, undefined, exec.dialogPolicy),
@@ -2719,7 +2768,8 @@ async function spawnCliFrameCapture(
   // its placeholder until the agent actually opens a page in its own space.
   space = resolveCliPanelSpace(cfg, space)
   if (space === null) return ''
-  const { attach } = effectiveChannel(cfg)
+  const { effective, attach } = effectiveChannel(cfg)
+  const sdkAttach = attachWithSdk(effective?.link, attach, PLUGIN_SDK_PATH)
   // 全模式: capture every tab in the space (one heredoc, one image per tab) so
   // the panel can show a live picture per tab. 仅激活: one image, as before.
   // The persisted setting is the default; a panel toggle overrides it for this
@@ -2727,7 +2777,7 @@ async function spawnCliFrameCapture(
   const script = buildFrameScript(j(space), { all: getCliTrackAll(cfg.tabTracking === 'all') })
   try {
     const handle = subprocess.spawn({
-      argv: buildEgoToolArgv(cfg.egoArgvPrefix, attach, cfg.runtimeArgs ?? ''),
+      argv: buildEgoToolArgv(cfg.egoArgvPrefix, sdkAttach, cfg.runtimeArgs ?? ''),
       cwd: process.cwd(),
       env: resolveEgoEnv(cfg),
       stdio: {
@@ -3928,15 +3978,12 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     // knows its path and spawn shape; everything else keeps the vendored
     // runtime behind the node interpreter.
     get egoArgvPrefix() {
-      // Follows the EFFECTIVE channel, cross-checked against the probed cache
-      // (same link id): the ego CLI path applies only while the cache actually
-      // describes the ego-cli link that owns routing, so a stale row left by a
-      // previous owner can never keep hijacking the spawn argv.
+      // Follows the EFFECTIVE channel; the stored CLI path (explicit cliPath or
+      // a legacy absolute-path label) must win even while the async probe has
+      // not populated `attach` yet. The probed shape is used once it belongs to
+      // that same path, so a stale cache row never hijacks the spawn argv.
       const { effective, attach } = effectiveChannel(this)
-      if (effective?.link.kind === EGO_CLI_KIND && attach.cliPath) {
-        return spawnArgvFor((attach.cliShape === 'node' ? 'node' : 'direct') as SpawnShape, attach.cliPath, [])
-      }
-      return [process.execPath, this.egoBin]
+      return selectEgoArgvPrefix(effective?.link, attach, this.egoBin)
     },
     get activeTargetId() { return resolveConfig(bridge.source() as RawConfig).activeTargetId },
     // P1-B (T4) — the split slots are read live like the alias above; T5 threads
@@ -4412,7 +4459,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
     try {
       const resolvedNow = resolveConfig(bridge.source() as RawConfig)
       const eff = resolveEffectiveLinkForConfig(resolvedNow.links, resolvedNow)
-      const linkCliPath = eff?.link?.kind === 'ego-cli' ? eff.link.cliPath : ''
+      const linkCliPath = eff?.link?.kind === 'ego-cli' ? storedCliPath(eff.link) : ''
       const resolvedCli = resolveCliBinary({ cliPath: linkCliPath, bundled: VENDORED_EGO_BIN }, cliLivenessIo)
       const cliPath = resolvedCli.ok ? resolvedCli.path : ''
       return await probeCliBrowserRunning({
@@ -5053,7 +5100,7 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
           // R7 — the local ego CLI link probes through the host subprocess
           // service, and gets our bundled harness only when it opts in.
           cliIo: createSubprocessCliIo(ctx.subprocess),
-          sdkPath: fileURLToPath(new URL('../runtime/ego-browser/dist/out/index.js', import.meta.url)),
+          sdkPath: PLUGIN_SDK_PATH,
           bundledCli: VENDORED_EGO_BIN,
         })
         const ws = attach.status === 'ready' && attach.wsUrl !== '' ? attach.wsUrl : null
@@ -5825,11 +5872,12 @@ function registerEgoStatus(
             return { ...(probe as object), ...faceFields }
           }
           try {
-            const { attach } = effectiveChannel(cfg)
+            const { effective, attach } = effectiveChannel(cfg)
+            const sdkAttach = attachWithSdk(effective?.link, attach, PLUGIN_SDK_PATH)
             // R1 — probe with the exact argv real tool runs use, so "available"
             // means "a bcdp_* call would work", not "some other command worked".
             const handle = ctx.subprocess.spawn({
-              argv: buildEgoToolArgv(cfg.egoArgvPrefix, attach, cfg.runtimeArgs ?? ''),
+              argv: buildEgoToolArgv(cfg.egoArgvPrefix, sdkAttach, cfg.runtimeArgs ?? ''),
               cwd: process.cwd(),
               env: resolveEgoEnv(cfg),
               stdio: {
@@ -7812,7 +7860,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         // doctor reports what a call would actually launch, not what was probed.
         const cliLink = cfg.links.find((link) => link.kind === EGO_CLI_KIND)
         if (cliLink && cliLink.kind === EGO_CLI_KIND) {
-          const resolved = resolveCliBinary({ cliPath: cliLink.cliPath, bundled: VENDORED_EGO_BIN }, createSubprocessCliIo(ctx.subprocess))
+          const resolved = resolveCliBinary({ cliPath: storedCliPath(cliLink), bundled: VENDORED_EGO_BIN }, createSubprocessCliIo(ctx.subprocess))
           lines.push(resolved.ok
             ? `cli: ${resolved.path} (${resolved.origin}${attachNow.cliShape ? `, shape ${attachNow.cliShape}` : ''})`
             : `cli: (missing) — ${resolved.message}`)

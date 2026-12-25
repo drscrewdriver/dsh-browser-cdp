@@ -8,7 +8,7 @@
  * so instead of claiming a live browser.
  */
 
-import type { AttachState } from '../cdp-targets.ts'
+import { storedCliPath, type AttachState } from '../cdp-targets.ts'
 import { probeCliLink } from '../cdp/cli-link.ts'
 import type { BackendRuntime, ProbeContext } from './backend-runtime.ts'
 
@@ -37,7 +37,7 @@ async function probe({ input, cache, suggested, link, now }: ProbeContext): Prom
     })
   }
   const probeResult = await probeCliLink({
-    cliPath: link.cliPath,
+    cliPath: storedCliPath(link),
     bundled: input.bundledCli ?? '',
     useSdkPath: link.useSdkPath === true,
     sdkPath: input.sdkPath ?? '',

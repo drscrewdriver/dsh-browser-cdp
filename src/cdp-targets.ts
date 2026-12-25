@@ -59,6 +59,21 @@ export const EGO_CLI_KIND = 'ego-cli'
 export const EGO_CLI_LABEL = '本机 ego CLI'
 
 /**
+ * Stored CLI path for an ego-cli / tabbit-cli row.
+ *
+ * `cliPath` is the explicit field. Older stored rows kept the executable in
+ * `label` (and left `cliPath` empty); when that stored label is an absolute
+ * filesystem path it must win over auto-detection instead of silently falling
+ * back to the bundled runtime. Ordinary display labels are ignored.
+ */
+export function storedCliPath(link: { cliPath?: unknown; label?: unknown }): string {
+  const explicit = typeof link.cliPath === 'string' ? link.cliPath.trim() : ''
+  if (explicit !== '') return explicit
+  const label = typeof link.label === 'string' ? link.label.trim() : ''
+  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(label) ? label : ''
+}
+
+/**
  * Tabbit CLI backend (P0-3/P0-4, cdp-tabbit-bridge).
  * Same singleton + never-stop rules as ego-cli: Tabbit owns its browser lifecycle.
  */
@@ -146,7 +161,7 @@ export function coerceLink(raw: unknown): BrowserLink | null {
   // Non-CDP kinds are recognized BEFORE the endpoint check, because they
   // legitimately have no endpoint at all.
   if (rec.kind === EGO_CLI_KIND) {
-    const cliPath = typeof rec.cliPath === 'string' ? rec.cliPath.trim() : ''
+    const cliPath = storedCliPath({ cliPath: rec.cliPath, label })
     return {
       ...base,
       kind: EGO_CLI_KIND,
@@ -199,7 +214,7 @@ export function coerceLink(raw: unknown): BrowserLink | null {
     }
   }
   if (rec.kind === TABBIT_CLI_KIND) {
-    const cliPath = typeof rec.cliPath === 'string' ? rec.cliPath.trim() : ''
+    const cliPath = storedCliPath({ cliPath: rec.cliPath, label })
     return {
       ...base,
       kind: TABBIT_CLI_KIND,

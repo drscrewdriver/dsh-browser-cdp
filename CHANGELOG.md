@@ -1,3 +1,14 @@
+## 1.37.7 (2026-12-25)
+
+**修复原生 ego-cli 下 `bcdp_click` / `bcdp_key` 的 `dialog:"accept"` 仍按 dismiss 结算。** 原生 ego lite CLI 在嵌入式运行时执行 heredoc，不继承 CLI 子进程环境，`BCDP_DIALOG_POLICY` 到达 harness 时是 `undefined`，默认按 dismiss 处理。现在显式 accept 会在动作脚本内并发调用 `Page.handleJavaScriptDialog`（含可选的 `promptText`），与 harness 自身处理竞速，谁先到谁结算；默认 dismiss 路径保持不变，`page.lastDialog.accept=true` 与页面真实结果一致。
+
+### 修复
+- `src/index.ts`：`bcdp_click` 与 `bcdp_key`（按键、文本输入）在显式 `dialog:"accept"` 时注入并发 CDP 应答器；动作结束始终清理定时器并等待在飞应答，脚本先结算时补齐 `page.lastDialog`。
+- 测试：`tests/dialog-contract.test.ts` 新增 click accept、按键 + `dialogText` 转 `promptText`、文本输入 accept，以及默认 dismiss 不注入应答器的契约断言。
+- 验证：typecheck、全量 vitest、BDD 镜像与构建通过；真实 native ego-cli 回归 `dialog:"accept"` 返回页面结果 `accepted` 且 `page.lastDialog.accept=true`，全程无额外 Chrome。
+
+**English:** Fix `dialog:"accept"` on `bcdp_click` / `bcdp_key` still settling as dismiss under native ego-cli. The native ego lite CLI runs the heredoc in its embedded runtime, which does not inherit the CLI child process environment, so `BCDP_DIALOG_POLICY` arrives undefined and the harness defaults to dismiss. An explicit accept now also answers `Page.handleJavaScriptDialog` concurrently from the action script (including optional `promptText`), racing the harness settlement; the default dismiss path is unchanged and `page.lastDialog.accept=true` matches the real page outcome.
+
 ## 1.37.6 (2026-12-25)
 
 **修复已保存的 CLI 路径被忽略、回退到内置运行时并误启 Chromium。** `ego-cli` / `tabbit-cli` 行的 `cliPath` 为空但旧数据把绝对可执行路径存在 `label` 时，现在把它认作显式 CLI 路径；工具在异步探针完成前也直接使用该路径，并仅在探针路径相同时采用其 spawn 形态，不再回退到 `egoBin` 的内置运行时。普通显示名称不会被误当路径。
@@ -154,4 +165,3 @@
 本版回 latest 与 Latest 徽标；dsh-* 线标签由 CI 自动同步。
 
 **English:** Final 1.33.5 after a 23-step rc ladder (rc.1-rc.23); rc versions published to the rc dist-tag, this one restores latest and the Latest badge.
-

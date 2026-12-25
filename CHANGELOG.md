@@ -1,4 +1,4 @@
-## Unreleased
+## 1.37.5 (2026-12-25)
 
 **浏览器生命周期收口：默认优先 attach、真实页面调用才懒拉起；`prewarmFirst` 改为显式 opt-in，doctor 按活动通道报告 runtime identity。** 探针、轮询与观察窗不再触发任何启动；只有真正需要页面的 `bcdp_*` 调用才按需启动受管 LITE / quickSearch 独立 Chrome，且仅在没有可用 CDP 时补位。任务空间不自动清理：手动 `bcdp_space op=close`，或完整重启 ego 回收；默认空间按会话 uuid 派生。
 

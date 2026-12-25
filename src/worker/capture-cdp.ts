@@ -40,9 +40,14 @@ export class TargetSessions {
     if (!result.sessionId) throw new Error(`CDP did not return a session for ${targetId}`)
     const session: Session = { targetId, sessionId: result.sessionId, viewportW: null, viewportH: null }
     this.sessions.set(targetId, session)
+    // Only Page.* is needed for frames/metrics. Do NOT enable Runtime here:
+    // it changes what fingerprint scripts can observe and is read as a sign of
+    // automation (JD's pc-tk counts Error.prototype.name getters during
+    // console.debug to compute wi.nlc). Runtime.evaluate still works without
+    // the domain; the only Runtime event consumer (pick-channel's binding)
+    // enables it on demand in armBinding().
     await Promise.allSettled([
       this.cdp.call('Page.enable', {}, session.sessionId),
-      this.cdp.call('Runtime.enable', {}, session.sessionId),
     ])
     await this.updateViewport(targetId)
     return session

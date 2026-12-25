@@ -1,3 +1,14 @@
+## 1.37.6 (2026-12-25)
+
+**修复已保存的 CLI 路径被忽略、回退到内置运行时并误启 Chromium。** `ego-cli` / `tabbit-cli` 行的 `cliPath` 为空但旧数据把绝对可执行路径存在 `label` 时，现在把它认作显式 CLI 路径；工具在异步探针完成前也直接使用该路径，并仅在探针路径相同时采用其 spawn 形态，不再回退到 `egoBin` 的内置运行时。普通显示名称不会被误当路径。
+
+### 修复
+- 新增 `storedCliPath()`（`src/cdp-targets.ts`）：显式 `cliPath` 优先；为空时接受 Windows 盘符、UNC 或 POSIX 绝对路径形式的已存 `label`，忽略普通显示标签。
+- `coerceLink`、`src/runtime/ego-cli-runtime.ts` 的 CLI 探针与 doctor/liveness 的 CLI 解析统一改用该 helper；`src/index.ts` 新增 `selectEgoArgvPrefix()`，激活通道为 `ego-cli` 且有已存路径时，探针就绪前也直接生成该路径的 argv，不再走 `[node, egoBin]` 回退。
+- 测试：`tests/config.test.ts`、`tests/cdp-targets.test.ts`、`tests/ego-tool-argv.test.ts` 补旧数据迁移、探针实际 spawn 路径、无缓存时 argv 与不回落断言。
+
+**English:** Fix a stored CLI path being ignored and falling back to the bundled runtime, which could launch Chromium unexpectedly. When an `ego-cli` / `tabbit-cli` row has an empty `cliPath` but legacy data stored an absolute executable path in `label`, that path is now treated as the explicit CLI path. Tool argv uses the stored path immediately—before the async probe finishes—and only adopts the probed spawn shape when it belongs to the same path, so it never falls back to the bundled `egoBin` runtime. Ordinary display names are not mistaken for paths.
+
 ## 1.37.5 (2026-12-25)
 
 **浏览器生命周期收口：默认优先 attach、真实页面调用才懒拉起；`prewarmFirst` 改为显式 opt-in，doctor 按活动通道报告 runtime identity。** 探针、轮询与观察窗不再触发任何启动；只有真正需要页面的 `bcdp_*` 调用才按需启动受管 LITE / quickSearch 独立 Chrome，且仅在没有可用 CDP 时补位。任务空间不自动清理：手动 `bcdp_space op=close`，或完整重启 ego 回收；默认空间按会话 uuid 派生。

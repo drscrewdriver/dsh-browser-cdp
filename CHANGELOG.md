@@ -1,3 +1,16 @@
+## 1.37.8 (2026-12-25)
+
+**cast worker 不再对每个页面常开 `Runtime.enable`，自动化指纹与真实平台对齐（issue #64，吸收 PR #65）。** 此前每个 attach 的页面都会启用 `Runtime` 域（京东 `pc-tk.js` 可据此判自动化），而 `--disable-blink-features=AutomationControlled` 只在无头路径、无头 UA 写死成 `X11; Linux … Chrome/152`。现在普通抓帧只 `Page.enable`，`Runtime.enable` 推迟到选择器真正绑定 `Runtime.addBinding` 时才开；自动化屏蔽参数在有头/无头窗口都生效；无头 UA 由实际平台与所启动 Chrome 的大版本生成（二进制旁没有版本目录时执行 `binary --version` 解析，macOS/Linux 不再退回原生 `HeadlessChrome/…` UA）。
+
+### 修复
+- `src/worker/capture-cdp.ts`：`TargetSessions.ensure()` 只调 `Page.enable`；`Runtime.evaluate` 无需该域常开，worker 内唯一的 Runtime 事件消费者是 picker 的 `Runtime.bindingCalled`。
+- `src/worker/pick-ui.ts`：`armBinding()` 先 `Runtime.enable` 再 `Runtime.addBinding`；启用失败不再被吞掉，而是经既有错误路径返回（不会画出点不动的选择条）。
+- `runtime/ego-linux/src/chrome.mjs`（+ `chrome.d.mts`、`runtime/PATCHES.md`）：`--disable-blink-features=AutomationControlled` 移到公共启动参数（本机实测有头 Chrome 159 默认 `navigator.webdriver === true`，带该 flag 后为 `false`）；新增 `headlessUserAgent()`：取二进制同级版本目录里的最大 Chrome 大版本，取不到时由 `probeBinaryMajor()` 执行 `binary --version` 解析（3s 超时，失败返回 null、不注入 `--user-agent`），按平台生成无头 UA；另导出 `chromeMajorFromVersionOutput()` 纯函数。
+- 测试：新增 `tests/cast-runtime-enable.test.ts`（抓帧 attach 不启用 Runtime；picker 绑定按 `Runtime.enable` → `Runtime.addBinding` 顺序；`Runtime.enable` 失败上报且不再调用 `addBinding`）与 `tests/chrome-headless-ua.test.ts`（平台/大版本、版本目录优先不探测、无版本目录时探测回退、`--version` 输出解析、flag 落在公共参数且在 `--headless=new` 之前）。
+- 验证：typecheck 通过；vitest 233 files passed / 7 skipped，2766 tests passed / 15 skipped；`bdd:gen` 更新 2 个镜像，`bdd:check` 142 up to date；eslint 改动文件 0 错；`npm run build` 重建 `bin/cdp-cast-worker.mjs`、`lib/`。
+
+**English:** The cast worker no longer enables `Runtime` on every attached page, and the Chrome automation fingerprint now matches the real platform (issue #64, PR #65 absorbed). `TargetSessions.ensure()` only calls `Page.enable`; `Runtime.enable` is deferred to `armBinding()`, which the picker runs before `Runtime.addBinding` (and an enable failure now surfaces instead of being swallowed). `--disable-blink-features=AutomationControlled` moved to the common launch flags so headed windows also stop exposing `navigator.webdriver === true`, and the headless UA is built from the real platform plus the launched Chrome's major version — read from sibling version directories, with a `binary --version` fallback (3 s timeout) so macOS/Linux layouts no longer fall back to Chrome's native `HeadlessChrome/…` UA. Regression tests cover the attach path, the picker binding order and failure, UA derivation, the version-output parser and the flag placement.
+
 ## 1.37.7 (2026-12-25)
 
 **修复原生 ego-cli 下 `bcdp_click` / `bcdp_key` 的 `dialog:"accept"` 仍按 dismiss 结算。** 原生 ego lite CLI 在嵌入式运行时执行 heredoc，不继承 CLI 子进程环境，`BCDP_DIALOG_POLICY` 到达 harness 时是 `undefined`，默认按 dismiss 处理。现在显式 accept 会在动作脚本内并发调用 `Page.handleJavaScriptDialog`（含可选的 `promptText`），与 harness 自身处理竞速，谁先到谁结算；默认 dismiss 路径保持不变，`page.lastDialog.accept=true` 与页面真实结果一致。

@@ -2341,6 +2341,60 @@ export function dialogPolicyFor(name: string, args: Record<string, unknown>): Di
   return text === '' ? { policy } : { policy, text }
 }
 
+function dialogAcceptRequested(args: Record<string, unknown>): boolean {
+  return str(args.dialog, '').trim().toLowerCase() === 'accept'
+}
+
+/**
+ * Issue #28 native-CLI bridge: native ego-cli runs the heredoc in the ego
+ * app's embedded runtime, which does not inherit the CLI child's env (so
+ * BCDP_DIALOG_POLICY arrives undefined and the harness defaults to dismiss).
+ * For an explicit accept, also answer the dialog concurrently from this
+ * script. Whichever answer wins settles it; the loser gets a harmless "no
+ * dialog" rejection. Dismiss stays on the existing harness path untouched.
+ */
+function dialogAcceptWatcher(args: Record<string, unknown>): string {
+  if (!dialogAcceptRequested(args)) return ''
+  const text = str(args.dialogText, '')
+  const params = text === '' ? '{ accept: true }' : `{ accept: true, promptText: ${j(text)} }`
+  return (
+    `let __bcdpDialogWon = false\n` +
+    `let __bcdpDialogBusy = false\n` +
+    `let __bcdpDialogTries = 0\n` +
+    `const __bcdpDialogTimer = setInterval(async () => {\n` +
+    `  if (__bcdpDialogWon || __bcdpDialogBusy || __bcdpDialogTries >= 200) return\n` +
+    `  __bcdpDialogBusy = true\n` +
+    `  __bcdpDialogTries += 1\n` +
+    `  try { await cdp('Page.handleJavaScriptDialog', ${params}); __bcdpDialogWon = true } catch {}\n` +
+    `  __bcdpDialogBusy = false\n` +
+    `}, 25)\n`
+  )
+}
+
+function dialogAcceptAction(args: Record<string, unknown>, action: string): string {
+  if (!dialogAcceptRequested(args)) return `${action}\n`
+  return (
+    dialogAcceptWatcher(args) +
+    `try {\n${action}\n} finally {\n` +
+    `  clearInterval(__bcdpDialogTimer)\n` +
+    `  while (__bcdpDialogBusy) await new Promise((__r) => setTimeout(__r, 5))\n` +
+    `}\n`
+  )
+}
+
+function dialogAcceptMark(args: Record<string, unknown>): string {
+  if (!dialogAcceptRequested(args)) return ''
+  const text = str(args.dialogText, '')
+  const record = {
+    type: 'unknown',
+    message: '',
+    accept: true,
+    handled: true,
+    ...(text === '' ? {} : { promptText: text }),
+  }
+  return `if (__bcdpDialogWon && !pginfo.lastDialog) pginfo.lastDialog = ${j(record)}\n`
+}
+
 /**
  * `bcdp_dialog` failure hints (issue #28). Page content never enters these —
  * they are fixed instructions, and `dialog.message` is only ever reported as a
@@ -6579,8 +6633,9 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         }
         return (
           `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-          `${action}\n` +
+          `${dialogAcceptAction(args, action)}` +
           `const pginfo = await page.info()\n` +
+          `${dialogAcceptMark(args)}` +
           `console.log('${SENTINEL}' + JSON.stringify({ ok: true, double: ${dbl}, page: pginfo }))\n`
         )
       },
@@ -6939,9 +6994,19 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         const k = str(args.key, '').trim()
         if (txt !== '') {
           const method = str(args.via, 'type') === 'insert' ? 'insertText' : 'type'
+          const action = `await page.keyboard.${method}(${j(txt)})`
+          if (dialogAcceptRequested(args)) {
+            return (
+              `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
+              `${dialogAcceptAction(args, action)}` +
+              `const pginfo = await page.info()\n` +
+              `${dialogAcceptMark(args)}` +
+              `console.log('${SENTINEL}' + JSON.stringify(pginfo.lastDialog ? { ok: true, typed: ${j(txt)}, page: pginfo } : { ok: true, typed: ${j(txt)} }))\n`
+            )
+          }
           return (
             `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-            `await page.keyboard.${method}(${j(txt)})\n` +
+            `${action}\n` +
             `console.log('${SENTINEL}' + JSON.stringify({ ok: true, typed: ${j(txt)} }))\n`
           )
         }
@@ -6949,10 +7014,11 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           return `console.log('${SENTINEL}' + JSON.stringify({ ok: false, reason: 'bcdp_key: provide key or text to type' }))\n`
         return (
           `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-          `await page.keyboard.press(${j(k)})\n` +
+          `${dialogAcceptAction(args, `await page.keyboard.press(${j(k)})`)}` +
           // page.info() after the press surfaces page.lastDialog when the key
           // settled a dialog (issue #28).
           `const pginfo = await page.info()\n` +
+          `${dialogAcceptMark(args)}` +
           `console.log('${SENTINEL}' + JSON.stringify({ ok: true, key: ${j(k)}, page: pginfo }))\n`
         )
       },

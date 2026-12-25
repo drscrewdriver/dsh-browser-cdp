@@ -219,3 +219,43 @@ describe("bcdp_dialog wedged probe (issue #50)", () => {
     expect(script).toContain(`__out.hint = __out.wedged ? ${JSON.stringify(DIALOG_WEDGED_HINT)} : ${JSON.stringify(DIALOG_OWNERSHIP_HINT)}`);
   });
 });
+
+describe("native ego-cli dialog accept fallback", () => {
+  it("embeds a concurrent accept in bcdp_click when dialog:'accept' is requested", async () => {
+    const { run } = mountCapturing();
+    const { script } = await run("bcdp_click", { selector: "#dialog", dialog: " ACCEPT " });
+    expect(script).toContain("Page.handleJavaScriptDialog");
+    expect(script).toContain("{ accept: true }");
+    expect(script).toContain("__bcdpDialogWon = true");
+    expect(script).toContain("clearInterval(__bcdpDialogTimer)");
+    expect(script).toContain("__bcdpDialogWon && !pginfo.lastDialog");
+    expect(script).toContain('"accept":true,"handled":true');
+  });
+
+  it("wraps key press and carries dialogText as promptText", async () => {
+    const { run } = mountCapturing();
+    const { script } = await run("bcdp_key", { key: "Enter", dialog: "accept", dialogText: "blue whale" });
+    expect(script).toContain("Page.handleJavaScriptDialog");
+    expect(script).toContain('{ accept: true, promptText: "blue whale" }');
+    expect(script).toContain("await page.keyboard.press(\"Enter\")");
+    expect(script).toContain("__bcdpDialogWon && !pginfo.lastDialog");
+  });
+
+  it("wraps typed key text when dialog accept is explicit", async () => {
+    const { run } = mountCapturing();
+    const { script } = await run("bcdp_key", { text: "hi", dialog: "accept" });
+    expect(script).toContain("__bcdpDialogTimer");
+    expect(script).toContain("await page.keyboard.type(\"hi\")");
+    expect(script).toContain("pginfo.lastDialog ?");
+  });
+
+  it("leaves default dismiss on the existing harness settlement path", async () => {
+    const { run } = mountCapturing();
+    const { script: click } = await run("bcdp_click", { selector: "#dialog" });
+    expect(click).not.toContain("__bcdpDialogTimer");
+    expect(click).not.toContain("Page.handleJavaScriptDialog");
+    const { script: key } = await run("bcdp_key", { key: "Enter" });
+    expect(key).not.toContain("__bcdpDialogTimer");
+    expect(key).not.toContain("Page.handleJavaScriptDialog");
+  });
+});

@@ -1,5 +1,6 @@
 // prewarm.test.ts -- 暖实例 1（P1-E / T14）：首次解锁后台预热，绝不阻塞首调用。
 import { describe, expect, it } from 'vitest'
+import { resolveConfig } from '../src/config.ts'
 import { createPrewarmer, decidePrewarm } from '../src/prewarm.ts'
 
 describe('decidePrewarm - the three mutual-exclusion rules (T14)', () => {
@@ -17,6 +18,31 @@ describe('decidePrewarm - the three mutual-exclusion rules (T14)', () => {
   })
   it('the only spawn case is on + on-demand/eager + a local link + nothing up', () => {
     expect(decidePrewarm({ enabled: true, policy: 'on-demand', localLinkAvailable: true, alreadyRunning: false })).toEqual({ action: 'spawn' })
+  })
+})
+
+describe('prewarmFirst default-off policy (T14)', () => {
+  it('default config skips the warm on the first unlock', () => {
+    const cfg = resolveConfig({})
+    expect(cfg.prewarmFirst).toBe(false)
+    expect(decidePrewarm({
+      enabled: cfg.prewarmFirst,
+      policy: cfg.localLaunchPolicy,
+      localLinkAvailable: true,
+      alreadyRunning: false,
+    })).toEqual({ action: 'skip', reason: 'disabled' })
+  })
+
+  it('explicit prewarmFirst=true on cdpMode=local opts back into the warm', () => {
+    const cfg = resolveConfig({ prewarmFirst: true, cdpMode: 'local' })
+    expect(cfg.prewarmFirst).toBe(true)
+    expect(cfg.cdpMode).toBe('local')
+    expect(decidePrewarm({
+      enabled: cfg.prewarmFirst,
+      policy: cfg.localLaunchPolicy,
+      localLinkAvailable: true,
+      alreadyRunning: false,
+    })).toEqual({ action: 'spawn' })
   })
 })
 
@@ -113,5 +139,9 @@ describe('wiring contracts in src/index.ts (T14)', () => {
   it('the switch and the status field are resolved from config (no hardcoded answer)', () => {
     expect(INDEX_SOURCE).toMatch(/cfg\.prewarmFirst/)
     expect(INDEX_SOURCE).toMatch(/get prewarmFirst\(\)/)
+  })
+  it('the warm gate requires the explicit opt-in and cdpMode=local', () => {
+    expect(INDEX_SOURCE).toMatch(/enabled:\s*cfg\.prewarmFirst\s*&&\s*localBrowserPower\s*!==\s*'off'/)
+    expect(INDEX_SOURCE).toMatch(/const prewarmLinkAvailable = \(\): boolean => \{[\s\S]{0,160}if \(cfg\.cdpMode !== 'local'\) return false/)
   })
 })

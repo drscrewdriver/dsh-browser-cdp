@@ -286,13 +286,13 @@ export const Config = z.object({
       "Headless form only: prefer chrome-headless-shell (Chrome's own no-UI kernel) over the auto-detected desktop Chrome. Same CDP, same engines, no window — and unlike the desktop binary under --headless=new it renders with the real compositor, so screenshots are not software-rendered. Ignored when the launch shape is headed; a user-set EGO_LINUX_CHROME or chromePath still wins. Install it with `puppeteer browsers install chrome-headless-shell` (Windows also probes the chrome-headless-shell folder under LOCALAPPDATA; every platform probes PATH). Falls back to desktop Chrome when the kernel is absent.",
     )
     .volatile(),
-  // P1-E (T14) — 暖实例。默认开：只在首次解锁后台预热当前形态的第一顺位实例，
-  // 首业务调用因此不再付冷启动（2-4s）。关掉它 = 回到「首调用才起」的旧行为。
+  // P1-E (T14) — 暖实例。默认关（opt-in）：探针/轮询/观察窗与普通调用一律优先
+  // attach 或按需懒拉起；显式打开才在首次解锁后台预热当前形态的第一顺位实例。
   prewarmFirst: z
     .boolean()
-    .default(true)
+    .default(false)
     .description(
-      'Warm the first locally launchable instance in the background at the first tool unlock, so the first page action does not pay the cold start. Never blocks a call. Skipped when localLaunchPolicy=manual, when the current form has no locally launchable channel, or when that instance is already running (ready, no second spawn). Off = start only when a call really needs the page.',
+      'Opt-in and OFF by default: warm the first locally launchable instance in the background at the first tool unlock, so the first page action does not pay the cold start. Never blocks a call. Skipped when localLaunchPolicy=manual, when the current form has no locally launchable channel, or when that instance is already running (ready, no second spawn). Leave off to attach first and start only when a real page call needs the page.',
     )
     .volatile(),
   // P1-F (T17) — darwin diagnostic: launch Chrome with --use-mock-keychain. Default
@@ -782,9 +782,9 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
       return raw === true || raw === 'true' || raw === 1
     })(),
     // P1-E (T14) — same value as the schema .default() (the volatile-default
-    // lesson above): absent / 'true' = on, only an explicit false turns it off.
+    // lesson above): absent = off (opt-in); only an explicit truthy value turns it on.
     prewarmFirst:
-      config.prewarmFirst === undefined ? true : !explicitFalse(config.prewarmFirst as unknown),
+      config.prewarmFirst === undefined ? false : !explicitFalse(config.prewarmFirst as unknown),
     // P1-F (T17) — default OFF: raw-read so a hand-edited YAML ('true') agrees with
     // the schema default; only an explicit truthy value opts in.
     mockKeychain: (() => {

@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   notStartedMessage,
+  runtimeIdentityLine,
   shouldLaunchOnCall,
   shouldLaunchOnMount,
   toolTouchesPage,
@@ -116,5 +118,63 @@ describe('notStartedMessage', () => {
     for (const [policy, power] of [['eager', 'off'], ['manual', 'auto'], ['on-demand', 'auto']] as const) {
       expect(notStartedMessage(policy, power)).not.toMatch(/try again|later/i)
     }
+  })
+})
+
+describe('runtimeIdentityLine', () => {
+  it('names an active user-owned channel as driving YOUR browser, not the vendored LITE runtime', () => {
+    const line = runtimeIdentityLine({
+      userOwnedKind: 'ego-cli',
+      liteAlive: false,
+      litePid: null,
+      litePort: null,
+      liteProfile: 'C:/lite-profile',
+    })
+    expect(line).toBe(
+      'runtime identity: active channel ego-cli drives YOUR browser through its own CLI — NOT the vendored ego-LITE runtime — ' +
+      'LITE browser: not running profile=C:/lite-profile | vendored LITE is launched only for CDP channels',
+    )
+    expect(line).toContain('ego-cli')
+    expect(line).toContain('YOUR browser')
+    expect(line).not.toContain('bcdp drives the ego-LITE runtime')
+  })
+
+  it('reports a running LITE process on the user-owned branch without changing ownership', () => {
+    const line = runtimeIdentityLine({
+      userOwnedKind: 'ego-cli',
+      liteAlive: true,
+      litePid: 4321,
+      litePort: 9222,
+      liteProfile: '/tmp/lite',
+    })
+    expect(line).toContain('active channel ego-cli drives YOUR browser')
+    expect(line).toContain('LITE browser: RUNNING pid=4321 port=9222 profile=/tmp/lite')
+  })
+
+  it('keeps the legacy ego-LITE sentence on CDP / managed channels', () => {
+    const line = runtimeIdentityLine({
+      userOwnedKind: null,
+      liteAlive: true,
+      litePid: 4321,
+      litePort: 9222,
+      liteProfile: '/tmp/lite',
+    })
+    expect(line).toBe(
+      'runtime identity: bcdp drives the ego-LITE runtime (system Chrome --class=ego-lite-linux), NOT your ego app — ' +
+      'LITE browser: RUNNING pid=4321 port=9222 profile=/tmp/lite | ego app (space-button UI, separate cookies) is a different program the agent tools never attach to',
+    )
+    expect(line).not.toContain('drives YOUR browser')
+  })
+})
+
+describe('doctor runtime identity wiring', () => {
+  const INDEX_SOURCE = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+
+  it('resolves user-owned ownership from the active channel and delegates to runtimeIdentityLine', () => {
+    expect(INDEX_SOURCE).toMatch(/import \{[^}]*runtimeIdentityLine[^}]*\} from '\.\/local-launch\.ts'/)
+    expect(INDEX_SOURCE).toMatch(/effectiveChannel\(cfg\)\.effective\?\.link/)
+    expect(INDEX_SOURCE).toMatch(/runtimeOfLink\(active\)\?\.ownsUserBrowser === true \? active\.kind : null/)
+    expect(INDEX_SOURCE).toMatch(/lines\.push\(runtimeIdentityLine\(\{/)
+    expect(INDEX_SOURCE).not.toContain('lines.push(`runtime identity: bcdp drives')
   })
 })

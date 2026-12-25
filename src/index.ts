@@ -149,7 +149,7 @@ import { chaptersOf } from './jev/frame.ts'
 import type { IntentSpec } from './jev/prompt.ts'
 import type { Frame } from './jev/frame.ts'
 import type { EgoContext, HeadlessMode, JudgeSettings, RawConfig, ResolvedConfig, SubprocessService, ToolExec, BrowserLink, CdpMode, LightpandaLink, LocalBrowserPower, LocalLaunchPolicy, MoliLink } from './types.ts'
-import { notStartedMessage, shouldLaunchOnCall, shouldLaunchOnMount } from './local-launch.ts'
+import { notStartedMessage, runtimeIdentityLine, shouldLaunchOnCall, shouldLaunchOnMount } from './local-launch.ts'
 import { createPrewarmer } from './prewarm.ts'
 
 export const name = 'dsh-browser-cdp'
@@ -7640,11 +7640,14 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
         lines.push(`egoBin: ${cfg.egoBin}`)
         try { lines.push(`egoBin exists: ${existsSync(cfg.egoBin)}`) } catch { lines.push('egoBin exists: n/a') }
         // 1.17.0 runtime identity: the doctor must say WHICH browser the tools
-        // drive — the ego-LITE CLI runtime (a system Chrome with
+        // drive — either the active user-owned CLI channel's own browser, or
+        // the vendored ego-LITE runtime (a system Chrome with
         // --class=ego-lite-linux and its OWN profile), never the user's ego
         // app. Two runtimes = two cookie stores; conflating them sent users
         // hunting for tabs that only exist in the LITE window (2026-11-30).
         {
+          const active = effectiveChannel(cfg).effective?.link
+          const userOwnedKind = active !== undefined && runtimeOfLink(active)?.ownsUserBrowser === true ? active.kind : null
           let bjPort: number | null = null
           let bjPid: number | null = null
           let bjProfile = ''
@@ -7656,11 +7659,13 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
             if (typeof j.profileDir === 'string') bjProfile = j.profileDir
           } catch { /* no live LITE browser */ }
           const alive = bjPort !== null && bjPid !== null && (() => { try { process.kill(bjPid!, 0); return true } catch { return false } })()
-          lines.push(
-            `runtime identity: bcdp drives the ego-LITE runtime (system Chrome --class=ego-lite-linux), NOT your ego app — ` +
-            `LITE browser: ${alive ? `RUNNING pid=${bjPid} port=${bjPort}` : 'not running'} profile=${bjProfile || join(resolveEgoStateDir(process.env), 'profile')}` +
-            ` | ego app (space-button UI, separate cookies) is a different program the agent tools never attach to`,
-          )
+          lines.push(runtimeIdentityLine({
+            userOwnedKind,
+            liteAlive: alive,
+            litePid: bjPid,
+            litePort: bjPort,
+            liteProfile: bjProfile || join(resolveEgoStateDir(process.env), 'profile'),
+          }))
         }
         // Chrome candidates
         const chrome = findChromeBinary()

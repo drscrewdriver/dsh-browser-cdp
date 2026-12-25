@@ -27,11 +27,12 @@ describe("localLaunchPolicy (issue #14)", () => {
 
 
 describe("prewarmFirst (P1-E / T14)", () => {
-  it("defaults on: the first unlock warms the instance in the background", () => {
-    expect(resolveConfig({}).prewarmFirst).toBe(true)
+  it("defaults off: the first unlock does not warm unless explicitly opted in", () => {
+    expect(resolveConfig({}).prewarmFirst).toBe(false)
   })
 
-  it("only an explicit false turns it off (hand-edited YAML included)", () => {
+  it("explicit true still opts in (hand-edited YAML included); explicit false stays off", () => {
+    expect(resolveConfig({ prewarmFirst: true }).prewarmFirst).toBe(true)
     expect(resolveConfig({ prewarmFirst: false }).prewarmFirst).toBe(false)
     const dirty = (v: unknown) => resolveConfig({ prewarmFirst: v } as never).prewarmFirst
     expect(dirty("false")).toBe(false)
@@ -49,7 +50,7 @@ describe("dual capture config", () => {
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
       links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
-      cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: true, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
+      cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: false, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       // 探测冷启动闸门默认关：挂载探测绝不拉起浏览器。
       allowProbeColdStart: false,
       cliFramePollEnabled: true,
@@ -75,7 +76,7 @@ describe("dual capture config", () => {
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
       runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
       links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
-      cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: true, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
+      cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: false, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       allowProbeColdStart: false,
       cliFramePollEnabled: true,
       // 工具分级注入默认：lazy + 三级全开放（core 级不可封印）。

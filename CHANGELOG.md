@@ -1,3 +1,16 @@
+## Unreleased
+
+**浏览器生命周期收口：默认优先 attach、真实页面调用才懒拉起；`prewarmFirst` 改为显式 opt-in，doctor 按活动通道报告 runtime identity。** 探针、轮询与观察窗不再触发任何启动；只有真正需要页面的 `bcdp_*` 调用才按需启动受管 LITE / quickSearch 独立 Chrome，且仅在没有可用 CDP 时补位。任务空间不自动清理：手动 `bcdp_space op=close`，或完整重启 ego 回收；默认空间按会话 uuid 派生。
+
+### 变更
+- `src/config.ts`：`prewarmFirst` 默认由 `true` 改为 `false`（显式 `true` / `'true'` 仍可开启）；说明文案同步。
+- `src/local-launch.ts` 新增 `runtimeIdentityLine()`：活动通道拥有用户浏览器（如 `ego-cli`）时，`bcdp_doctor` 明确报告「active channel ... drives YOUR browser ... NOT the vendored ego-LITE runtime」；受管/CDP 通道保留原句与 `runtime identity:` 前缀。
+- `src/index.ts`：doctor 接线按 `effectiveChannel(cfg).effective?.link` 的 `ownsUserBrowser` 选择分支。
+- 测试：`tests/config.test.ts`、`tests/local-launch.test.ts`、`tests/prewarm.test.ts` 覆盖默认关、显式开启、两条 doctor 文案及 doctor/预热接线。
+- 文档：README 增补生命周期约定；`CHANGELOG.md` 记录本版本。
+
+**English:** Browser lifecycle cleanup: attach first and lazily launch only for real page calls; `prewarmFirst` is now an explicit opt-in (default off), and the doctor reports runtime identity by active channel. Probes, polling and the watch panel never start a browser; a real `bcdp_*` page call launches the managed LITE / quickSearch Chrome only when no CDP endpoint is available. Task spaces are never auto-completed: clean up manually with `bcdp_space op=close`, or let a full ego restart reclaim them; the default space is derived from the session uuid. `runtimeIdentityLine()` in `src/local-launch.ts` makes `bcdp_doctor` say an active user-owned channel (such as `ego-cli`) drives YOUR browser, not the vendored ego-LITE runtime, while CDP channels keep the legacy sentence and the `runtime identity:` prefix.
+
 ## 1.37.4 (2026-12-24)
 
 **cast worker 不再累积：ensureWorker 单飞、替换前回收上一代、worker 空闲/父进程消失自退（issue #62）。** Windows 长跑宿主上旧的 `runner.js` + `cdp-cast-worker.mjs` 代际从不被回收（实测 124 个 worker 占用 ~7.7GB 工作集）；现在宿主侧只有一份 ensure 在飞、新代 spawn 前先终止失效的旧代，worker 侧无人观察且无 capture target 超过空闲预算自行退出，父进程消失后也会退出。

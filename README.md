@@ -193,6 +193,7 @@ dshx list                                                # 应显示：[on] dsh-
 - `allowLocalFallback` / `localHeadless` / `localUserDataDir` 只作用于 CDP 端点的回落与受管启动。
 - 通过自定义 CDP 端点接入现有浏览器时，任务空间会保留未认领的标签页，也不会仅凭相同 URL 收编标签页。需要隔离日常标签页时，可以使用单独的受管 profile，或连接[专用云端 Chrome](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation) 的浏览器级 CDP 端点。
 - `allowProbeColdStart`（**默认关**）：就绪探测**绝不拉起 ego 浏览器**——`--status` 证明浏览器已在跑才做 heredoc 验证，否则跳过，浏览器推迟到首个真实 `bcdp_*` 调用才启动（插件挂载/改设置不再弹浏览器窗口）。打开 = 挂载探测预先验证 SDK harness（可能当场弹出浏览器窗口）。
+- **生命周期约定**：优先 attach 已运行的浏览器；探针、轮询与观察窗都不冷启动，只有真正需要页面的 `bcdp_*` 调用才按需懒拉起受管 LITE / quickSearch 独立 Chrome（仅在拿不到 CDP 时补位）。`prewarmFirst` 默认关，显式 opt-in 才在首次工具解锁后台预热。关闭只关本插件自己起的实例；不自动清理任务空间——用 `bcdp_space op=close` 手动清理，或由 ego 完整重启回收运行时空间表；默认空间按会话 uuid 派生（`:auto` → `dsh-agent-<sid8>`）。
 
 `bcdp_doctor` 会报告当前序列类型计数、CLI 实际解析到的路径与形态，以及（若同机装了旧版 `dsh-ego-browser`）一条共存提示。
 

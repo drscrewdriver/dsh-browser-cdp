@@ -5,7 +5,7 @@
 # @bdd-anchor: shouldLaunchOnMount
 # @bdd-anchor: shouldLaunchOnCall
 # @bdd-anchor: notStartedMessage
-# @bdd-hash: 7fb714000080
+# @bdd-hash: ceb4dbfc2331
 
 Feature: local-launch
   作为本仓维护者

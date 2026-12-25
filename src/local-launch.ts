@@ -121,3 +121,26 @@ export function notStartedMessage(policy: LocalLaunchPolicy, power: LocalBrowser
   }
   return 'local browser is not started yet.'
 }
+
+/** Inputs for the doctor's `runtime identity` line. */
+export interface RuntimeIdentityInput {
+  /** effectiveChannel(cfg).effective?.link.kind when that link owns the user's browser, else null. */
+  userOwnedKind: string | null
+  liteAlive: boolean
+  litePid: number | null
+  litePort: number | null
+  liteProfile: string
+}
+
+/**
+ * Doctor `runtime identity` line: name the browser the active channel really
+ * drives. A user-owned CLI channel (ego-cli / tabbit-cli) drives the user's own
+ * browser; only CDP channels use the vendored ego-LITE runtime.
+ */
+export function runtimeIdentityLine(input: RuntimeIdentityInput): string {
+  const lite = `LITE browser: ${input.liteAlive ? `RUNNING pid=${input.litePid} port=${input.litePort}` : 'not running'} profile=${input.liteProfile}`
+  if (input.userOwnedKind !== null) {
+    return `runtime identity: active channel ${input.userOwnedKind} drives YOUR browser through its own CLI — NOT the vendored ego-LITE runtime — ${lite} | vendored LITE is launched only for CDP channels`
+  }
+  return `runtime identity: bcdp drives the ego-LITE runtime (system Chrome --class=ego-lite-linux), NOT your ego app — ${lite} | ego app (space-button UI, separate cookies) is a different program the agent tools never attach to`
+}

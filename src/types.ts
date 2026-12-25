@@ -464,8 +464,8 @@ export interface ResolvedConfig {
   /**
    * P1-E (T14) — warm the first locally launchable instance in the background at
    * the first tool unlock (never blocking a call; see src/prewarm.ts for the
-   * three mutual-exclusion rules). Default TRUE; only an explicit false turns it
-   * off, so a hand-edited YAML with `'false'` still means off.
+   * three mutual-exclusion rules). Default FALSE (opt-in); only an explicit
+   * truthy value turns it on, so an absent config never warms at unlock.
    */
   prewarmFirst: boolean
   /**

@@ -2223,13 +2223,6 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 
 		function apply(ctx: any) {
 		// ── Watch panel: sidebar tab & floating watch ─────────────────────
-		// betterSidebar is an OPTIONAL service and is intentionally absent from
-		// the static inject list (see its declaration above): on hosts without
-		// dsh-better-sidebar the module loader would otherwise keep this row
-		// pending forever and block the whole web boot (issue #29, reproduced
-		// on DSH 0.1.2-rc.1). Probe with ctx.get; when absent, mount the
-		// floating watch panel immediately and upgrade to the sidebar tab if
-		// the service appears later (dynamic ctx.inject, same pattern as PR #45).
 		// Per-surface isolation: any single mount may throw on a given host line
 		// (absent service/slot variants) — on 0.1.x cordis surfaces that throw
 		// inside apply take every later mount down with them, so each one is
@@ -2249,25 +2242,107 @@ h('button', { type: 'button', disabled: !writable || isFull(links) || hasCliLink
 				console.warn('[dsh-browser-cdp] mount failed:', mounts[mi][0], e && e.message ? e.message : String(e))
 			}
 		}
-		let betterSidebarService: any
-		try { betterSidebarService = typeof ctx.get === 'function' ? ctx.get('betterSidebar') : undefined } catch (e) { betterSidebarService = undefined }
-		if (betterSidebarService !== undefined) {
-			ctx.effect(() => mountSidebarTab(ctx, betterSidebarService), 'dsh-browser-cdp sidebar tab')
-		} else {
-			let disposeFloating: any = null
-			ctx.effect(() => {
+		// ── Sidebar binding + floating fallback, driven by ONE reconcile loop ──
+		// betterSidebar is an OPTIONAL service and is intentionally absent from the
+		// static inject list (see its declaration above): on hosts without
+		// dsh-better-sidebar the module loader would otherwise keep this row
+		// pending forever and block the whole web boot (issue #29, reproduced on
+		// DSH 0.1.2-rc.1).
+		//
+		//   - service bound → floating watch torn down, tab mounted on that service
+		//   - no service    → sidebar tab released, floating watch mounted back
+		//
+		// Every betterSidebar arrival is observed through ctx.inject(['betterSidebar'])
+		// (fires immediately when the service already exists, and again for every
+		// replacement — HMR / plugin update re-provides it). The tab registration
+		// lives on that inject scope, so withdrawal disposes it and restores the
+		// floating watch; a new service rebinds instead of stranding an old tab.
+		let disposeFloating: any = null
+		let boundSidebar: any = null
+		let boundTabDispose: any = null
+		let watchDisposed = false
+
+		const mountFloatingIfNeeded = () => {
+			if (watchDisposed || boundSidebar !== null || disposeFloating !== null) return
+			try {
 				disposeFloating = mountFloatingWatch(ctx)
-				return function () { if (disposeFloating) { const d = disposeFloating; disposeFloating = null; d() } }
-			}, 'dsh-browser-cdp watch panel')
-			if (typeof ctx.inject === 'function') {
-				ctx.inject(['betterSidebar'], function (sidebarCtx: any) {
-					let svc: any
-					try { svc = typeof sidebarCtx.get === 'function' ? sidebarCtx.get('betterSidebar') : sidebarCtx.betterSidebar } catch (e) { svc = undefined }
-					if (!svc) return
-					if (disposeFloating) { const d2 = disposeFloating; disposeFloating = null; d2() }
-					sidebarCtx.effect(function () { return mountSidebarTab(sidebarCtx, svc) }, 'dsh-browser-cdp sidebar tab')
-				})
+			} catch (e: any) {
+				disposeFloating = null
+				console.warn('[dsh-browser-cdp] floating watch mount failed:', e && e.message ? e.message : String(e))
 			}
+		}
+		const teardownFloating = () => {
+			const dispose = disposeFloating
+			disposeFloating = null
+			if (typeof dispose === 'function') {
+				try { dispose() } catch (e: any) {
+					console.warn('[dsh-browser-cdp] floating watch dispose failed:', e && e.message ? e.message : String(e))
+				}
+			}
+		}
+		/** Identity-guarded release of the currently bound sidebar tab. */
+		const releaseSidebarBinding = (service?: any) => {
+			if (service !== undefined && boundSidebar !== service) return
+			const dispose = boundTabDispose
+			boundTabDispose = null
+			boundSidebar = null
+			if (typeof dispose === 'function') {
+				try { dispose() } catch (e: any) {
+					console.warn('[dsh-browser-cdp] sidebar tab dispose failed:', e && e.message ? e.message : String(e))
+				}
+			}
+		}
+		const bindSidebar = (sidebarCtx: any, svc: any): boolean => {
+			if (!svc || typeof svc.registerTab !== 'function') return false
+			if (boundSidebar === svc) { teardownFloating(); return true }
+			if (boundSidebar !== null) releaseSidebarBinding()
+			teardownFloating()
+			let disposeTab: any
+			try {
+				disposeTab = mountSidebarTab(sidebarCtx || ctx, svc)
+			} catch (e: any) {
+				disposeTab = null
+				console.warn('[dsh-browser-cdp] sidebar tab mount failed:', e && e.message ? e.message : String(e))
+				mountFloatingIfNeeded()
+				return false
+			}
+			boundSidebar = svc
+			boundTabDispose = disposeTab
+			return true
+		}
+		const releaseBarScope = (svc: any) => {
+			if (boundSidebar !== svc) return
+			releaseSidebarBinding(svc)
+			mountFloatingIfNeeded()
+		}
+
+		// Root unload cleanup: release whichever surface is still live.
+		ctx.effect(() => () => {
+			watchDisposed = true
+			releaseSidebarBinding()
+			teardownFloating()
+		}, 'dsh-browser-cdp watch panel')
+
+		// Initial surface hint: only used to avoid mounting the floating panel when
+		// the service is already present at apply (Cordis fires the inject callback
+		// synchronously right below). It is NOT an adoption path.
+		let serviceAtApply: any
+		try { serviceAtApply = typeof ctx.get === 'function' ? ctx.get('betterSidebar') : undefined } catch (e) { serviceAtApply = undefined }
+		if (!serviceAtApply || typeof serviceAtApply.registerTab !== 'function') mountFloatingIfNeeded()
+
+		if (typeof ctx.inject === 'function') {
+			ctx.inject(['betterSidebar'], function (sidebarCtx: any) {
+				let svc: any
+				try { svc = typeof sidebarCtx.get === 'function' ? sidebarCtx.get('betterSidebar') : sidebarCtx.betterSidebar } catch (e) { svc = undefined }
+				if (!svc) { try { svc = sidebarCtx && sidebarCtx.betterSidebar } catch (e) { svc = undefined } }
+				if (!svc || typeof svc.registerTab !== 'function') return
+				if (!bindSidebar(sidebarCtx, svc)) return
+				const cleanup = function () { releaseBarScope(svc) }
+				if (sidebarCtx && typeof sidebarCtx.effect === 'function') {
+					sidebarCtx.effect(function () { return cleanup }, 'dsh-browser-cdp sidebar tab')
+				}
+				return cleanup
+			})
 		}
 	}
 
@@ -6539,35 +6614,64 @@ clearTimeout((panel as any)._dshHideT)
 			)
 		}
 
+		// ── shared TAB_CSS <style> handle: refcounted so concurrent/quick re-binds
+		//    never duplicate styles and the last release removes the element ──────
+		let sidebarTabStyleEl: any = null
+		let sidebarTabStyleRefs = 0
+		function acquireSidebarTabStyle() {
+			sidebarTabStyleRefs += 1
+			if (sidebarTabStyleEl === null) {
+				const el = document.createElement('style')
+				el.textContent = TAB_CSS
+				document.head.appendChild(el)
+				sidebarTabStyleEl = el
+			}
+			let released = false
+			return function releaseSidebarTabStyle() {
+				if (released) return
+				released = true
+				sidebarTabStyleRefs = Math.max(0, sidebarTabStyleRefs - 1)
+				if (sidebarTabStyleRefs === 0 && sidebarTabStyleEl !== null) {
+					const el = sidebarTabStyleEl
+					sidebarTabStyleEl = null
+					try { el.remove() } catch (e) {}
+				}
+			}
+		}
+
 		// ── mountSidebarTab: register the CDP browser bridge watch tab ────────────────
+		// Returns an idempotent disposer: releases the tab registration (probe SSE,
+		// baseline fetch and the refcounted TAB_CSS style all belong to it).
 		function mountSidebarTab(ctx: any, betterSidebar: any) {
 			if (!betterSidebar) return function () {}
-			// Inject Tab CSS once (cleaned up on dispose)
-			const styleEl = document.createElement('style')
-			styleEl.textContent = TAB_CSS
-			document.head.appendChild(styleEl)
-
-			const disposeTab = betterSidebar.registerTab({
-				id: 'dsh-browser-cdp:watch',
-				title: function () { return wt('title') },
-				// 引导页卡片两样都不能缺：宿主契约里 descriptor 没有 icon 就画占位方块，
-				// 没有 description 就只剩标题（同屏其它卡都是图标 + 一行说明）。
-				description: function () { return wt('tabDesc') },
-				icon: function (size: any) {
-					const s = size || 16
-					return React.createElement('span', {
-						style: { display: 'inline-flex', width: s + 'px', height: s + 'px', alignItems: 'center', justifyContent: 'center' },
-						dangerouslySetInnerHTML: { __html: ICON_TAB_BROWSER(s) },
-					})
-				},
-				order: 70,
-				single: true,
-				// No urlTarget: this tab is a live screencast of the AGENT
-				// browser, not a renderer for arbitrary URLs. Claiming http(s)
-				// links here stole every chat link from the built-in browser
-				// tab and dead-ended on the empty state (issue #48).
-				component: EgoBrowserTab,
-			})
+			const releaseStyle = acquireSidebarTabStyle()
+			let disposeTab: any
+			try {
+				disposeTab = betterSidebar.registerTab({
+					id: 'dsh-browser-cdp:watch',
+					title: function () { return wt('title') },
+					// 引导页卡片两样都不能缺：宿主契约里 descriptor 没有 icon 就画占位方块，
+					// 没有 description 就只剩标题（同屏其它卡都是图标 + 一行说明）。
+					description: function () { return wt('tabDesc') },
+					icon: function (size: any) {
+						const s = size || 16
+						return React.createElement('span', {
+							style: { display: 'inline-flex', width: s + 'px', height: s + 'px', alignItems: 'center', justifyContent: 'center' },
+							dangerouslySetInnerHTML: { __html: ICON_TAB_BROWSER(s) },
+						})
+					},
+					order: 70,
+					single: true,
+					// No urlTarget: this tab is a live screencast of the AGENT
+					// browser, not a renderer for arbitrary URLs. Claiming http(s)
+					// links here stole every chat link from the built-in browser
+					// tab and dead-ended on the empty state (issue #48).
+					component: EgoBrowserTab,
+				})
+			} catch (e) {
+				releaseStyle()
+				throw e
+			}
 
 			// ── Auto-open probe (SSE-driven, no polling) ─────────────────────
 			// Listens for `tool-call` events on the SSE stream to detect when
@@ -6610,6 +6714,7 @@ clearTimeout((panel as any)._dshHideT)
 				if (probeDisposed) return
 				try {
 					const res = await fetch(SPACES_ROUTE, { cache: 'no-store' })
+					if (probeDisposed) return
 					if (!res.ok) return
 					const data = await res.json()
 					if (data && typeof data.toolCallCount === 'number') {
@@ -6644,14 +6749,16 @@ clearTimeout((panel as any)._dshHideT)
 				})
 			}
 
+			let cleaned = false
 			return function () {
+				if (cleaned) return
+				cleaned = true
 				probeDisposed = true
 				try { if (probeSse) probeSse.close() } catch (e) {}
-				disposeTab()
-				styleEl.remove()
+				try { if (typeof disposeTab === 'function') disposeTab() } catch (e) {}
+				releaseStyle()
 			}
 		}
-
 		function escapeHtml(s: any) {
 			return String(s).replace(/[&<>"']/g, (c) => ({
 				'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

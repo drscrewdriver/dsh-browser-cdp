@@ -1,3 +1,10 @@
+## 1.37.9 (2026-12-26)
+
+**修复：betterSidebar 服务替换后 watch 页签重绑，服务缺席时恢复右下角浮动气泡。**
+
+- `src/client/index.ts`：betterSidebar 服务改经 `ctx.inject` 作用域订阅；有服务时注册 watch 页签，服务撤回或替换时释放旧注册、恢复浮动入口并绑到新服务；旧作用域清理带归属守卫。
+- 测试：新增 `tests/sidebar-service-rebind.test.ts`，用 jsdom 覆盖「替换后重绑并在缺席期间恢复浮动」「首启无服务先浮动，服务到达后移除浮动并注册页签」与`registerTab` 拒绝边界。
+
 ## 1.37.8 (2026-12-25)
 
 **cast worker 不再对每个页面常开 `Runtime.enable`，自动化指纹与真实平台对齐（issue #64，吸收 PR #65）。** 此前每个 attach 的页面都会启用 `Runtime` 域（京东 `pc-tk.js` 可据此判自动化），而 `--disable-blink-features=AutomationControlled` 只在无头路径、无头 UA 写死成 `X11; Linux … Chrome/152`。现在普通抓帧只 `Page.enable`，`Runtime.enable` 推迟到选择器真正绑定 `Runtime.addBinding` 时才开；自动化屏蔽参数在有头/无头窗口都生效；无头 UA 由实际平台与所启动 Chrome 的大版本生成（二进制旁没有版本目录时执行 `binary --version` 解析，macOS/Linux 不再退回原生 `HeadlessChrome/…` UA）。

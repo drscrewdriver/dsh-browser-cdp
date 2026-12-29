@@ -81,6 +81,7 @@ const POWER = [
   'bcdp_upload',
   'bcdp_download',
   'bcdp_dialog',
+  'bcdp_record',
 ] as const
 const SESSION = [
   'bcdp_captcha',

@@ -32,8 +32,8 @@ const ALL_TIERS = () => [
 describe("fixed registration face", () => {
   it("mount registers every tool exactly once, in lazy mode too", () => {
     const m = mount();
-    expect(m.registered.length).toBe(38);
-    expect(new Set(m.registered).size).toBe(38);
+    expect(m.registered.length).toBe(39);
+    expect(new Set(m.registered).size).toBe(39);
     expect(sorted(m.registered)).toEqual(sorted(Object.values(TIER_MEMBERS).flat()));
   });
 
@@ -100,9 +100,9 @@ describe("always mode and switches", () => {
     expect(sees(m, agentOf("A"))).not.toContain("bcdp_jev_run");
   });
 
-  it("always + a configured judge key = all 37", () => {
+  it("always + a configured judge key = all 39", () => {
     const m = mount({ toolInjection: "always", layaKey: "k" });
-    expect(sees(m, agentOf("A")).length).toBe(38);
+    expect(sees(m, agentOf("A")).length).toBe(39);
   });
 
   it("a switch group seals live for the next step (volatile, no remount)", async () => {

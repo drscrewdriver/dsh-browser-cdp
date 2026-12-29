@@ -10,7 +10,7 @@ export const EGO_HELP_INDEX: Record<string, string> = {
     'If a bcdp_* tool is missing from your list, read topic=injection first: tools are tiered and only core stays resident. ' +
     '分类见: tools / navigate / observe / input / keyboard-mouse / form / wait / network / login / script / doctor / lightpanda / moli / injection。用 `topic` 查询，或直接给工具名。',
   tools:
-    '工具清单: bcdp_status, bcdp_space(+op:open/close/list/handoff/takeover), bcdp_snapshot, bcdp_navigate, bcdp_tab, bcdp_click(+double), bcdp_fill, bcdp_js, bcdp_cdp, bcdp_screenshot(+selector), bcdp_page_info, bcdp_wait(+op:duration/selector/url/response/load/function/request/event), bcdp_key(+text/type/insert), bcdp_hover, bcdp_read_element, bcdp_select, bcdp_drag, bcdp_scroll, bcdp_upload, bcdp_check, bcdp_dialog, bcdp_download, bcdp_http, bcdp_captcha, bcdp_auth_flush, bcdp_login_import, bcdp_help, bcdp_doctor, bcdp_console(+op:drain/peek), bcdp_script(+verbatim), bcdp_jev_status, bcdp_jev_frame, bcdp_jev_attempt, bcdp_jev_ask, bcdp_jev_run。',
+    '工具清单: bcdp_status, bcdp_space(+op:open/close/list/handoff/takeover), bcdp_snapshot, bcdp_navigate, bcdp_tab, bcdp_click(+double), bcdp_fill, bcdp_js, bcdp_cdp, bcdp_screenshot(+selector), bcdp_page_info, bcdp_wait(+op:duration/selector/url/response/load/function/request/event), bcdp_key(+text/type/insert), bcdp_hover, bcdp_read_element, bcdp_select, bcdp_drag, bcdp_scroll, bcdp_upload, bcdp_check, bcdp_dialog, bcdp_download, bcdp_http, bcdp_captcha, bcdp_auth_flush, bcdp_login_import, bcdp_help, bcdp_doctor, bcdp_console(+op:drain/peek), bcdp_record(op:start/stop/status/list/show/replay), bcdp_script(+verbatim), bcdp_jev_status, bcdp_jev_frame, bcdp_jev_attempt, bcdp_jev_ask, bcdp_jev_run。',
   links:
     '连接序列（设置面板）：有序列表，顺序即优先级，被激活的一项驱动每一次 bcdp_* 调用。两种类型——' +
     'CDP 端点（注入 EGO_LINUX_CDP_URL，指向已开调试端口的浏览器）与 本机 ego CLI（不注入端点，由本机 ego CLI 直接驱动 ego 浏览器；' +
@@ -75,4 +75,10 @@ export const EGO_HELP_INDEX: Record<string, string> = {
     '不可用的跳**跳过不调用**（laya-api 强制鉴权无匿名分支，缺 key 必然 401），每一跳的跳过与失败都记进 trace，绝不静默回落；refuse 是结果不是异常。' +
     '阈值一律用选中项概率 top（不是 confidence：后者是归一化熵，2 选 1 与 20 选 1 不可比）。' +
     '设置面板键：layaUrl/layaKey/layaModel（laya 端口 8000，不是 7789）、judgePrefer、jevChunkSize、jevMaxImageBytes、jevHistoryLimit、jevArchiveImage、jevStepBudget、jevWallMs；jevUrl/jevKey/jevModel 留空即可（JEV 未开放注册）。',
+  record:
+    'bcdp_record：会话录制 + 回放（仅 cdpMode=local 的常驻 CDP 通道；其余后端返回结构化 backend-unsupported，浮层不注入）。' +
+    'op=start（可选 capture_network:true → 独立 host 连接抓请求摘要，URL 脱敏、永不含 headers/bodies/cookie；默认 false）/ op=stop（把 TraceV3 一次写入状态目录 traces/<id>.json）/ op=status（steps_so_far/requests_so_far/duration_ms）/ op=list / op=show{id} / op=replay{id|path, stop_on_error?=true}。' +
+    '录制期间每个动作工具调用（navigate/click/fill/key/scroll/select/check/hover/drag/upload/dialog/download/tab/wait/js/script/http）记为一个 step；requests 上限 1000，超出计入 requests_dropped，并按「时间前最近 step（同 frame 优先）」关联 step_id。' +
+    '回放经工具层按序重放（复用 handoff/capability 门、tabRevive、stale-space 重试），期间暂停录制；固有局限：选择器可能失效、页面状态漂移，回放≠像素级复现。' +
+    '浮层：cdpMode=local 常驻连接接管时页面注入可拖拽悬浮球（引用/录制/送入对话 + 状态行），引用沿用 M1.6 的 @"picks/…" 引用片，送入对话只入草稿不自动发送。',
 }

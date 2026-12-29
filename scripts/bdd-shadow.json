@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 142,
-    "mirrors": 142,
-    "anchors": 685
+    "files": 149,
+    "mirrors": 149,
+    "anchors": 719
   },
   "mirrors": [
     {
@@ -388,6 +388,34 @@
     {
       "src": "src/quick-search-service.ts",
       "mirror": "bdd/src/quick-search-service.feature"
+    },
+    {
+      "src": "src/record/action-tools.ts",
+      "mirror": "bdd/src/record/action-tools.feature"
+    },
+    {
+      "src": "src/record/record-network.ts",
+      "mirror": "bdd/src/record/record-network.feature"
+    },
+    {
+      "src": "src/record/record-recorder.ts",
+      "mirror": "bdd/src/record/record-recorder.feature"
+    },
+    {
+      "src": "src/record/record-replay.ts",
+      "mirror": "bdd/src/record/record-replay.feature"
+    },
+    {
+      "src": "src/record/record-step.ts",
+      "mirror": "bdd/src/record/record-step.feature"
+    },
+    {
+      "src": "src/record/record-tool.ts",
+      "mirror": "bdd/src/record/record-tool.feature"
+    },
+    {
+      "src": "src/record/record-trace.ts",
+      "mirror": "bdd/src/record/record-trace.feature"
     },
     {
       "src": "src/ref-generations.ts",

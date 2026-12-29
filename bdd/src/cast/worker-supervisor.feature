@@ -4,7 +4,7 @@
 # @bdd-anchor: WorkerSupervisorDeps
 # @bdd-anchor: EnsureWorkerSupervised
 # @bdd-anchor: createWorkerSupervisor
-# @bdd-hash: 83070681dde9
+# @bdd-hash: ab4eb8152f33
 
 Feature: cast/worker-supervisor
   作为本仓维护者

@@ -248,7 +248,7 @@ describe("CDP stalled-stream recovery (#59)", () => {
     expect(shots[0]!.params.format).toBe("jpeg")
     expect(shots[0]!.params.quality).toBe(55)
     expect(shots[0]!.params.captureBeyondViewport).toBe(false)
-    expect(shots[0]!.params.clip).toEqual({ x: 0, y: 0, width: 800, height: 600, scale: 800 / 960 > 1 ? 960 / 800 : 1 })
+    expect(shots[0]!.params.clip).toEqual({ x: 0, y: 0, width: 800, height: 600, scale: 1 })
     expect(cdp.calls.filter((c) => c.method === "Page.stopScreencast")).toHaveLength(0)
     expect(frames).toHaveLength(1)
     expect(frames[0]!.backstop).toBe(true)

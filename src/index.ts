@@ -36,7 +36,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { workspaceMainDirectory, type WorkspaceRegistryLike } from './workspace-picks.ts'
 import { chromeCandidatesFor } from './cdp/launcher.ts'
-import { discoverHeadlessShellBinary, headlessShellCandidates } from './cdp/launcher.ts'
+import { headlessShellCandidates } from './cdp/launcher.ts'
 import { importLoginCookies, resolveEgoStateDir } from './login-import.ts'
 import { TOOL_ACTION_LABELS, initCastServer, markEgoToolCall, getLastEgoActivity, onEgoActivity, setAttachEndpoint, recycleWorker, getCliPollStatus, getAttachEndpoint, broadcastCliFrames, broadcastCliSpaces, getCliTrackAll, pushFocus, panelWatcherCount, getWatchCounters, onPanelWatcherChange } from './cast-server.ts'
 import { CliFramePoller, buildFrameScript, FRAME_SENTINEL, cliFramePollActive } from './cast/cli-frame-poller.ts'
@@ -86,7 +86,6 @@ import {
   emptyAttachState,
   refreshAttach,
   refreshLocalProbe,
-  resolveEffectiveLink,
   resolveEffectiveLinkForConfig,
   attachMatchesLink,
   sanitizeLinks,
@@ -97,7 +96,6 @@ import {
   LP_KIND,
   MOLI_KIND,
   storedCliPath,
-  probeEndpoint,
 } from './cdp-targets.ts'
 import { describeWindowForm, isWindowForm, type WindowForm } from './cdp/window-form.ts'
 import { capabilitiesFor } from './cdp/capabilities.ts'
@@ -128,6 +126,9 @@ import { listDomains } from './cookie-vault.ts'
 import { peekProxyProbeCache, proxySchemeOf } from './proxy-group.ts'
 import { runProxyOp } from './proxy-tool.ts'
 import { runVaultOp } from './vault-tool.ts'
+import { runRecordOp } from './record/record-tool.ts'
+import { runRecordedStep } from './record/record-step.ts'
+import { getRecorder } from './record/record-recorder.ts'
 import { describeObscuraFonts, resolveObscuraFontPlan, type FontProbe } from './fonts.ts'
 import { describeChannelLadderLegend } from './channel-ladder.ts'
 import { setObscuraExecutor } from './runtime/obscura-runtime.ts'
@@ -3737,7 +3738,10 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
     },
     timeoutMs: TOOL_TIMEOUT_MS,
     execute: async (args: Record<string, unknown>, exec: ToolExec) =>
-      withEgoLock(async () => {
+      // record-replay-cdp task_3_4: the ONE step-capture hook for every bcdp_*
+      // tool call. It is a no-op unless a recording is active AND opts.name is
+      // an ACTION_TOOL, and all buffering lives in src/record/.
+      runRecordedStep(opts.name, args, () => withEgoLock(async () => {
         // Issue #28: tell the harness how to settle a dialog THIS call triggers.
         // Attached to the per-call exec (not threaded through buildScript), so
         // the generated script and the build-time helper docs stay untouched.
@@ -3834,7 +3838,7 @@ function defineEgoTool(ctx: EgoContext, cfg: EgoRuntimeConfig, opts: EgoToolOpti
         noteToolFocus(result.value, callingSessionId(exec))
         // Value is JSON.parse output of our own payload — fits the tool JSON contract.
         return withHandoffFields(handoffNote, toolPayload(result))
-      }),
+      })),
     presentCall: () => ({
       card: 'generic',
       title: opts.name,
@@ -4347,7 +4351,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     registerAuthFlush(ctx, cfg, reg)
     registerLoginImport(ctx, cfg, reg)
     registerActionTools(ctx, cfg, reg)
-    registerHelpAndDoctor(ctx, cfg, reg, tierView)
+    registerHelpAndDoctor(ctx, cfg, reg, tierView, (name) => toolHandles.get(name))
   } catch (error) {
     ctx.logger?.warn?.(
       `dsh-browser-cdp: tool surface assembly degraded (HTTP surface unaffected): ` +
@@ -7474,7 +7478,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
 
 // ── bcdp_help: built-in tool / category index ───────────────────────────────
 /** Register bcdp_help / bcdp_doctor / bcdp_script. */
-function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: ToolHandle) => void, tiers: TierView): void {
+function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: ToolHandle) => void, tiers: TierView, lookupTool: (name: string) => ToolHandle | undefined): void {
   reg(
     defineTool({
       name: 'bcdp_captcha',
@@ -8075,6 +8079,46 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       execute: async (args: Record<string, unknown>) =>
         runProxyOp(String(args.op ?? ''), { group: cfg.proxyGroup ?? [], mode: cfg.proxyMode ?? 'auto', timeoutMs: cfg.proxyProbeTimeoutMs ?? 3000 }),
       presentCall: () => ({ card: 'generic', title: 'bcdp_proxy', kind: 'other', rawInput: null }),
+    } as unknown as DefineToolOpts),
+  )
+  // record-replay-cdp (task_3_3): the session recording / replay tool face.
+  // Logic lives in src/record/record-tool.ts; this is only the definition.
+  // Channel gate (cdpMode=local) is answered inside runRecordOp. Replay runs
+  // through the registered action-tool executes (same gates/retry as live).
+  reg(
+    defineTool({
+      name: 'bcdp_record',
+      description:
+        'Record and replay browser actions on the persistent CDP channel (cdpMode=local only; every other backend answers a structured backend-unsupported). op=start begins a recording (capture_network:true also records redacted request summaries — never headers, bodies or cookie values); op=stop writes a TraceV3 JSON file under the state dir and returns its path; op=status reports live counters; op=list/show inspect stored traces; op=replay re-runs a stored trace (id or path; stop_on_error default true) through the tool layer and reports each step.',
+      parameters: {
+        op: { type: 'string', required: true, description: 'start|stop|status|list|show|replay' },
+        id: { type: 'string', description: 'show/replay: trace id.' },
+        path: { type: 'string', description: 'replay: explicit trace.json path.' },
+        capture_network: { type: 'boolean', description: 'start: also capture network request summaries (redacted URLs only). Default false.' },
+        targetId: { type: 'string', description: 'start: tab whose network to capture (defaults to the last tab an action tool drove).' },
+        stop_on_error: { type: 'boolean', description: 'replay: stop at the first failed step (default true).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          // Field set depends on op; the shared failure props + ok are declared.
+          additionalProperties: true,
+          properties: { ...FAILURE_PROPS, ok: { type: 'boolean', required: true } },
+        },
+        render: renderText,
+      },
+      timeoutMs: 120_000,
+      execute: async (args: Record<string, unknown>, exec: ToolExec) =>
+        runRecordOp(String(args.op ?? ''), args, {
+          cdpMode: cfg.cdpMode,
+          recorder: getRecorder(),
+          execute: async (tool, toolArgs) => {
+            const handle = lookupTool(tool)
+            if (handle === undefined) return { ok: false, code: 'unknown-tool', error: `replay: no registered tool named ${tool}` }
+            return handle.execute(toolArgs, exec as never)
+          },
+        }),
+      presentCall: () => ({ card: 'generic', title: 'bcdp_record', kind: 'other', rawInput: null }),
     } as unknown as DefineToolOpts),
   )
   reg(

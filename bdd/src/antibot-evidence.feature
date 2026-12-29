@@ -5,7 +5,7 @@
 # @bdd-anchor: VerificationRecord
 # @bdd-anchor: detectVerificationPage
 # @bdd-anchor: saveAntibotEvidence
-# @bdd-hash: 75af0c25dcbc
+# @bdd-hash: c43882fe0845
 
 Feature: antibot-evidence
   作为本仓维护者

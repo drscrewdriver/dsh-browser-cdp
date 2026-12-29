@@ -5975,7 +5975,7 @@ const PICK_RESULT_SCHEMA_REF = "bcdp-pick-result/1";
 //#endregion
 //#region src/worker/pick-ui.ts
 const PICK_BINDING = "__dshPickAction";
-async function evaluate(call, sessionId, expression) {
+async function evaluate$1(call, sessionId, expression) {
 	try {
 		const result = await call("Runtime.evaluate", {
 			expression,
@@ -6097,7 +6097,7 @@ const box = document.getElementById('__dsh-pick-box');
 if (box) setTimeout(() => { box.remove(); }, 2500);
 })()`;
 }
-function removeExpression() {
+function removeExpression$1() {
 	return `(() => {
 for (const id of ['__dsh-pick-box', '__dsh-pick-bar', '__dsh-pick-style']) {
   const el = document.getElementById(id); if (el) el.remove();
@@ -6108,15 +6108,15 @@ for (const id of ['__dsh-pick-box', '__dsh-pick-bar', '__dsh-pick-style']) {
 async function showPickUi(call, sessionId, element, labels) {
 	const arm = await armBinding(call, sessionId);
 	if (!arm.ok) return arm;
-	return evaluate(call, sessionId, uiExpression(element, labels));
+	return evaluate$1(call, sessionId, uiExpression(element, labels));
 }
 /** Swap the bar to the quoted state; the page collapses it after 2.5s. */
 async function confirmPickUi(call, sessionId, labels) {
-	return evaluate(call, sessionId, confirmExpression(labels));
+	return evaluate$1(call, sessionId, confirmExpression(labels));
 }
 /** Remove every trace of the picker UI (panel unmount / tab switch / disable). */
 async function removePickUi(call, sessionId) {
-	return evaluate(call, sessionId, removeExpression());
+	return evaluate$1(call, sessionId, removeExpression$1());
 }
 async function armBinding(call, sessionId) {
 	try {
@@ -6458,6 +6458,528 @@ var PickChannel = class {
 		this.#detachAction?.();
 		this.#detachAction = null;
 		this.#affinity.clear();
+	}
+};
+
+//#endregion
+//#region src/worker/overlay-ui.ts
+const OVERLAY_BINDING = "__dshOverlayAction";
+const OVERLAY_ID_BALL = "__dsh-overlay-ball";
+const OVERLAY_ID_PANEL = "__dsh-overlay-panel";
+const OVERLAY_ID_STYLE = "__dsh-overlay-style";
+const OVERLAY_ACTIONS = [
+	"quote",
+	"record",
+	"send"
+];
+const FALLBACK = {
+	quote: "引用",
+	record: "录制",
+	stop: "停止录制",
+	send: "送入对话",
+	idle: "○ 空闲",
+	recording: "● 录制中",
+	steps: " 步"
+};
+function resolvedLabels(labels) {
+	return {
+		quote: labels?.quote || FALLBACK.quote,
+		record: labels?.record || FALLBACK.record,
+		stop: labels?.stop || FALLBACK.stop,
+		send: labels?.send || FALLBACK.send,
+		idle: labels?.idle || FALLBACK.idle,
+		recording: labels?.recording || FALLBACK.recording,
+		steps: labels?.steps || FALLBACK.steps
+	};
+}
+function resolvedState(state) {
+	const steps = typeof state?.steps === "number" && Number.isFinite(state.steps) && state.steps > 0 ? Math.floor(state.steps) : 0;
+	return {
+		recording: state?.recording === true,
+		steps,
+		hasTrace: state?.hasTrace === true
+	};
+}
+async function evaluate(call, sessionId, expression) {
+	try {
+		const result = await call("Runtime.evaluate", {
+			expression,
+			returnByValue: true,
+			awaitPromise: false
+		}, {
+			sessionId,
+			timeoutMs: 6e3
+		});
+		if (result && typeof result === "object" && result.exceptionDetails) {
+			const detail = result.exceptionDetails;
+			return {
+				ok: false,
+				code: "ui-eval-failed",
+				message: detail.exception?.description || detail.text || "Runtime.evaluate threw"
+			};
+		}
+		return {
+			ok: true,
+			code: "ok",
+			message: ""
+		};
+	} catch (error) {
+		const err = error;
+		return {
+			ok: false,
+			code: err?.code ?? "ui-eval-failed",
+			message: err?.message ?? String(error)
+		};
+	}
+}
+/**
+* The page-side program. One IIFE, no bundler. If a live overlay already
+* exists it is updated in place (labels/status/panel) instead of duplicated;
+* stale nodes from an older controller are cleared before rebuilding.
+*/
+function overlayExpression(labels, state) {
+	return `(() => {
+const data = ${JSON.stringify({
+		binding: OVERLAY_BINDING,
+		ids: {
+			ball: OVERLAY_ID_BALL,
+			panel: OVERLAY_ID_PANEL,
+			style: OVERLAY_ID_STYLE
+		},
+		ui: resolvedLabels(labels),
+		state: resolvedState(state)
+	})};
+const ID_BALL = data.ids.ball, ID_PANEL = data.ids.panel, ID_STYLE = data.ids.style;
+if (!document.getElementById(ID_STYLE)) {
+  const style = document.createElement('style');
+  style.id = ID_STYLE;
+  style.textContent = [
+    '#' + ID_BALL + ' { position: fixed; z-index: 2147483647; width: 44px; height: 44px; border-radius: 50%;',
+    '  border: 1px solid rgba(148,163,184,0.6); background: rgba(15,23,42,0.92); color: #e2e8f0;',
+    '  font: 16px/1 system-ui, sans-serif; cursor: grab; user-select: none; box-sizing: border-box;',
+    '  display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }',
+    '#' + ID_BALL + ':active { cursor: grabbing; }',
+    '#' + ID_PANEL + ' { position: fixed; z-index: 2147483647; min-width: 172px; padding: 8px; border-radius: 10px;',
+    '  background: rgba(15,23,42,0.96); color: #e2e8f0; font: 12px/1.5 system-ui, sans-serif;',
+    '  box-shadow: 0 10px 28px rgba(0,0,0,0.4); display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }',
+    '#' + ID_PANEL + ' .dsh-ov-status { opacity: 0.85; white-space: nowrap; }',
+    '#' + ID_PANEL + ' .dsh-ov-row { display: flex; flex-direction: column; gap: 4px; }',
+    '#' + ID_PANEL + ' button { cursor: pointer; border: 1px solid #475569; border-radius: 6px; background: #1e293b;',
+    '  color: #e2e8f0; padding: 5px 8px; font: inherit; text-align: left; }',
+    '#' + ID_PANEL + ' button:hover { background: #334155; }',
+    '#' + ID_PANEL + ' button[data-act="record"] { border-color: #f59e0b; }',
+  ].join('\\n');
+  (document.head || document.documentElement).appendChild(style);
+}
+const oldBall = document.getElementById(ID_BALL);
+if (oldBall && oldBall.__dshOverlayUpdate) {
+  oldBall.__dshOverlayUpdate(data.ui, data.state);
+  return;
+}
+if (oldBall) oldBall.remove();
+const oldPanel = document.getElementById(ID_PANEL); if (oldPanel) oldPanel.remove();
+let pos = { left: Math.max(16, innerWidth - 68), top: Math.max(16, innerHeight - 140) };
+try {
+  const saved = JSON.parse(localStorage.getItem('__dsh-overlay-pos') || 'null');
+  if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+    pos = { left: Math.min(Math.max(0, saved.left), Math.max(0, innerWidth - 44)), top: Math.min(Math.max(0, saved.top), Math.max(0, innerHeight - 44)) };
+  }
+} catch (e) {}
+const ball = document.createElement('div');
+ball.id = ID_BALL;
+ball.textContent = '◉';
+ball.title = data.ui.record;
+ball.style.left = pos.left + 'px';
+ball.style.top = pos.top + 'px';
+const panel = document.createElement('div');
+panel.id = ID_PANEL;
+panel.style.display = 'none';
+const status = document.createElement('div');
+status.className = 'dsh-ov-status';
+const row = document.createElement('div');
+row.className = 'dsh-ov-row';
+const btnQuote = document.createElement('button');
+btnQuote.dataset.act = 'quote';
+const btnRecord = document.createElement('button');
+btnRecord.dataset.act = 'record';
+const btnSend = document.createElement('button');
+btnSend.dataset.act = 'send';
+row.appendChild(btnQuote); row.appendChild(btnRecord); row.appendChild(btnSend);
+panel.appendChild(status); panel.appendChild(row);
+document.documentElement.appendChild(ball);
+document.documentElement.appendChild(panel);
+function report(action) {
+  try { window[data.binding] && window[data.binding](JSON.stringify({ action: action })); } catch (e) {}
+}
+function render(ui, state) {
+  btnQuote.textContent = ui.quote;
+  btnRecord.textContent = state.recording ? ui.stop : ui.record;
+  btnSend.textContent = ui.send;
+  btnSend.style.display = state.hasTrace ? '' : 'none';
+  status.textContent = state.recording ? (ui.recording + ' · ' + state.steps + ui.steps) : ui.idle;
+  ball.title = ui.record;
+}
+render(data.ui, data.state);
+function placePanel() {
+  const left = Math.min(Math.max(4, pos.left + 44), Math.max(4, innerWidth - 190));
+  const top = Math.min(Math.max(4, pos.top), Math.max(4, innerHeight - 140));
+  panel.style.left = left + 'px';
+  panel.style.top = top + 'px';
+}
+function setPos(left, top) {
+  pos.left = Math.min(Math.max(0, left), Math.max(0, innerWidth - 44));
+  pos.top = Math.min(Math.max(0, top), Math.max(0, innerHeight - 44));
+  ball.style.left = pos.left + 'px';
+  ball.style.top = pos.top + 'px';
+  placePanel();
+}
+let drag = null;
+ball.addEventListener('pointerdown', function (ev) {
+  ev.preventDefault();
+  drag = { x: ev.clientX, y: ev.clientY, left: pos.left, top: pos.top, moved: false };
+  try { ball.setPointerCapture && ball.setPointerCapture(ev.pointerId); } catch (e) {}
+});
+ball.addEventListener('pointermove', function (ev) {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+  if (drag.moved) setPos(drag.left + dx, drag.top + dy);
+});
+ball.addEventListener('pointerup', function (ev) {
+  if (!drag) return;
+  const moved = drag.moved;
+  drag = null;
+  if (moved) {
+    try { localStorage.setItem('__dsh-overlay-pos', JSON.stringify({ left: pos.left, top: pos.top })); } catch (e) {}
+    return;
+  }
+  const open = panel.style.display === 'none';
+  panel.style.display = open ? 'flex' : 'none';
+  if (open) placePanel();
+  try { ball.releasePointerCapture && ball.releasePointerCapture(ev.pointerId); } catch (e) {}
+});
+btnQuote.addEventListener('click', function () { report('quote'); });
+btnRecord.addEventListener('click', function () { report('record'); });
+btnSend.addEventListener('click', function () { report('send'); });
+ball.__dshOverlayUpdate = render;
+window.__dshOverlay = { ball: ball, panel: panel, render: render, report: report };
+})()`;
+}
+function removeExpression() {
+	return `(() => {
+const ids = ${JSON.stringify([
+		OVERLAY_ID_BALL,
+		OVERLAY_ID_PANEL,
+		OVERLAY_ID_STYLE
+	])};
+for (const id of ids) {
+  let el = document.getElementById(id);
+  while (el) { el.remove(); el = document.getElementById(id); }
+}
+try { delete window.__dshOverlay; } catch (e) { window.__dshOverlay = undefined; }
+})()`;
+}
+/** Arm the dedicated binding. Runtime.enable is required for bindingCalled. */
+async function armOverlayBinding(call, sessionId) {
+	try {
+		await call("Runtime.enable", {}, {
+			sessionId,
+			timeoutMs: 6e3
+		});
+		await call("Runtime.addBinding", { name: OVERLAY_BINDING }, {
+			sessionId,
+			timeoutMs: 6e3
+		});
+		return {
+			ok: true,
+			code: "ok",
+			message: ""
+		};
+	} catch (error) {
+		const err = error;
+		return {
+			ok: false,
+			code: err?.code ?? "binding-failed",
+			message: err?.message ?? String(error)
+		};
+	}
+}
+/**
+* Draw (or update in place) the overlay and arm the action binding. Safe to
+* call repeatedly: the existing ball is updated, never duplicated.
+*/
+async function showOverlay(call, sessionId, labels, state) {
+	const armed = await armOverlayBinding(call, sessionId);
+	if (!armed.ok) return armed;
+	return evaluate(call, sessionId, overlayExpression(labels, state));
+}
+/** Re-render labels/status without re-arming the binding. */
+async function updateOverlay(call, sessionId, labels, state) {
+	return evaluate(call, sessionId, overlayExpression(labels, state));
+}
+/** Remove every trace of the overlay (ball + panel + style). Idempotent. */
+async function removeOverlay(call, sessionId) {
+	return evaluate(call, sessionId, removeExpression());
+}
+/** Parse one binding payload. Anything malformed or unexpected is refused. */
+function parseOverlayAction(payload) {
+	let parsed;
+	try {
+		parsed = JSON.parse(payload);
+	} catch {
+		return {
+			ok: false,
+			code: "bad-payload"
+		};
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {
+		ok: false,
+		code: "bad-payload"
+	};
+	const keys = Object.keys(parsed);
+	if (keys.length !== 1 || keys[0] !== "action") return {
+		ok: false,
+		code: "bad-shape"
+	};
+	const action = parsed.action;
+	if (typeof action !== "string" || !OVERLAY_ACTIONS.includes(action)) return {
+		ok: false,
+		code: "bad-action"
+	};
+	return {
+		ok: true,
+		action
+	};
+}
+
+//#endregion
+//#region src/worker/overlay-channel.ts
+function normalizeUi(ui) {
+	const steps = typeof ui?.steps === "number" && Number.isFinite(ui.steps) && ui.steps > 0 ? Math.floor(ui.steps) : 0;
+	return {
+		recording: ui?.recording === true,
+		steps,
+		hasTrace: ui?.hasTrace === true
+	};
+}
+function normalizeLabels(labels) {
+	if (labels === null || typeof labels !== "object") return {};
+	const out = {};
+	for (const key of [
+		"quote",
+		"record",
+		"stop",
+		"send",
+		"idle",
+		"recording",
+		"steps"
+	]) {
+		const value = labels[key];
+		if (typeof value === "string") out[key] = value;
+	}
+	return out;
+}
+var OverlayChannel = class {
+	#cdp;
+	#sessions;
+	#onAction;
+	#onError;
+	#now;
+	#state = {
+		enabled: false,
+		targetId: "",
+		code: "idle",
+		message: "",
+		seq: 0,
+		action: null,
+		at: 0,
+		events: [],
+		ui: {
+			recording: false,
+			steps: 0,
+			hasTrace: false
+		}
+	};
+	#labels = {};
+	#sessionId = "";
+	#suspended = false;
+	#suspendedTarget = "";
+	#detachBinding = null;
+	constructor(options) {
+		this.#cdp = options.cdp;
+		this.#sessions = options.sessions;
+		this.#onAction = options.onAction;
+		this.#onError = options.onError;
+		this.#now = options.now ?? (() => Date.now());
+		this.#detachBinding = this.#cdp.on("Runtime.bindingCalled", (params, eventSessionId) => {
+			if (!this.#state.enabled || eventSessionId !== this.#sessionId) return;
+			const payload = params;
+			if (payload?.name !== OVERLAY_BINDING || typeof payload.payload !== "string") return;
+			const parsed = parseOverlayAction(payload.payload);
+			if (!parsed.ok) {
+				this.#onError?.(parsed.code, `unusable ${OVERLAY_BINDING} payload`);
+				return;
+			}
+			const seq = this.#state.seq + 1;
+			const at = this.#now();
+			this.#state = {
+				...this.#state,
+				seq,
+				action: parsed.action,
+				at,
+				events: [...this.#state.events, {
+					seq,
+					action: parsed.action,
+					at
+				}].slice(-50)
+			};
+			this.#onAction?.(parsed.action, seq);
+		});
+	}
+	state() {
+		return {
+			...this.#state,
+			ui: { ...this.#state.ui },
+			events: this.#state.events.map((e) => ({ ...e }))
+		};
+	}
+	isSuspended() {
+		return this.#suspended;
+	}
+	/** Inject (or update in place) on one target and arm the binding. */
+	async attach(targetId, labels, ui) {
+		if (typeof targetId !== "string" || targetId === "") return this.#fail("target-required", "a targetId is required to show the overlay");
+		if (this.#state.enabled && this.#state.targetId !== "" && this.#state.targetId !== targetId) await this.#removeFromCurrent();
+		const nextLabels = labels === void 0 ? this.#labels : normalizeLabels(labels);
+		const nextUi = ui === void 0 ? this.#state.ui : normalizeUi(ui);
+		this.#labels = nextLabels;
+		try {
+			const session = await this.#sessions.ensure(targetId);
+			const call = (method, params, options) => this.#sessions.call(targetId, method, params, options?.timeoutMs ?? 6e3);
+			const shown = await showOverlay(call, session.sessionId, nextLabels, nextUi);
+			if (!shown.ok) {
+				this.#onError?.(shown.code, shown.message);
+				return this.#fail(shown.code, shown.message);
+			}
+			this.#sessionId = session.sessionId;
+			this.#suspended = false;
+			this.#suspendedTarget = "";
+			this.#state = {
+				...this.#state,
+				enabled: true,
+				targetId,
+				code: "ready",
+				message: "",
+				ui: nextUi
+			};
+			return this.state();
+		} catch (error) {
+			const err = error;
+			return this.#fail(err?.code ?? "overlay-failed", err?.message ?? String(error));
+		}
+	}
+	/** Refresh labels/status without re-arming the binding. */
+	async update(labels, ui) {
+		if (!this.#state.enabled || this.#state.targetId === "") return this.state();
+		const nextLabels = labels === void 0 ? this.#labels : normalizeLabels(labels);
+		const nextUi = ui === void 0 ? this.#state.ui : normalizeUi(ui);
+		try {
+			const session = this.#sessions.get(this.#state.targetId);
+			if (session === null) return this.#fail("target-gone", "the overlay target is no longer available");
+			const call = (method, params, options) => this.#sessions.call(this.#state.targetId, method, params, options?.timeoutMs ?? 6e3);
+			const res = await updateOverlay(call, session.sessionId, nextLabels, nextUi);
+			if (!res.ok) {
+				this.#onError?.(res.code, res.message);
+				return this.#fail(res.code, res.message);
+			}
+			this.#labels = nextLabels;
+			this.#state = {
+				...this.#state,
+				ui: nextUi,
+				code: "ready",
+				message: ""
+			};
+			return this.state();
+		} catch (error) {
+			const err = error;
+			return this.#fail(err?.code ?? "overlay-failed", err?.message ?? String(error));
+		}
+	}
+	/** Strip the overlay; safe to call when already off. */
+	async detach() {
+		await this.#removeFromCurrent();
+		this.#suspended = false;
+		this.#suspendedTarget = "";
+		this.#state = {
+			...this.#state,
+			enabled: false,
+			targetId: "",
+			code: "idle",
+			message: ""
+		};
+		return this.state();
+	}
+	/** A tab switch: move the overlay to the new target (and clean the old). */
+	async retarget(targetId) {
+		if (this.#suspended) {
+			this.#suspendedTarget = targetId;
+			return this.state();
+		}
+		if (!this.#state.enabled) return this.state();
+		if (targetId === "" || targetId === this.#state.targetId) return this.state();
+		return this.attach(targetId);
+	}
+	/**
+	* Hide while Overlay inspect mode is active: a visible ball would win the
+	* hit test and the picker would select our own DOM (spike task_0_3).
+	*/
+	async suspend() {
+		if (!this.#state.enabled) return;
+		this.#suspendedTarget = this.#state.targetId;
+		this.#suspended = true;
+		await this.#removeFromCurrent();
+		this.#state = {
+			...this.#state,
+			enabled: false,
+			code: "suspended",
+			message: ""
+		};
+	}
+	/** Restore the overlay after inspect mode exits (or picking is cancelled). */
+	async resume() {
+		if (!this.#suspended) return this.state();
+		const targetId = this.#suspendedTarget;
+		this.#suspended = false;
+		this.#suspendedTarget = "";
+		if (targetId === "") return this.state();
+		return this.attach(targetId);
+	}
+	async #removeFromCurrent() {
+		const targetId = this.#state.targetId;
+		if (targetId === "") return;
+		try {
+			const session = this.#sessions.get(targetId);
+			if (session === null) return;
+			const call = (method, params, options) => this.#sessions.call(targetId, method, params, options?.timeoutMs ?? 6e3);
+			const res = await removeOverlay(call, session.sessionId);
+			if (!res.ok) this.#onError?.(res.code, res.message);
+		} catch (error) {
+			const err = error;
+			this.#onError?.(err?.code ?? "overlay-remove-failed", err?.message ?? String(error));
+		}
+	}
+	#fail(code, message) {
+		this.#state = {
+			...this.#state,
+			enabled: false,
+			code,
+			message
+		};
+		return this.state();
+	}
+	dispose() {
+		this.#detachBinding?.();
+		this.#detachBinding = null;
 	}
 };
 
@@ -7279,6 +7801,44 @@ function ensurePickChannel() {
 	}
 	return pickChannel;
 }
+/**
+* task_5_3 — the resident overlay channel, built on the same connection as
+* the picker. Its action transport is `/api/overlay` (polled by the panel
+* through the host proxy `/api/bcdp/overlay`), mirroring `/api/pick`.
+*/
+let overlayChannel = null;
+let overlayChannelWsUrl = "";
+const IDLE_OVERLAY_STATE = {
+	enabled: false,
+	targetId: "",
+	code: "idle",
+	message: "",
+	seq: 0,
+	action: null,
+	at: 0,
+	events: [],
+	ui: {
+		recording: false,
+		steps: 0,
+		hasTrace: false
+	}
+};
+function ensureOverlayChannel() {
+	if (active === null) return null;
+	if (overlayChannel !== null && overlayChannelWsUrl !== active.wsUrl) {
+		overlayChannel.dispose();
+		overlayChannel = null;
+	}
+	if (overlayChannel === null) {
+		overlayChannel = new OverlayChannel({
+			cdp: active.cdp,
+			sessions: active.sessions,
+			onError: (code, message) => process.stderr.write(`[cdp-cast-worker] overlay ${code}: ${message}\n`)
+		});
+		overlayChannelWsUrl = active.wsUrl;
+	}
+	return overlayChannel;
+}
 let currentStatus = {
 	backend: "cdp",
 	state: "idle",
@@ -7787,6 +8347,11 @@ async function connectLoop() {
 			});
 		} finally {
 			active = null;
+			if (overlayChannel) {
+				overlayChannel.dispose();
+				overlayChannel = null;
+				overlayChannelWsUrl = "";
+			}
 			await sleep(2e3);
 		}
 	}
@@ -7945,15 +8510,20 @@ async function main() {
 				const status = await manager.switchWatch(body);
 				const sid = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
 				if (sid !== "" && typeof body.targetId === "string" && body.targetId !== "") focusTargetBySession.set(sid, body.targetId);
+				if (status.ok !== false && overlayChannel && typeof body.targetId === "string") await overlayChannel.retarget(body.targetId);
 				return sendJson(res, 200, {
 					ok: true,
 					...status
 				});
 			}
-			if (req.method === "POST" && url.pathname === "/api/watch/stop") return sendJson(res, 200, {
-				ok: true,
-				...await manager.stopWatch(await readJson(req))
-			});
+			if (req.method === "POST" && url.pathname === "/api/watch/stop") {
+				const stopped = await manager.stopWatch(await readJson(req));
+				if (overlayChannel) await overlayChannel.detach();
+				return sendJson(res, 200, {
+					ok: true,
+					...stopped
+				});
+			}
 			if (req.method === "POST" && url.pathname === "/api/input") {
 				const body = await readJson(req);
 				if (!active) return sendJson(res, 409, {
@@ -8006,9 +8576,13 @@ async function main() {
 					quoted: typeof rawLabels.quoted === "string" ? rawLabels.quoted : void 0
 				} : void 0;
 				try {
+					const enabling = body.enabled === true;
+					if (enabling && overlayChannel) await overlayChannel.suspend();
+					const state = await channel.setEnabled(enabling, targetId, uiLabels);
+					if (overlayChannel && overlayChannel.isSuspended() && (enabling ? !state.enabled : true)) await overlayChannel.resume();
 					return sendJson(res, 200, {
 						ok: true,
-						state: await channel.setEnabled(body.enabled === true, targetId, uiLabels)
+						state
 					});
 				} catch (error) {
 					return sendJson(res, 503, {
@@ -8068,10 +8642,65 @@ async function main() {
 						enabledDomains: []
 					}
 				});
+				const pickState = channel.state();
+				if (!pickState.enabled && overlayChannel?.isSuspended()) await overlayChannel.resume();
 				return sendJson(res, 200, {
 					ok: true,
-					state: channel.state()
+					state: pickState
 				});
+			}
+			if (req.method === "GET" && url.pathname === "/api/overlay") return sendJson(res, 200, {
+				ok: true,
+				state: overlayChannel ? overlayChannel.state() : IDLE_OVERLAY_STATE
+			});
+			if (req.method === "POST" && url.pathname === "/api/overlay") {
+				const body = await readJson(req);
+				if (!active) return sendJson(res, 409, {
+					ok: false,
+					code: "browser-disconnected",
+					error: "no live browser"
+				});
+				const channel = ensureOverlayChannel();
+				if (channel === null) return sendJson(res, 409, {
+					ok: false,
+					code: "browser-disconnected",
+					error: "no live browser"
+				});
+				const rawLabels = body.labels;
+				const labels = rawLabels !== null && typeof rawLabels === "object" ? rawLabels : void 0;
+				const ui = {
+					recording: body.recording === true,
+					steps: typeof body.steps === "number" ? body.steps : 0,
+					hasTrace: body.hasTrace === true
+				};
+				try {
+					if (body.enabled === false) return sendJson(res, 200, {
+						ok: true,
+						state: await channel.detach()
+					});
+					if (body.enabled === true) {
+						const targetId = typeof body.targetId === "string" && body.targetId !== "" ? body.targetId : await activeTargetId() || "";
+						const state = await channel.attach(targetId, labels, ui);
+						return sendJson(res, 200, {
+							ok: state.enabled,
+							state,
+							...state.enabled ? {} : {
+								code: state.code,
+								error: state.message
+							}
+						});
+					}
+					return sendJson(res, 200, {
+						ok: true,
+						state: await channel.update(labels, ui)
+					});
+				} catch (error) {
+					return sendJson(res, 503, {
+						ok: false,
+						code: "overlay-failed",
+						error: error.message || String(error)
+					});
+				}
 			}
 			if (req.method === "POST" && url.pathname === "/api/marks") {
 				const body = await readJson(req);
@@ -8134,6 +8763,7 @@ async function main() {
 				});
 				if (sessionId !== "") focusTargetBySession.set(sessionId, targetId);
 				else focusTargetGlobal = targetId;
+				if (overlayChannel) await overlayChannel.retarget(targetId);
 				return sendJson(res, 200, {
 					ok: true,
 					targetId
@@ -8146,6 +8776,7 @@ async function main() {
 					ok: false,
 					error: "targetId required"
 				});
+				if (overlayChannel && overlayChannel.state().targetId === targetId) await overlayChannel.detach();
 				await active.cdp.call("Target.closeTarget", { targetId });
 				if (focusTargetGlobal === targetId) focusTargetGlobal = null;
 				for (const [sid, tid] of focusTargetBySession) if (tid === targetId) focusTargetBySession.delete(sid);

@@ -5529,6 +5529,12 @@ bridge.onChange(() => { /* volatile reads happen inside whenFor/gatePolicy */ })
         // Tabbit): the gateway calls this instead of 409ing, so @-quoting a tab
         // works on every link kind and lands in the SAME picks bucket.
         fallbackTabReport: makeFallbackTabReport(ctx, cfg),
+        // task_5_5 — the overlay's record button drives the same bcdp_record
+        // ops as the tool (same cdpMode=local gate, same recorder singleton).
+        recordOp: async (op, args) => runRecordOp(op, args ?? {}, {
+          cdpMode: cfg.cdpMode,
+          recorder: getRecorder(),
+        }),
       })
     } catch (err) {
       ctx.logger?.warn?.(

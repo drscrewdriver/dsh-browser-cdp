@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 149,
-    "mirrors": 149,
-    "anchors": 719
+    "files": 153,
+    "mirrors": 153,
+    "anchors": 737
   },
   "mirrors": [
     {
@@ -224,6 +224,14 @@
     {
       "src": "src/client/obscura-locale.ts",
       "mirror": "bdd/src/client/obscura-locale.feature"
+    },
+    {
+      "src": "src/client/overlay-control.ts",
+      "mirror": "bdd/src/client/overlay-control.feature"
+    },
+    {
+      "src": "src/client/overlay-locale.ts",
+      "mirror": "bdd/src/client/overlay-locale.feature"
     },
     {
       "src": "src/client/proxy-locale.ts",
@@ -580,6 +588,14 @@
     {
       "src": "src/worker/mp4-fragments.ts",
       "mirror": "bdd/src/worker/mp4-fragments.feature"
+    },
+    {
+      "src": "src/worker/overlay-channel.ts",
+      "mirror": "bdd/src/worker/overlay-channel.feature"
+    },
+    {
+      "src": "src/worker/overlay-ui.ts",
+      "mirror": "bdd/src/worker/overlay-ui.feature"
     },
     {
       "src": "src/worker/page-info.ts",

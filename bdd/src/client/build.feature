@@ -1,6 +1,6 @@
 # @bdd-source: src/client/build.ts
 # @bdd-anchor: CLIENT_BUILD
-# @bdd-hash: de122978ab21
+# @bdd-hash: 0bd0b5a0edd0
 
 Feature: client/build
   作为本仓维护者

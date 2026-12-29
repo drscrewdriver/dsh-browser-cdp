@@ -13,9 +13,9 @@
 [![dshfind](https://dshfind.com/api/badge/drscrewdriver/dsh-browser-cdp?lang=zh)](https://dshfind.com/zh/plugins/drscrewdriver/dsh-browser-cdp?ref=badge) 
 [![dsh.so risk](https://cdn.dsh.so/badge/dsh-browser-cdp.svg)](https://www.dsh.so/artifact/dsh-browser-cdp/?ref=badge)
 [![dsh.so install · dsh 0.2.1-rc.2](https://cdn.dsh.so/badge/install/dsh-browser-cdp@0.2.1-rc.2.svg)](https://www.dsh.so/artifact/dsh-browser-cdp/?ref=badge-install)
-> 看得见的 Agent 浏览器（CDP 接入），同时驱动 egolite / Tabbit / Chrome / Edge / Brave / Lightpanda。常驻只有 `bcdp_help`（504 字符，零副作用入口 + 运行态查询），其余 34 个 `bcdp_*` 工具按活动批次解锁——不碰浏览器的会话不缴 schema token 税（相对全量实测 −98.1%；相对 1.5.0 的 4,978 字符基线为 −89.9%）。实时观察窗支持直接点击/滚动/中文输入，点选元素以 `@"picks/*.json"` 引用投进输入框，人机验证提醒；非 CDP 通道（ego CLI / Tabbit CLI）以 3s 轮询同步画面。宿主 `>=0.1.0-rc.2 <0.4.0-0`（窗口 era，production）；下行 `0.1.0-rc.2 ~ 0.1.5-rc.3` 走命令式 installSection / 模块级注册 + describe/mutate 桥与 gen-1 齿轮（experimental，待逐线 farm 实测）。
+> 看得见的 Agent 浏览器（CDP 接入），同时驱动 egolite / Tabbit / Chrome / Edge / Brave / Lightpanda。常驻只有 `bcdp_help`（504 字符，零副作用入口 + 运行态查询），其余 38 个 `bcdp_*` 工具按活动批次解锁——不碰浏览器的会话不缴 schema token 税（相对全量实测 −98.4%；相对 1.5.0 的 4,978 字符基线为 −89.9%）。实时观察窗支持直接点击/滚动/中文输入，点选元素以 `@"picks/*.json"` 引用投进输入框，人机验证提醒；非 CDP 通道（ego CLI / Tabbit CLI）以 3s 轮询同步画面。宿主 `>=0.1.0-rc.2 <0.4.0-0`（窗口 era，production）；下行 `0.1.0-rc.2 ~ 0.1.5-rc.3` 走命令式 installSection / 模块级注册 + describe/mutate 桥与 gen-1 齿轮（experimental，待逐线 farm 实测）。
 >
-> Visible agent browser for DSH over CDP, also driving egolite / Tabbit / Chrome / Edge / Brave / Lightpanda. Only `bcdp_help` stays resident (504 chars, a zero-side-effect entry that also reports live state); the other 34 context-optimized `bcdp_*` tools unlock per activity batch, so non-browser sessions pay no schema tax (−98.1% vs the full surface; −89.9% vs the 1.5.0 4,978-char baseline). Realtime watch panel with direct click/scroll/IME, element picks quoted into the composer as `@"picks/*.json"`, human-verification notices; non-CDP channels (ego CLI / Tabbit CLI) sync frames by 3s polling. Host `>=0.1.0-rc.2 <0.4.0-0` (window era, production); the down-line `0.1.0-rc.2 ~ 0.1.5-rc.3` uses imperative installSection / module-level registration + describe/mutate bridge and a Gen-1 gear (experimental, pending per-line farm).
+> Visible agent browser for DSH over CDP, also driving egolite / Tabbit / Chrome / Edge / Brave / Lightpanda. Only `bcdp_help` stays resident (504 chars, a zero-side-effect entry that also reports live state); the other 38 context-optimized `bcdp_*` tools unlock per activity batch, so non-browser sessions pay no schema tax (−98.4% vs the full surface; −89.9% vs the 1.5.0 4,978-char baseline). Realtime watch panel with direct click/scroll/IME, element picks quoted into the composer as `@"picks/*.json"`, human-verification notices; non-CDP channels (ego CLI / Tabbit CLI) sync frames by 3s polling. Host `>=0.1.0-rc.2 <0.4.0-0` (window era, production); the down-line `0.1.0-rc.2 ~ 0.1.5-rc.3` uses imperative installSection / module-level registration + describe/mutate bridge and a Gen-1 gear (experimental, pending per-line farm).
 
 [简体中文](README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Italiano](README.it.md) | [Русский](README.ru.md) | [Español](README.es.md) | [Português](README.pt.md)
 
@@ -48,7 +48,7 @@
 
 **登录态导入（v0.8.5 新增）**：工具 `bcdp_login_import`，把你日常 Chrome/Edge/Brave 里的登录 cookie **按域名**复制进 agent 浏览器（真实二进制无头启动 + CDP 透传读取，兼容 Chrome 127+ 的 App-Bound Encryption，不做离线解密；源浏览器运行中可选择优雅关闭后导入，窗口下次启动自动恢复）。cookie 值不出现在任何日志与输出中；导入前自动备份源 cookie 库，异常清空自动还原。配合默认的磁盘持久化 Profile，导入的登录态跨重启永久保留。
 
-一款 **CDP 浏览器代理**：内置 **ego 兼容运行时**（供 AI Agent 用的 Chromium，来源与许可逐文件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）接入 DeepSeek Harness，以 **35 个结构化 `bcdp_*` 工具**驱动浏览器，并配一套**实时观察前端口**——agent 后台操作网页时，你能像看直播一样看到它正在浏览的每个页面，还能直接操作它。
+一款 **CDP 浏览器代理**：内置 **ego 兼容运行时**（供 AI Agent 用的 Chromium，来源与许可逐文件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）接入 DeepSeek Harness，以 **39 个结构化 `bcdp_*` 工具**驱动浏览器，并配一套**实时观察前端口**——agent 后台操作网页时，你能像看直播一样看到它正在浏览的每个页面，还能直接操作它。
 
 **一点私藏的独特之处（self-observation）**：agent 用的就是这一个 Chromium——连它操作 **DSH 自身**（管理会话、任务看板、调设置）时，观察窗也实时显示、你能随时接手。不只是"看得见 agent 在网页上干活"，连 agent 操作 DSH 界面本身都是全程可见、可掌控的。
 
@@ -62,7 +62,7 @@
 
 | 能力 | 本插件（本仓库） | 同类插件 |
 |---|---|---|
-| 结构化工具数 | **35 个**，职责单一、可确定性调用 | **3 个**（`run`/`help`/`status`） |
+| 结构化工具数 | **39 个**，职责单一、可确定性调用 | **3 个**（`run`/`help`/`status`） |
 | 实时观察窗（CDP JPEG / FFmpeg H.264 双后端 + 标签条 + 历史抽屉） | ✅ 有 | ❌ 无 |
 | 监控窗鼠标**直接操作**真实浏览器（点击/拖拽/滚动回传 CDP） | ✅ 有 | ❌ 无 |
 | **观察窗点选元素 → 捕获并引用进对话输入框**（`[CDP-PICKS]` 结构化块，人工指认目标） | ✅ 有 | ❌ 无 |
@@ -77,7 +77,7 @@
 - **控得住**：别家只读；我们监控窗**直接驱动**同一个 agent 浏览器，需要时你亲手接管（缩放/拖拽/点击），不必打断 agent 重来。
 - **指得准**：你在观察窗里**点选**页面元素，插件捕获其 `backendNodeId`/`tag`/`id` 与语义描述，以 `[CDP-PICKS]` 结构化块并入对话输入框草稿（同页多元素自动合并编号）——agent 拿到的是精确目标，不用猜"你说的按钮是哪个"。
 
-> 以上对比基于公开可见的可核实事实：本仓库代码（`bin/cdp-cast-worker.mjs` 实时推流 + CDP 输入回传、`lib/index.js` 35 个注册工具、`lib/cast-server.js` host 桥接、`lib/client.js` 的 `deliverPickToConversation` 点选引用）与同类插件公开可见的源码/README。此文档不含对任何他人的贬低——我们只陈述自己多实现并验证了哪些能力。
+> 以上对比基于公开可见的可核实事实：本仓库代码（`bin/cdp-cast-worker.mjs` 实时推流 + CDP 输入回传、`lib/index.js` 39 个注册工具、`lib/cast-server.js` host 桥接、`lib/client.js` 的 `deliverPickToConversation` 点选引用）与同类插件公开可见的源码/README。此文档不含对任何他人的贬低——我们只陈述自己多实现并验证了哪些能力。
 
 **相对内置运行时本体（一个无头 CLI），我们多做了这些（都可对照本仓库代码核实）：**
 
@@ -272,7 +272,7 @@ dshx list                                                # 应显示：[on] dsh-
 
 选择通道（moli / obscura / 无头 / 有头 / ego / tabbit）的**唯一真源**是 [`docs/channel-ladder.md`](docs/channel-ladder.md)：五档 + 五条短路 + `google_browser` 跳无头的实测依据。完整说明（探测顺序 / 能力矩阵 / `obscuraArgs` / 排查）见 [`docs/obscura.md`](docs/obscura.md)。
 
-## 工具清单（35 个，前缀 `bcdp_`，完整索引见 `bcdp_help`）
+## 工具清单（39 个，前缀 `bcdp_`，完整索引见 `bcdp_help`）
 
 | 类别 | 工具 |
 |---|---|
@@ -283,8 +283,39 @@ dshx list                                                # 应显示：[on] dsh-
 | 执行/调试 | `bcdp_js`（页面求值） `bcdp_cdp`（原始 CDP） `bcdp_script`（多步脚本；`verbatim:true` = 原 `bcdp_cli` 的裸 heredoc） |
 | 输出 | `bcdp_screenshot` `bcdp_download` `bcdp_upload` |
 | 会话/安全 | `bcdp_auth_flush`（登录落盘） `bcdp_login_import`（跨浏览器登录态导入） `bcdp_captcha` `bcdp_dialog`（仅对「跨调用可答」的通道有意义，见下节） |
+| 录制/回放 | `bcdp_record`（start / stop / status / list / show / replay） |
 | 元工具 | `bcdp_help` `bcdp_doctor` `bcdp_http` |
 | 评审（JEV/Laya，外接判定服务可选） | `bcdp_jev_status` `bcdp_jev_frame` `bcdp_jev_ask` `bcdp_jev_run` `bcdp_jev_attempt` |
+
+## 会话录制与回放（`bcdp_record`，1.38.0）
+
+把 agent 的一次页面操作录成一份可读、可重放的 `trace.json`（TraceV3）。工具面是 `bcdp_record` 一个入口、六个 `op`：
+
+| op | 入参 | 做什么 |
+|---|---|---|
+| `start` | `capture_network?`（默认 `false`）`targetId?` | 开始录制；同一时刻只允许一条录制（重复 start 返回 `already-recording`）。开网络抓取时 `targetId` 缺省取录制器从最近动作工具学到活动 tab；都没有就返回 `target-required` |
+| `stop` | — | 结束录制、把步骤与请求按 `step_id` 关联，写出 `<stateDir>/traces/<id>.json`，返回路径与计数（`steps` / `requests` / `requests_dropped`） |
+| `status` | — | 实时计数：`state`（idle/recording/stopped）、`paused`、`steps_so_far`、`requests_so_far`、`duration_ms` 等 |
+| `list` | — | 已存 trace 的摘要列表（不含步骤与请求正文） |
+| `show` | `id` | 读一条已存 trace（经 `parseTrace` 只投影已知字段） |
+| `replay` | `id` 或 `path`，`stop_on_error?`（默认 `true`） | 按原顺序经**本插件的工具层**重放每一步（交接/能力闸/空间校验照常生效）；不做时间模拟；重放期间自动暂停录制，重放步骤不会被再次录进去 |
+
+- **录什么**：只有「动作工具」会进 `steps[]`——`bcdp_navigate` `bcdp_click` `bcdp_fill` `bcdp_key` `bcdp_hover` `bcdp_scroll` `bcdp_select` `bcdp_check` `bcdp_drag` `bcdp_upload` `bcdp_dialog` `bcdp_download` `bcdp_tab` `bcdp_wait` `bcdp_js` `bcdp_script` `bcdp_http`（清单见 `src/record/action-tools.ts`，与工具索引、分级表由测试互钉）。`snapshot` / `screenshot` / `console` / `status` 等只读调用、`space` / `captcha` / `jev_*` 等控制面、`bcdp_cdp` 原始传输以及 `bcdp_record` 自己都不录。
+- **隐私边界**：`requests[]` 只留 `step_id` / `method` / `url` / `status` / `frame` / `at`——**不含 headers、body、cookie**；URL 里的敏感查询参数（token、api_key、signature、secret、password、sid 等）在入库前就替换成 `REDACTED`；请求数上限 1000，超出计入 `requests_dropped`。`parseTrace` 会重新走一遍净化，手改过的 trace 文件也塞不回不该有的字段。
+- **重放的真实性**：逐 step 给出 `ok` / `error`；整体 `ok` 仅当没有失败且没有被 `stop_on_error` 跳过的步骤。默认第一步失败即停；`stop_on_error:false` 跑完并如实列出失败项。
+- **通道门控**：只在常活 CDP 通道（`cdpMode=local`）可用；其它模式每个 op 都返回结构化的 `backend-unsupported`，不会静默降级。
+
+## 页内浮层：页面上的「引用 / 录制 / 送入对话」（1.38.0）
+
+除 DSH 侧的观察窗外，常活 CDP 通道还会在被驱动的页面上注入一个小浮层（与 picker 同一条长活连接、同一套 `Runtime.addBinding` 范式，不轮询页面）：
+
+- **悬浮球**：右下角可拖动，位置记在页面的 `localStorage`（`__dsh-overlay-pos`），刷新后仍在该处；单击展开/收起面板。
+- **面板**：一行状态（空闲 / ● 录制中 · N 步）+ 三个动作：
+  - **引用**：触发既有的点选引用流程（M1.6）——进入点选模式后在页面上点元素，仍以 `@"picks/…"` 引用片进草稿，**不自动发送**；点选期间浮层暂时隐藏，退出点选后恢复。
+  - **录制 / 停止录制**：直接调 `bcdp_record` 的 `start` / `stop`，按钮文案与状态行随录制状态实时更新。
+  - **送入对话**：录制停止后出现；把最近一条 trace 的摘要/引用片段追加进输入框草稿，**不自动发送**。
+- **门控与清理**：只有 `cdpMode=local` 才注入（host 代理在到达 worker 之前就先拒绝其它模式）；切 tab 时浮层跟随活动 target 重新注入；detach、停止观察、禁用、关闭/断开连接、客户端卸载时移除全部痕迹（球、面板、样式与 page 侧控制器）。标签文案来自面板 locale（en/zh）。
+- **动作通道**：浮层只通过绑定 `__dshOverlayAction` 上报 `{"action":"quote"|"record"|"send"}`；payload 严格校验（单键、枚举内），畸形输入直接丢弃，不执行。
 
 ### 弹窗（alert / confirm / prompt）
 
@@ -331,6 +362,8 @@ wait / space / escape 三族已按 `op` 合并，旧工具名**移除**（不保
 | **合计** | 35 | **25,933** | — |
 
 > 表内 schema 与合计均为 1.10.0 **挂载级实测**（`tests/tier-mount.test.ts` 的度量用例打印），八批求和 = 25,933 与全量档逐字对齐。
+>
+> **1.38.0 更新**：新增的 `bcdp_record` 归入 **power** 批（默认随 `toolExtended` 放行），`bcdp_console` 此前已归入 observe 批，现在全量注册面为 **39 个工具**。上表的分类行数与字符数是 1.10.0 的历史快照；现行注入面与 schema 总量以 `tests/tool-tiers.test.ts` / `tests/ego-surface.test.ts` / `tests/tier-mount.test.ts` 的断言为准（39 个工具同挂载时序列化合计 31,363 字符，schema 预算上限 31,700）。
 
 ### 通道（kind）维度的第二道闸
 

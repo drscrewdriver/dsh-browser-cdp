@@ -91,7 +91,7 @@ export function createWorkerSupervisor(deps: WorkerSupervisorDeps): EnsureWorker
     }
 
     // 4) Spawn once (single-flight is enforced by ensure()).
-    let spawned: WorkerSpawnResult | null = null
+    let spawned: WorkerSpawnResult | null
     try {
       spawned = await deps.spawn()
     } catch {

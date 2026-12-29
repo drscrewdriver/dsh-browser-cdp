@@ -1,3 +1,28 @@
+## [Unreleased]
+
+**新增会话录制/回放 `bcdp_record` 与页内常驻浮层（计划 record-replay-cdp，目标版本 1.38.0）。** agent 的一次页面操作现在可以录成 `trace.json`（TraceV3），停录后按原顺序经本插件工具层重放；在常活 CDP 通道（`cdpMode=local`）上，被驱动的页面里还会出现一个可拖拽浮层（引用 / 录制 / 送入对话 + 状态行），与 DSH 观察窗互补。
+
+### 新增
+
+- **`bcdp_record` 工具（39 个工具，归入 power 批）**：一个入口六个 op——`start`（`capture_network?=false`、`targetId?`）、`stop`、`status`、`list`、`show {id}`、`replay {id|path, stop_on_error?=true}`。`stop` 把步骤与网络请求按 `step_id` 关联后写到 `<stateDir>/traces/<id>.json`；`replay` 经插件的工具层 `execute` 逐步重放（交接门、能力门、tab 复活、空间校验照常生效），不模拟时间，重放期间录制暂停，逐步报告 `ok`/`error`，整体 `ok` 仅当无失败且无被 `stop_on_error` 跳过的步骤。
+- **`src/record/record-trace.ts` — TraceV3 数据模型**：`steps[]`（`step_id`/`tool`/`args`/`at`/`ok`/`error`/`frame`）与 `requests[]`（`step_id`/`method`/`url`/`status`/`frame`/`at`）。隐私契约写在模型层：URL 敏感查询参数（token/api_key/signature/secret/password/sid 等）统一替换为 `REDACTED`，从不携带 headers/body/cookie；请求上限 1000，超出计入 `requests_dropped`；`parseTrace` 只投影已知字段，手改过的文件也塞不回多余数据。
+- **`src/record/record-recorder.ts` — 录制器状态机**：idle → recording → stopped，围绕动作工具调用缓冲步骤；支持 `pause`/`resume`、`discard`、`list`/`show`。
+- **`src/record/record-network.ts` — 网络抓取（opt-in）**：host 侧独立 CDP 连接对活动 target `Network.enable`，与工具层瞬态连接互不干扰（域状态按连接独立，Phase 0 真机探针实证）。
+- **`src/record/record-step.ts` / `action-tools.ts` / `record-replay.ts`**：步骤归一化、动作工具白名单（17 个会改变页面/浏览器状态的工具；只读、控制面、`bcdp_cdp` 与 `bcdp_record` 自身不录）与回放引擎。
+- **中央钩子**：`defineEgoTool` 的 `execute` 在录制中为动作工具记录 begin/end，其余逻辑都在 `src/record/`，index 只增加薄接线。`bcdp_record` 在非 `cdpMode=local` 通道每个 op 返回结构化 `backend-unsupported`。
+- **页内常驻浮层（`src/worker/overlay-ui.ts` / `overlay-channel.ts` + `src/client/overlay-control.ts`）**：可拖拽悬浮球（位置存页面 `localStorage`）+ 展开面板：状态行（空闲 / ● 录制中 · N 步）与三个动作——「引用」触发既有 pick-enable→M1.6 送达（`@"picks/…"` 引用片进草稿，不自动发送；点选期间浮层 suspend，退出后 resume）；「录制/停止录制」直接调 `bcdp_record` start/stop 并实时刷新状态；「送入对话」在停录后出现，把 trace 摘要/引用追加进草稿（不自动发送）。
+- **浮层门控与清理**：仅 `cdpMode=local` 注入（host 代理 `/api/bcdp/overlay` 在到达 worker 前先按 `overlayEligibleMode` 拒绝其它模式）；worker 常活通道在活动 target 上注入并 arm `__dshOverlayAction` binding，动作以单调 `seq` 经 `/api/overlay` → `/api/bcdp/overlay` 轮询送达客户端且每个 seq 只投递一次；切 tab 重新注入、detach/停观察/禁用/关闭/断开/卸载时移除球、面板、样式与 page 侧控制器全部痕迹。payload 严格校验（单键 `action` ∈ quote|record|send），畸形输入丢弃。
+- **gateway/host 接线**：新增 record-start/stop/status 与 overlay 代理端点；`src/index.ts` 注册 `bcdp_record` 并把 replay 接到工具层 `execute`。
+- **本地化**：浮层文案抽到 `src/client/overlay-locale.ts`（en/zh），不新增硬编码 UI 文案。
+- **BDD 影子镜像**：`gen-bdd-shadow --init` 重建 manifest，152 个镜像与源码 1:1（新增 overlay-ui / overlay-channel / overlay-control / overlay-locale 镜像）。
+
+### 测试与验证
+
+- 新增 12 个测试文件共 **139** 个用例：`record-trace` 14、`record-recorder` 13、`record-network` 11、`record-step` 6、`record-action-tools` 6、`record-replay` 7、`record-tool` 11；`overlay-ui` 26、`overlay-channel` 14、`overlay-control` 17、`overlay-integration` 4、`overlay-gate` 10（既有的 `record-normalize` 6 个用例继续通过）。覆盖注入幂等与 remove 清三 id、非法 payload 拒绝、attach 后浮层注入与动作到达 client 驱动真实 record 流程、stop 后摘要进草稿且无自动发送钩子、非 local 模式不注入、切 tab/detach 清理。
+- 工具计数与 schema 预算测试更新：39 个工具同挂载序列化合计 **31,363 ≤ 31,700**；工具批次表、tier-mount、ego-surface、tool-gate-host 等期望值同步。
+- 全闸（2026-12-30，分支 `feat/record-replay-cdp`）：`npm run typecheck` 通过；`npm run lint` 通过；`npx vitest run` **246 files passed / 7 skipped，2,907 tests passed / 15 skipped**；`npm run build` 通过且 `lib/`、`bin/` 与源一致；`bdd:check` 152 up to date。
+- 真机探针（Phase 0，见计划 `probes/`）：host 独立连接 `Network.enable` 与工具层连接互不干扰；浮层与 `Overlay.setInspectMode` 点选模式互斥处理（点选时隐藏、退出恢复）。
+
 ## 1.37.9 (2026-12-26)
 
 **修复：betterSidebar 服务替换后 watch 页签重绑，服务缺席时恢复右下角浮动气泡。**

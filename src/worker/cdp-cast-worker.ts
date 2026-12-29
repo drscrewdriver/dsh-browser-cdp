@@ -13,6 +13,8 @@ import { CaptureManager } from './capture-manager.ts'
 import { shouldIdleExit, parentGone } from './worker-lifecycle.ts'
 import { FfmpegCaptureBackend } from './capture-ffmpeg.ts'
 import { PickChannel } from './pick-channel.ts'
+import { OverlayChannel } from './overlay-channel.ts'
+import type { OverlayUiLabels, OverlayUiState } from './overlay-ui.ts'
 import { captureMarked } from '../cdp/marks.ts'
 import { BCDP_CDP_ENGINE, capabilitiesFromEnvValue } from '../cdp/capabilities.ts'
 import { clampViewportSize, widthWithDelta, computeWindowBounds, aspectHeight } from './window-size.ts'
@@ -156,6 +158,30 @@ function ensurePickChannel(): PickChannel | null {
     pickChannelWsUrl = active.wsUrl
   }
   return pickChannel
+}
+/**
+ * task_5_3 — the resident overlay channel, built on the same connection as
+ * the picker. Its action transport is `/api/overlay` (polled by the panel
+ * through the host proxy `/api/bcdp/overlay`), mirroring `/api/pick`.
+ */
+let overlayChannel: OverlayChannel | null = null
+let overlayChannelWsUrl = ''
+const IDLE_OVERLAY_STATE = { enabled: false, targetId: '', code: 'idle', message: '', seq: 0, action: null, at: 0, events: [], ui: { recording: false, steps: 0, hasTrace: false } }
+function ensureOverlayChannel(): OverlayChannel | null {
+  if (active === null) return null
+  if (overlayChannel !== null && overlayChannelWsUrl !== active.wsUrl) {
+    overlayChannel.dispose()
+    overlayChannel = null
+  }
+  if (overlayChannel === null) {
+    overlayChannel = new OverlayChannel({
+      cdp: active.cdp,
+      sessions: active.sessions,
+      onError: (code, message) => process.stderr.write(`[cdp-cast-worker] overlay ${code}: ${message}\n`),
+    })
+    overlayChannelWsUrl = active.wsUrl
+  }
+  return overlayChannel
 }
 let currentStatus: Record<string, unknown> = { backend: 'cdp', state: 'idle', targetId: null, generation: 0, watchers: 0 }
 /**
@@ -537,6 +563,7 @@ async function connectLoop(): Promise<void> {
       publishStatus({ state: 'failed', code: 'browser-disconnected', message: (error as Error).message, browserConnected: false })
     } finally {
       active = null
+      if (overlayChannel) { overlayChannel.dispose(); overlayChannel = null; overlayChannelWsUrl = '' }
       await sleep(2000)
     }
   }
@@ -669,9 +696,20 @@ async function main(): Promise<void> {
         const status = await manager.switchWatch(body)
         const sid = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
         if (sid !== '' && typeof body.targetId === 'string' && body.targetId !== '') focusTargetBySession.set(sid, body.targetId)
+        // task_5_6 — a tab switch moves the overlay with the active target in
+        // the same request; the old target is stripped before the new one is
+        // injected (OverlayChannel.attach removes first).
+        if ((status as { ok?: boolean }).ok !== false && overlayChannel && typeof body.targetId === 'string') {
+          await overlayChannel.retarget(body.targetId)
+        }
         return sendJson(res, 200, { ok: true, ...status })
       }
-      if (req.method === 'POST' && url.pathname === '/api/watch/stop') return sendJson(res, 200, { ok: true, ...await manager.stopWatch(await readJson(req) as { clientId: string }) })
+      if (req.method === 'POST' && url.pathname === '/api/watch/stop') {
+        const stopped = await manager.stopWatch(await readJson(req) as { clientId: string })
+        // Leaving the live view ends the overlay: nothing may stay injected.
+        if (overlayChannel) await overlayChannel.detach()
+        return sendJson(res, 200, { ok: true, ...stopped })
+      }
       if (req.method === 'POST' && url.pathname === '/api/input') {
         const body = await readJson(req)
         if (!active) return sendJson(res, 409, { ok: false, code: 'browser-disconnected', error: 'no live browser' })
@@ -712,7 +750,14 @@ async function main(): Promise<void> {
             }
           : undefined
         try {
-          return sendJson(res, 200, { ok: true, state: await channel.setEnabled(body.enabled === true, targetId, uiLabels) })
+          const enabling = body.enabled === true
+          // task_0_3 spike: inspect mode's hit test hits the overlay ball first,
+          // so hide the overlay while inspect mode is armed and restore it once
+          // inspect mode has exited (the picker disarms on pick / disable).
+          if (enabling && overlayChannel) await overlayChannel.suspend()
+          const state = await channel.setEnabled(enabling, targetId, uiLabels)
+          if (overlayChannel && overlayChannel.isSuspended() && (enabling ? !state.enabled : true)) await overlayChannel.resume()
+          return sendJson(res, 200, { ok: true, state })
         } catch (error) {
           return sendJson(res, 503, { ok: false, code: 'pick-failed', error: (error as Error).message || String(error) })
         }
@@ -748,7 +793,38 @@ async function main(): Promise<void> {
             state: { enabled: false, targetId: '', code: 'idle', message: '', errorClass: '', lastPick: null, lastAction: null, picks: 0, enabledDomains: [] },
           })
         }
-        return sendJson(res, 200, { ok: true, state: channel.state() })
+        const pickState = channel.state()
+        // Inspect mode has exited (picked / disabled): bring the overlay back.
+        if (!pickState.enabled && overlayChannel?.isSuspended()) await overlayChannel.resume()
+        return sendJson(res, 200, { ok: true, state: pickState })
+      }
+      // task_5_3 — resident overlay on the cast worker's long-lived connection.
+      // POST {enabled:true, targetId, labels, recording, steps, hasTrace} injects
+      // (or updates in place); {enabled:false} strips every trace; omitted
+      // enabled refreshes the status line without re-arming. GET is the panel's
+      // poll: the state carries the last action and its monotonic seq.
+      if (req.method === 'GET' && url.pathname === '/api/overlay') {
+        return sendJson(res, 200, { ok: true, state: overlayChannel ? overlayChannel.state() : IDLE_OVERLAY_STATE })
+      }
+      if (req.method === 'POST' && url.pathname === '/api/overlay') {
+        const body = await readJson(req) as Record<string, unknown>
+        if (!active) return sendJson(res, 409, { ok: false, code: 'browser-disconnected', error: 'no live browser' })
+        const channel = ensureOverlayChannel()
+        if (channel === null) return sendJson(res, 409, { ok: false, code: 'browser-disconnected', error: 'no live browser' })
+        const rawLabels = body.labels
+        const labels: OverlayUiLabels | undefined = rawLabels !== null && typeof rawLabels === 'object' ? rawLabels as OverlayUiLabels : undefined
+        const ui: OverlayUiState = { recording: body.recording === true, steps: typeof body.steps === 'number' ? body.steps : 0, hasTrace: body.hasTrace === true }
+        try {
+          if (body.enabled === false) return sendJson(res, 200, { ok: true, state: await channel.detach() })
+          if (body.enabled === true) {
+            const targetId = typeof body.targetId === 'string' && body.targetId !== '' ? body.targetId : (await activeTargetId()) || ''
+            const state = await channel.attach(targetId, labels, ui)
+            return sendJson(res, 200, { ok: state.enabled, state, ...(state.enabled ? {} : { code: state.code, error: state.message }) })
+          }
+          return sendJson(res, 200, { ok: true, state: await channel.update(labels, ui) })
+        } catch (error) {
+          return sendJson(res, 503, { ok: false, code: 'overlay-failed', error: (error as Error).message || String(error) })
+        }
       }
       // 阶段 3 / R4 (T3.2) — set-of-marks capture on the resident connection:
       // one call returns the shot AND the numbered element map, with no page
@@ -809,12 +885,15 @@ async function main(): Promise<void> {
         // clients, which preserves 1.13.x behavior when no session is given.
         if (sessionId !== '') focusTargetBySession.set(sessionId, targetId)
         else focusTargetGlobal = targetId
+        // task_5_6 — the overlay follows the tab the user is driving.
+        if (overlayChannel) await overlayChannel.retarget(targetId)
         return sendJson(res, 200, { ok: true, targetId })
       }
       if (req.method === 'POST' && url.pathname === '/api/close') {
         const body = await readJson(req)
         const targetId = typeof body?.targetId === 'string' ? body.targetId : ''
         if (!active || !targetId) return sendJson(res, 400, { ok: false, error: 'targetId required' })
+        if (overlayChannel && overlayChannel.state().targetId === targetId) await overlayChannel.detach()
         await active.cdp.call('Target.closeTarget', { targetId })
         // A closed tab must not keep owning the focus, or every later snapshot
         // would either highlight nothing or highlight the wrong row.

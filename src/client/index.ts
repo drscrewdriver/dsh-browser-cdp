@@ -34,6 +34,8 @@ import { createWatchLease, type WatchLeaseReply, type WatchWireKind } from './wa
 import { createStalePill, stalePillView, liveMainKey, type StalePill, type StalePillCopy } from './live-view'
 import { openFullscreenPreview } from './screenshot-preview'
 import { SCREENSHOT_COPY_EN, SCREENSHOT_COPY_ZH } from './screenshot-locale'
+import { OverlayControl } from './overlay-control'
+import { OVERLAY_COPY_EN, OVERLAY_COPY_ZH } from './overlay-locale'
 
 /**
  * Which CLIENT bundle is running, shown next to the panel title.
@@ -178,6 +180,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			pickQuoted: '✓ Quoted to composer',
 			pickBarQuote: 'Quote to chat Ctrl+J',
 			pickDeliverFailed: 'Delivery failed',
+			...OVERLAY_COPY_EN,
 			noUrl: 'No URL to open',
 			closeTab: 'Close tab',
 			closeFailed: 'Close failed: ',
@@ -319,6 +322,7 @@ const inject = ['slots', 'locale', 'connection', 'sessions', 'conversation']
 			pickQuoted: '✓ 已引用到输入框',
 			pickBarQuote: '引用到对话 Ctrl+J',
 			pickDeliverFailed: '投递失败',
+			...OVERLAY_COPY_ZH,
 			noUrl: '无可打开的地址',
 			closeTab: '关闭标签',
 			closeFailed: '关闭失败：',
@@ -5018,6 +5022,49 @@ clearTimeout((panel as any)._dshHideT)
 		// and unmount disable the mode and strip the injected UI (T5.21).
 		// `deliver(element, action)` is the M1.6 seam — the conversation write
 		// path — invoked exactly once per delivered pick.
+		// ── task_5_4/5_5/5_6 — overlay controller glue ────────────────────────
+		// The composer write for "send": a plain draft append (setDraft, never
+		// send), same no-auto-submit rule as the pick chip.
+		function insertOverlayDraft(ctx: any, text: any) {
+			try {
+				if (typeof text !== 'string' || text === '') return false
+				const sessionId = currentSessionId(ctx.sessions.list.getSnapshot())
+				if (!sessionId) return false
+				const actx = ctx.sessions.scope(sessionId)
+				if (!actx) return false
+				const conversation = ctx.get('conversation')
+				if (!conversation || !conversation.input) return false
+				const input = conversation.input.for(actx)
+				if (!input || typeof input.setDraft !== 'function') return false
+				const cur = readDraftText(input)
+				input.setDraft(cur ? cur + (cur.charAt(cur.length - 1) === '\n' ? '' : '\n') + text : text)
+				return true
+			} catch (e) { return false }
+		}
+		function createOverlayControl(ctx: any, onQuote: any) {
+			return new OverlayControl({
+				fetchOverlay: function (method: any, body?: any) {
+					if (method === 'POST') {
+						return fetchBcdp('/api/bcdp/overlay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
+							.then(function (r: any) { return r.json().catch(function (): any { return null }) }).catch(function (): any { return null })
+					}
+					return fetchBcdp('/api/bcdp/overlay').then(function (r: any) { return r.json().catch(function (): any { return null }) }).catch(function (): any { return null })
+				},
+				postRecord: function (op: any, args?: any) {
+					return fetch(bcdpRoute('/bcdp/api/record-' + op), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args || {}) })
+						.then(function (r: any) { return r.json().catch(function (): any { return null }) }).catch(function (): any { return null })
+				},
+				labels: function () {
+					return {
+						quote: wt('overlayQuote'), record: wt('overlayRecord'), stop: wt('overlayStop'), send: wt('overlaySend'),
+						idle: wt('overlayIdle'), recording: wt('overlayRecording'), steps: wt('overlaySteps'),
+					}
+				},
+				onQuote: onQuote,
+				insertDraft: function (text: any) { return insertOverlayDraft(ctx, text) },
+				onError: function (message: any) { try { console.warn('[bcdp overlay]', message) } catch (e) {} },
+			})
+		}
 		function createPickControl(onState: any, deliver: any) {
 			let enabled = false
 			let timer: any = null
@@ -5207,6 +5254,10 @@ clearTimeout((panel as any)._dshHideT)
 			this._actionLabel = null
 			this._actionTimer = null
 			this.pickControl = createPickControl(function (pick: any, message: any) { self._setPickState(pick, message) }, function (el: any, a: any) { return deliverPickToConversation(ctx, el, a) })
+			// task_5_4/5_5 — resident overlay controller: quote reuses the pick
+			// control (→ M1.6 delivery), record/send use the host record routes.
+			this.overlayControl = createOverlayControl(ctx, function (targetId: any) { self.pickControl.toggle(targetId) })
+			this.overlayTimer = null
 		}
 		LivePreviewController.prototype._initialState = function (): any {
 			return {
@@ -5339,6 +5390,9 @@ clearTimeout((panel as any)._dshHideT)
 				s.spaceMeta = metaLine
 			})
 			this._syncWatch(currentTargetId)
+			// task_5_6 — the overlay follows the active tab; only the CDP link is
+			// eligible (the host gate additionally requires cdpMode=local).
+			if (this.overlayControl) void this.overlayControl.sync(currentTargetId || null, !!(this.link && this.link.kind === 'cdp'))
 		}
 		LivePreviewController.prototype.start = function () {
 			document.addEventListener('visibilitychange', this.onDocumentVisibility)
@@ -5353,6 +5407,14 @@ clearTimeout((panel as any)._dshHideT)
 			}).catch(function () {})
 			this._recompute()
 			if (this.visible) { this.refresh(); this.openStream() }
+			// task_5_3/5_5 — one poll tick per second delivers overlay actions
+			// (worker state → client) and keeps the recording status live.
+			if (!this.overlayTimer) {
+				this.overlayTimer = window.setInterval(function () {
+					if (self.disposed) return
+					void self.overlayControl.tick(self.currentActiveId || null, !!(self.link && self.link.kind === 'cdp'))
+				}, 1000)
+			}
 		}
 		LivePreviewController.prototype.setTrackAll = function (all: any) {
 			this.trackAll = all === true
@@ -5374,6 +5436,8 @@ clearTimeout((panel as any)._dshHideT)
 			this.disposed = true
 			if (this.spacesCoalescer) this.spacesCoalescer.cancel()
 			try { this.pickControl.disable() } catch (e) {}
+			if (this.overlayTimer) { window.clearInterval(this.overlayTimer); this.overlayTimer = null }
+			try { void this.overlayControl.detach() } catch (e) {}
 			if (this.liveFlushRaf != null) try { window.cancelAnimationFrame(this.liveFlushRaf) } catch (e) {}
 			if (this.followTimer) window.clearTimeout(this.followTimer)
 			if (this.reconnectFallbackTimer) window.clearTimeout(this.reconnectFallbackTimer)

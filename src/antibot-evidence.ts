@@ -56,7 +56,7 @@ export interface VerificationRecord {
 const SUSPECT_URL: Array<[RegExp, string]> = [
   [/\/captcha(?:\/|\?|$)/i, 'url:/captcha'],
   [/\/sorry(?:\/|\?|$)/i, 'url:/sorry'],
-  [/[?&\/]antip=/i, 'url:/antip'],
+  [/[?&/]antip=/i, 'url:/antip'],
   [/wappass\.baidu\.com|verify\.baidu\.com/i, 'url:baidu-verify'],
   [/ds_svcp\.html|bioc-static\.cdn\.bcebos\.com|seccaptcha/i, 'url:baidu-secure'],
   [/risk\/verify/i, 'url:risk-verify'],

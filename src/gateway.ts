@@ -42,6 +42,13 @@ export interface PicksStoreDeps {
    * an in-page DOM scan instead. Absent = those routes keep answering 409.
    */
   fallbackTabReport?(input: { targetId: string; urlHint: string; titleHint: string }): Promise<TabAnchorReport>
+  /**
+   * task_5_5 — run one bcdp_record op on the host-side recorder for the
+   * overlay's record/stop buttons. The cdpMode=local gate lives inside
+   * runRecordOp, so a non-local channel answers a structured
+   * `backend-unsupported` here too.
+   */
+  recordOp?(op: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
 export interface SettingsBridge {
@@ -353,6 +360,18 @@ export function registerEgoBrowserGateway(
             }
             await writeFile(repTargetPath, JSON.stringify(report, null, 2), 'utf8')
             writeJson(res, 200, envelopeOk({ file: repFile, token: `@"picks/${repFile}"`, count: report.elements.length, truncated: report.truncated, degraded: report.degraded ?? null }))
+          } else if (method === 'record-start' || method === 'record-stop' || method === 'record-status') {
+            if (!picks || typeof picks.recordOp !== 'function') {
+              writeJson(res, 501, envelopeError('record-unavailable', 'record ops are not wired on this host'))
+              return
+            }
+            const op = method.slice('record-'.length)
+            const result = await picks.recordOp(op, {})
+            if (result.ok === false) {
+              writeJson(res, 409, envelopeError(String(result.code || 'record-failed'), String(result.error || 'record op failed')))
+              return
+            }
+            writeJson(res, 200, envelopeOk(result))
           } else {
             writeJson(res, 404, envelopeError('not-found', `unknown ego-browser API method "${method}"`))
           }

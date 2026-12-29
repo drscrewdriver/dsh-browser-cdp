@@ -36,7 +36,7 @@
 
 **Importación del estado de sesión (novedad en v0.8.5)**: la herramienta `bcdp_login_import` copia **por dominio** las cookies de sesión de tu Chrome/Edge/Brave cotidiano al navegador del agente (arranque headless del binario real + lectura transparente vía CDP, compatible con la App-Bound Encryption de Chrome 127+, sin descifrado offline; si el navegador de origen está en marcha se puede cerrar con elegancia antes de importar, la ventana se restaura en el siguiente arranque). Los valores de las cookies no aparecen en ningún registro ni salida; antes de importar, la base de cookies de origen se respalda automáticamente y se restaura ante un vaciado anómalo. Combinado con el Profile persistente en disco por defecto, el estado de sesión importado sobrevive a los reinicios de forma permanente.
 
-Un **proxy de navegador CDP**: incorpora una runtime compatible con ego (un Chromium para agentes de IA; procedencia y licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) en el DeepSeek Harness, maneja el navegador con **38 herramientas estructuradas `bcdp_*`** y lo acompaña de un **frontend de observación en tiempo real** — mientras el agente opera páginas en segundo plano, ves cada página que visita como una retransmisión en directo y puedes incluso intervenir directamente.
+Un **proxy de navegador CDP**: incorpora una runtime compatible con ego (un Chromium para agentes de IA; procedencia y licencia en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) en el DeepSeek Harness, maneja el navegador con **39 herramientas estructuradas `bcdp_*`** y lo acompaña de un **frontend de observación en tiempo real** — mientras el agente opera páginas en segundo plano, ves cada página que visita como una retransmisión en directo y puedes incluso intervenir directamente.
 
 **Una particularidad propia (self-observation)**: el agente usa precisamente este Chromium — incluso cuando maneja **el propio DSH** (gestión de sesiones, tablero de tareas, ajustes), la ventana de observación lo muestra en directo y puedes tomar el control en cualquier momento. No se trata solo de «ver al agente trabajar en la web»: hasta la manipulación de la propia interfaz de DSH por parte del agente es íntegramente visible y controlable.
 
@@ -50,7 +50,7 @@ Otros plugins que conectan ego a DSH sacan de él solo **3 herramientas** — un
 
 | Capacidad | Este plugin (este repositorio) | Plugin similar |
 |---|---|---|
-| Número de herramientas estructuradas | **38**, responsabilidad única, invocación determinista | **3** (`run`/`help`/`status`) |
+| Número de herramientas estructuradas | **39**, responsabilidad única, invocación determinista | **3** (`run`/`help`/`status`) |
 | Ventana de observación en tiempo real (doble backend CDP JPEG / FFmpeg H.264 + barra de pestañas + cajón de historial) | ✅ Sí | ❌ No |
 | Manipulación **directa** con el ratón del navegador real desde la ventana de observación (clic/arrastrar/scroll devueltos al CDP) | ✅ Sí | ❌ No |
 | **Selección de un elemento en la ventana de observación → captura y referencia en el campo de entrada de la conversación** (bloque estructurado `[CDP-PICKS]`, señalización manual del objetivo) | ✅ Sí | ❌ No |
@@ -65,7 +65,7 @@ Otros plugins que conectan ego a DSH sacan de él solo **3 herramientas** — un
 - **Controlar**: en otros casos solo lectura; nuestra ventana de observación **maneja directamente** el mismo navegador del agente — si hace falta, tomas tú el control (zoom/arrastrar/clic), sin interrumpir al agente ni empezar de nuevo.
 - **Señalar con precisión**: **seleccionas** un elemento de la página en la ventana de observación; el plugin captura su `backendNodeId`/`tag`/`id` y descripción semántica, y lo incorpora como bloque estructurado `[CDP-PICKS]` al borrador del campo de entrada de la conversación (las selecciones múltiples en una misma página se fusionan y numeran automáticamente) — el agente recibe un objetivo exacto, sin tener que adivinar «a qué botón te refieres».
 
-> La comparación anterior se basa en hechos públicos verificables: el código de este repositorio (`bin/cdp-cast-worker.mjs` streaming en tiempo real + devolución de entradas CDP, `lib/index.js` con 38 herramientas registradas, `lib/cast-server.js` puente hacia el host, `deliverPickToConversation` en `lib/client.js` para las referencias de selección) y el código fuente/README públicamente visible del plugin similar. Este documento no menosprecia a nadie — solo afirmamos qué capacidades hemos implementado y verificado además.
+> La comparación anterior se basa en hechos públicos verificables: el código de este repositorio (`bin/cdp-cast-worker.mjs` streaming en tiempo real + devolución de entradas CDP, `lib/index.js` con 39 herramientas registradas, `lib/cast-server.js` puente hacia el host, `deliverPickToConversation` en `lib/client.js` para las referencias de selección) y el código fuente/README públicamente visible del plugin similar. Este documento no menosprecia a nadie — solo afirmamos qué capacidades hemos implementado y verificado además.
 
 **Frente a la propia runtime incorporada (un CLI headless), esto es lo que añadimos (todo verificable en el código de este repositorio):**
 
@@ -170,7 +170,7 @@ Relación con otros interruptores:
 
 `bcdp_doctor` informa del recuento de tipos de la secuencia actual, la ruta realmente resuelta del CLI y su forma, así como (si la antigua `dsh-ego-browser` está instalada en la misma máquina) un aviso de coexistencia.
 
-## Lista de herramientas (38, prefijo `bcdp_`, índice completo en `bcdp_help`)
+## Lista de herramientas (39, prefijo `bcdp_`, índice completo en `bcdp_help`)
 
 | Categoría | Herramientas |
 |---|---|
@@ -181,6 +181,7 @@ Relación con otros interruptores:
 | Ejecución/depuración | `bcdp_js` (evaluación en la página) `bcdp_cdp` (CDP crudo) `bcdp_script` (heredoc; verbatim = raw, no preamble) |
 | Salidas | `bcdp_screenshot` `bcdp_download` `bcdp_upload` |
 | Sesión/seguridad | `bcdp_auth_flush` (persistencia de sesión) `bcdp_login_import` (importación de sesión entre navegadores) `bcdp_captcha` `bcdp_dialog` |
+| Grabación/repetición | `bcdp_record` (start / stop / status / list / show / replay) |
 | Metaherramientas | `bcdp_help` `bcdp_doctor` `bcdp_http` |
 | Revisión (JEV/Laya, servicio externo de juicio opcional) | `bcdp_jev_status` `bcdp_jev_frame` `bcdp_jev_ask` `bcdp_jev_run` `bcdp_jev_attempt` |
 
@@ -194,6 +195,35 @@ La **🌐 bolita permanente** en la esquina inferior derecha → clic para abrir
 - **Cajón de historial** (🕘): repasar la traza de visitas en orden cronológico.
 - Durante las acciones, la línea de URL de abajo muestra los avisos en el sitio y se restaura a los 2 segundos.
 - Tras cerrar el panel, ocultar la pestaña de la sidebar o desmontar el componente, la producción de imágenes se detiene al terminar la cortesía de 1,5 segundos. Que la ventana de DSH pase a segundo plano por sí sola no detiene el streaming, para evitar reconstruir WGC/FFmpeg repetidamente al volver al primer plano; un cierre anómalo queda cubierto por el plazo de gracia del lease del worker de 120 segundos.
+
+## Grabación y repetición de sesiones (`bcdp_record`, 1.38.0)
+
+Graba una operación del agente sobre la página como un `trace.json` legible y reproducible (TraceV3). Una herramienta, seis `op`:
+
+- `start` (`capture_network?=false`, `targetId?`): inicia una grabación (solo una a la vez; `already-recording`). Con `capture_network` y sin `targetId` usa la pestaña activa que el grabador aprendió de la última acción; si no hay, `target-required`.
+- `stop`: termina, correlaciona pasos y peticiones por `step_id` y escribe `<stateDir>/traces/<id>.json`; devuelve ruta y contadores (`steps`/`requests`/`requests_dropped`).
+- `status`: contadores en vivo (`state`, `paused`, `steps_so_far`, `requests_so_far`, `duration_ms`).
+- `list`: resúmenes de las trazas guardadas (sin cuerpos de pasos ni peticiones).
+- `show` (`id`): lee una traza guardada vía `parseTrace` (solo campos conocidos).
+- `replay` (`id` o `path`, `stop_on_error?=true`): repite los pasos en orden a través de la capa de herramientas del plugin (siguen aplicando las puertas de handoff, capacidades y espacio). Sin simulación temporal; durante la repetición la grabación se pausa y los pasos repetidos no se vuelven a grabar.
+
+Solo se graban las herramientas de acción: `bcdp_navigate` `bcdp_click` `bcdp_fill` `bcdp_key` `bcdp_hover` `bcdp_scroll` `bcdp_select` `bcdp_check` `bcdp_drag` `bcdp_upload` `bcdp_dialog` `bcdp_download` `bcdp_tab` `bcdp_wait` `bcdp_js` `bcdp_script` `bcdp_http` (lista en `src/record/action-tools.ts`). Las de solo lectura (`snapshot`, `screenshot`, `console`, `status`…), el plano de control (`space`, `captcha`, `jev_*`), `bcdp_cdp` y el propio `bcdp_record` nunca se graban.
+
+Límite de privacidad: `requests[]` solo guarda `step_id`/`method`/`url`/`status`/`frame`/`at` — **sin headers, bodies ni cookies**; los parámetros sensibles de la URL (token, api_key, signature, secret, password, sid…) se sustituyen por `REDACTED` antes de persistir; máximo 1000 peticiones, el exceso va a `requests_dropped`. `parseTrace` vuelve a proyectar solo campos conocidos, así que un archivo editado a mano no puede colar nada extra. Cada paso informa `ok`/`error`; el `ok` global solo es verdadero si no hubo fallos ni pasos omitidos por `stop_on_error`.
+
+Puerta de canal: solo en el canal CDP permanente (`cdpMode=local`); cualquier otro modo recibe `backend-unsupported` estructurado en cada `op`.
+
+## Superposición en la página: «Citar / Grabar / Enviar al diálogo» (1.38.0)
+
+Además de la ventana de observación del lado DSH, el canal CDP permanente inyecta una pequeña superposición en la página controlada (misma conexión duradera y mismo patrón `Runtime.addBinding` que el selector, sin sondeo dentro de la página):
+
+- **Bola flotante**: abajo a la derecha, arrastrable; la posición se guarda en el `localStorage` de la página (`__dsh-overlay-pos`) y sobrevive a recargas; un clic abre/cierra el panel.
+- **Panel**: una línea de estado (inactivo / ● grabando · N pasos) y tres acciones:
+  - **Citar**: activa el flujo existente de selección de elementos (M1.6) — al pulsar un elemento sigue apareciendo la referencia `@"picks/…"` en el borrador, **sin envío automático**; durante la selección la superposición se oculta y luego vuelve.
+  - **Grabar / Detener**: llama directamente a `bcdp_record` `start`/`stop`; la etiqueta y la línea de estado siguen el estado de grabación en tiempo real.
+  - **Enviar al diálogo**: aparece tras detener; añade el resumen/referencia de la última traza al borrador, **sin envío automático**.
+- **Puerta y limpieza**: solo se inyecta con `cdpMode=local` (el proxy del host rechaza otros modos antes de llegar al worker); al cambiar de pestaña la superposición sigue al target activo; al detach, detener la observación, deshabilitar, cerrar/desconectar o desmontar el cliente se eliminan todos los rastros (bola, panel, estilo y controlador de página). Las etiquetas salen del locale del panel (en/zh).
+- **Canal de acciones**: la superposición solo informa por `__dshOverlayAction` con `{"action":"quote"|"record"|"send"}`; el payload se valida estrictamente (una clave, enumerado) y lo malformado se descarta.
 
 ### Backends de imagen
 

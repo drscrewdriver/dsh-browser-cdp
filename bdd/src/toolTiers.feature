@@ -5,7 +5,7 @@
 # @bdd-anchor: TIER_MEMBERS
 # @bdd-anchor: bareToolName
 # @bdd-anchor: ToolBatch
-# @bdd-hash: b297b130e0dc
+# @bdd-hash: e4cf07b95432
 
 Feature: toolTiers
   作为本仓维护者

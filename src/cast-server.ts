@@ -12,6 +12,7 @@
  * exits cleanly; we surface an empty spaces list so the panel says
  * "no live browser right now" instead of erroring.
  */
+import { overlayEligibleMode } from './worker/overlay-channel.ts'
 import { fileURLToPath } from 'node:url'
 import { appendFileSync } from 'node:fs'
 import { dshHomePath } from './dsh-home.ts'
@@ -175,6 +176,8 @@ export const EGO_FLUSH_ROUTE = '/api/bcdp/flush'
 export const EGO_RAISE_ROUTE = '/api/bcdp/raise'
 export const EGO_MARKS_ROUTE = '/api/bcdp/marks'
 export const EGO_PICK_ROUTE = '/api/bcdp/pick'
+/** task_5_3 — resident overlay channel: POST control / GET action poll. */
+export const EGO_OVERLAY_ROUTE = '/api/bcdp/overlay'
 export const EGO_LOGIN_IMPORT_ROUTE = '/api/bcdp/login-import'
 export const EGO_INPUT_ROUTE = '/api/bcdp/input'
 /** The panel's ownership switch: takeover / release / status over the shared handoff lease. */
@@ -1640,6 +1643,35 @@ export function initCastServer(
       const result = await proxyPost(port, '/api/pick/click', body)
       if (!result) return sendJson(res, 502, { ok: false, error: 'pick worker unavailable' })
       return sendJson(res, result.status, result.body)
+    },
+  })
+
+  // task_5_3 — overlay channel proxy. Same trust fence / forwarding shape as
+  // the pick route: POST forwards control + labels to the worker's resident
+  // connection; GET polls the worker state (last action + monotonic seq).
+  const _disposeOverlay = server.register({
+    kind: 'exact',
+    path: EGO_OVERLAY_ROUTE,
+    handler: async (reqRaw: unknown, resRaw: unknown) => {
+      const req = reqRaw as IncomingMessage
+      const res = resRaw as ServerResponse
+      // task_5_6 — the overlay is ONLY for the persistent local CDP channel.
+      // Authoritative gate on the host: other modes/backends never reach the
+      // worker, so nothing can be injected even if a client misbehaves.
+      if (!overlayEligibleMode(cfg.cdpMode)) {
+        if (req.method === 'GET') return sendJson(res, 200, { ok: true, eligible: false, state: null })
+        return sendJson(res, 409, { ok: false, code: 'backend-unsupported', eligible: false, error: 'overlay requires the persistent CDP channel (cdpMode=local)' })
+      }
+      const port = await ensureWorker()
+      if (port === null) return sendJson(res, 400, { ok: false, error: 'no live agent browser' })
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req).catch(() => ({}) as Record<string, unknown>)
+        const result = await proxyPost(port, '/api/overlay', body)
+        if (!result) return sendJson(res, 502, { ok: false, error: 'overlay worker unavailable' })
+        return sendJson(res, result.status, result.body)
+      }
+      const result = await proxyFrom(port, '/api/overlay')
+      return sendJson(res, 200, result ? { ...result, eligible: true } : { ok: false, eligible: true, state: 'idle', reason: 'worker not ready' })
     },
   })
 

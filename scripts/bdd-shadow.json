@@ -12,9 +12,9 @@
     ".cjs"
   ],
   "expect": {
-    "files": 153,
-    "mirrors": 153,
-    "anchors": 737
+    "files": 160,
+    "mirrors": 160,
+    "anchors": 774
   },
   "mirrors": [
     {
@@ -510,6 +510,30 @@
       "mirror": "bdd/src/support/dialog-runner.feature"
     },
     {
+      "src": "src/support/extensions.ts",
+      "mirror": "bdd/src/support/extensions.feature"
+    },
+    {
+      "src": "src/support/native-dialog-contract.ts",
+      "mirror": "bdd/src/support/native-dialog-contract.feature"
+    },
+    {
+      "src": "src/support/native-dialog-owner-types.ts",
+      "mirror": "bdd/src/support/native-dialog-owner-types.feature"
+    },
+    {
+      "src": "src/support/native-dialog-owner.ts",
+      "mirror": "bdd/src/support/native-dialog-owner.feature"
+    },
+    {
+      "src": "src/support/native-dialog-page.ts",
+      "mirror": "bdd/src/support/native-dialog-page.feature"
+    },
+    {
+      "src": "src/support/native-dialog-plan.ts",
+      "mirror": "bdd/src/support/native-dialog-plan.feature"
+    },
+    {
       "src": "src/support/support-audit.ts",
       "mirror": "bdd/src/support/support-audit.feature"
     },
@@ -544,6 +568,10 @@
     {
       "src": "src/types.ts",
       "mirror": "bdd/src/types.feature"
+    },
+    {
+      "src": "src/upload-file-chooser.ts",
+      "mirror": "bdd/src/upload-file-chooser.feature"
     },
     {
       "src": "src/util.ts",

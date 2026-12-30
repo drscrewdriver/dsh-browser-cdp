@@ -5,7 +5,7 @@
 # @bdd-anchor: SUPPORT_FAILED
 # @bdd-anchor: SupportRefusal
 # @bdd-anchor: SUPPORT_TOOLS
-# @bdd-hash: 1ef24458ba0d
+# @bdd-hash: 79bd20ea352b
 
 Feature: support/desktop-support
   作为本仓维护者

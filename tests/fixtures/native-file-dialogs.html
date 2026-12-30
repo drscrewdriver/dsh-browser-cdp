@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>bcdp native file dialog fixture</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; max-width: 900px; }
+    section { border: 1px solid #d0d7de; border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+    h2 { font-size: 15px; margin: 0 0 8px; }
+    label { display: inline-block; margin: 4px 8px 4px 0; }
+    button, input { font: inherit; }
+    pre { background: #f6f8fa; padding: 8px; max-height: 120px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>bcdp native file dialog fixture</h1>
+  <p>All state stays in temporary directories created by the live runner. No real user files are referenced.</p>
+
+  <section>
+    <h2>1. Direct file inputs (no native dialog)</h2>
+    <label>single <input id="single-file" type="file" aria-label="single file"></label>
+    <label>multi <input id="multi-file" type="file" multiple aria-label="multiple files"></label>
+    <label>folder input <input id="folder-input" type="file" webkitdirectory multiple aria-label="folder input"></label>
+    <div>single files: <span id="single-proof">none</span></div>
+    <div>multi files: <span id="multi-proof">none</span></div>
+    <div>folder files: <span id="folder-proof">none</span></div>
+  </section>
+
+  <section>
+    <h2>2. Trigger-only inputs (FileChooser interception or DOM interception)</h2>
+    <input id="hidden-file" type="file" hidden>
+    <button id="trigger-upload" type="button" onclick="document.getElementById('hidden-file').click()">Open hidden file input</button>
+    <button id="trigger-multi" type="button" onclick="document.getElementById('hidden-multi').click()">Open hidden multiple input</button>
+    <input id="hidden-multi" type="file" multiple hidden>
+    <button id="trigger-folder" type="button" onclick="document.getElementById('hidden-folder').click()">Open hidden folder input</button>
+    <input id="hidden-folder" type="file" webkitdirectory multiple hidden>
+    <label id="label-upload" for="label-file">Label for hidden file input</label>
+    <input id="label-file" type="file" hidden>
+    <button id="open-input-btn" type="button" onclick="document.getElementById('native-open-file').click()">Open native input picker</button>
+    <input id="native-open-file" type="file" hidden>
+    <div>hidden file: <span id="hidden-proof">none</span></div>
+    <div>hidden multi: <span id="hidden-multi-proof">none</span></div>
+    <div>hidden folder: <span id="hidden-folder-proof">none</span></div>
+    <div>label file: <span id="label-proof">none</span></div>
+    <div>native open input: <span id="native-open-proof">none</span></div>
+  </section>
+
+  <section>
+    <h2>3. File System Access API pickers</h2>
+    <button id="fs-open-btn" type="button" onclick="window.pickOpen()">showOpenFilePicker()</button>
+    <button id="fs-save-btn" type="button" onclick="window.pickSaveWrite()">showSaveFilePicker()</button>
+    <button id="fs-dir-btn" type="button" onclick="window.pickDirectory()">showDirectoryPicker()</button>
+    <div>open result: <span id="fs-open-proof">none</span></div>
+    <div>save result: <span id="fs-save-proof">none</span></div>
+    <div>dir result: <span id="fs-dir-proof">none</span></div>
+  </section>
+
+  <section>
+    <h2>4. Downloads (existing quick lane, never the save picker)</h2>
+    <a id="download-link" href="/fixtures/report.txt" download="report.txt">standard download</a>
+    <button id="blob-download-btn" type="button" onclick="window.makeBlobDownload()">blob download</button>
+    <div>download trigger: <span id="download-proof">idle</span></div>
+  </section>
+
+  <section>
+    <h2>5. Page state / proof</h2>
+    <pre id="proof">(none yet)</pre>
+  </section>
+
+  <script>
+    (function () {
+      var proofEl = document.getElementById('proof');
+      window.__fixture = {
+        savePayload: 'saved-by-fixture-v1',
+        saveSuggestedName: 'new-save.txt',
+        events: []
+      };
+      function safeNames(list) {
+        return Array.prototype.slice.call(list || []).map(function (f) {
+          return { name: f.name, size: f.size };
+        });
+      }
+      function record(kind, data) {
+        var row = { kind: kind, data: data, at: Date.now() };
+        window.__fixture.events.push(row);
+        try { proofEl.textContent = JSON.stringify(window.__fixture.events.slice(-12), null, 2); } catch (e) {}
+      }
+      function bindInput(id, proofId, kind) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', function () {
+          var files = safeNames(el.files);
+          var target = document.getElementById(proofId);
+          if (target) target.textContent = JSON.stringify(files);
+          record(kind, files);
+        });
+      }
+      bindInput('single-file', 'single-proof', 'single-file');
+      bindInput('multi-file', 'multi-proof', 'multi-file');
+      bindInput('folder-input', 'folder-proof', 'folder-input');
+      bindInput('hidden-file', 'hidden-proof', 'hidden-file');
+      bindInput('hidden-multi', 'hidden-multi-proof', 'hidden-multi');
+      bindInput('hidden-folder', 'hidden-folder-proof', 'hidden-folder');
+      bindInput('label-file', 'label-proof', 'label-file');
+      bindInput('native-open-file', 'native-open-proof', 'native-open-file');
+
+      window.pickOpen = async function () {
+        try {
+          var handles = await window.showOpenFilePicker({ multiple: false });
+          var handle = Array.isArray(handles) ? handles[0] : handles;
+          var file = await handle.getFile();
+          var result = { ok: true, kind: String(handle.kind || ''), name: String(handle.name || ''), size: file.size, fileName: file.name };
+          window.__fixture.openResult = result;
+          var el = document.getElementById('fs-open-proof');
+          if (el) el.textContent = JSON.stringify(result);
+          record('fs-open', result);
+          return result;
+        } catch (err) {
+          var failure = { ok: false, name: String(err && err.name || 'Error'), message: String(err && err.message || err) };
+          window.__fixture.openResult = failure;
+          var target = document.getElementById('fs-open-proof');
+          if (target) target.textContent = JSON.stringify(failure);
+          record('fs-open-error', failure);
+          return failure;
+        }
+      };
+
+      window.pickSaveWrite = async function (text) {
+        try {
+          var handle = await window.showSaveFilePicker({ suggestedName: window.__fixture.saveSuggestedName || 'new-save.txt' });
+          var writable = await handle.createWritable();
+          var payload = text === undefined ? String(window.__fixture.savePayload || '') : String(text);
+          await writable.write(payload);
+          await writable.close();
+          var result = { ok: true, kind: String(handle.kind || ''), name: String(handle.name || ''), bytes: payload.length, payloadHash: payload };
+          window.__fixture.saveResult = result;
+          var el = document.getElementById('fs-save-proof');
+          if (el) el.textContent = JSON.stringify({ ok: true, kind: result.kind, name: result.name, bytes: result.bytes });
+          record('fs-save', { ok: true, kind: result.kind, name: result.name, bytes: result.bytes });
+          return result;
+        } catch (err) {
+          var failure = { ok: false, name: String(err && err.name || 'Error'), message: String(err && err.message || err) };
+          window.__fixture.saveResult = failure;
+          var target = document.getElementById('fs-save-proof');
+          if (target) target.textContent = JSON.stringify(failure);
+          record('fs-save-error', failure);
+          return failure;
+        }
+      };
+
+      window.pickDirectory = async function () {
+        try {
+          var handle = await window.showDirectoryPicker({ mode: 'read' });
+          var result = { ok: true, kind: String(handle.kind || ''), name: String(handle.name || '') };
+          window.__fixture.dirResult = result;
+          var el = document.getElementById('fs-dir-proof');
+          if (el) el.textContent = JSON.stringify(result);
+          record('fs-dir', result);
+          return result;
+        } catch (err) {
+          var failure = { ok: false, name: String(err && err.name || 'Error'), message: String(err && err.message || err) };
+          window.__fixture.dirResult = failure;
+          var target = document.getElementById('fs-dir-proof');
+          if (target) target.textContent = JSON.stringify(failure);
+          record('fs-dir-error', failure);
+          return failure;
+        }
+      };
+
+      window.makeBlobDownload = function (name, text) {
+        var blob = new Blob([text === undefined ? 'blob-download-content-v1' : String(text)], { type: 'text/plain' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = name || 'blob.txt';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        var el = document.getElementById('download-proof');
+        if (el) el.textContent = JSON.stringify({ kind: 'blob', name: a.download });
+        record('blob-download', { name: a.download });
+        return { ok: true, name: a.download };
+      };
+
+      var dl = document.getElementById('download-link');
+      if (dl) dl.addEventListener('click', function () {
+        var el = document.getElementById('download-proof');
+        if (el) el.textContent = JSON.stringify({ kind: 'anchor', name: dl.getAttribute('download') });
+        record('anchor-download', { name: dl.getAttribute('download') });
+      });
+    })();
+  </script>
+</body>
+</html>

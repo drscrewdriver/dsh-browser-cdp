@@ -84,6 +84,12 @@ export function downloadError(code: DownloadFetchCode, message: string): Downloa
   return { ok: false, code, message, retry: retryForDownloadCode(code) }
 }
 
+/** Event-lane savePath preflight: never silently overwrite an existing target. */
+export function preflightEventDownloadSavePath(savePath: string, exists: (p: string) => boolean): DownloadFetchError | null {
+  if (savePath === '' || !exists(savePath)) return null
+  return downloadError('save-exists', 'download target already exists and will not be overwritten: ' + savePath + ' — choose another savePath')
+}
+
 // ── A lane: the download-event script (issue #35, half 2) ────────────────────
 
 export interface EventDownloadScriptInput {

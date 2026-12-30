@@ -51,8 +51,21 @@ import { registerEgoBrowserGateway } from './gateway.ts'
 import { registerBcdpCommand, type BcdpCommandDeps } from './tui-command.ts'
 import { EGO_HELP_INDEX } from './help.ts'
 import { HUMAN_CHECK_PROBE } from './captcha.ts'
-import { runDialogScenario, type DialogPage } from './support/dialog-runner.ts'
+import { runDialogScenario, runNativeDialog, type DialogPage } from './support/dialog-runner.ts'
 import { DesktopSupport } from './support/desktop-support.ts'
+import { createNativeDialogPagePort } from './support/native-dialog-page.ts'
+import { buildExtensionsScript, classifyExtensionsError, parseExtensionRequest, summarizeExtension } from './support/extensions.ts'
+import { NATIVE_DIALOG_DEFAULT_TIMEOUT_MS, nativeDialogRefusal, type NativeDialogRequest } from './support/native-dialog-contract.ts'
+import { descendantPidsAsync, readEgoRuntimeRecord, resolveNativeDialogOwnerPid } from './support/native-dialog-owner.ts'
+import { localBrowserRecord } from './cdp/launcher.ts'
+import { windowsListenerPid } from './cdp/port-owner.ts'
+import {
+  UPLOAD_CHOOSER_SOURCE,
+  UPLOAD_DEFAULT_TIMEOUT_MS,
+  UPLOAD_DIRECT_SOURCE,
+  normalizeUploadArgs,
+  preflightUploadArgs,
+} from './upload-file-chooser.ts'
 import { pageInfoScript } from './worker/page-info.ts'
 import { handoffAdvisoryNote, handoffEnforced, handoffGate, panelLease } from './cast/handoff.ts'
 import type { HandoffLease } from './cast/handoff-lease.ts'
@@ -72,6 +85,7 @@ import {
   buildEventDownloadScript,
   buildHrefProbeScript,
   downloadError,
+  preflightEventDownloadSavePath,
   fetchUrlBytes,
   parseFetchSource,
   parseHrefProbe,
@@ -2220,6 +2234,7 @@ interface EgoRuntimeConfig {
   readonly proxyMode: 'auto' | 'proxy' | 'direct'
   readonly proxyProbeTimeoutMs: number
   readonly isolateSpaces: boolean
+  readonly dialogSystemInput: boolean
   // ── 工具分级注入（src/toolTiers.ts）───────────────────────────────
   readonly toolInjection: ResolvedConfig['toolInjection']
   readonly toolBrowse: boolean
@@ -2336,14 +2351,23 @@ interface ExecLike {
  * @internal exported for tests
  */
 export function dialogPolicyFor(name: string, args: Record<string, unknown>): DialogPolicySpec {
-  if (name !== 'bcdp_click' && name !== 'bcdp_key') return { policy: 'ignore' }
-  const policy = str(args.dialog, '').trim().toLowerCase() === 'accept' ? 'accept' : 'dismiss'
-  const text = str(args.dialogText, '')
+  if (name !== 'bcdp_click' && name !== 'bcdp_key' && name !== 'bcdp_js' && name !== 'bcdp_navigate' && name !== 'bcdp_wait') return { policy: 'ignore' }
+  const raw = str(args.dialog, '').trim()
+  const lower = raw.toLowerCase()
+  const policy = lower === 'accept' || lower.startsWith('accept:') ? 'accept' : 'dismiss'
+  const inline = lower.startsWith('accept:') ? raw.slice(7) : ''
+  const text = inline !== '' ? inline : str(args.dialogText, '')
   return text === '' ? { policy } : { policy, text }
 }
 
 function dialogAcceptRequested(args: Record<string, unknown>): boolean {
-  return str(args.dialog, '').trim().toLowerCase() === 'accept'
+  const v = str(args.dialog, '').trim().toLowerCase()
+  return v === 'accept' || v.startsWith('accept:')
+}
+
+function dialogPromptText(args: Record<string, unknown>): string {
+  const raw = str(args.dialog, '').trim()
+  return raw.toLowerCase().startsWith('accept:') ? raw.slice(7) : str(args.dialogText, '')
 }
 
 /**
@@ -2356,7 +2380,7 @@ function dialogAcceptRequested(args: Record<string, unknown>): boolean {
  */
 function dialogAcceptWatcher(args: Record<string, unknown>): string {
   if (!dialogAcceptRequested(args)) return ''
-  const text = str(args.dialogText, '')
+  const text = dialogPromptText(args)
   const params = text === '' ? '{ accept: true }' : `{ accept: true, promptText: ${j(text)} }`
   return (
     `let __bcdpDialogWon = false\n` +
@@ -2383,9 +2407,9 @@ function dialogAcceptAction(args: Record<string, unknown>, action: string): stri
   )
 }
 
-function dialogAcceptMark(args: Record<string, unknown>): string {
+function dialogAcceptMark(args: Record<string, unknown>, varName = 'pginfo'): string {
   if (!dialogAcceptRequested(args)) return ''
-  const text = str(args.dialogText, '')
+  const text = dialogPromptText(args)
   const record = {
     type: 'unknown',
     message: '',
@@ -2393,7 +2417,12 @@ function dialogAcceptMark(args: Record<string, unknown>): string {
     handled: true,
     ...(text === '' ? {} : { promptText: text }),
   }
-  return `if (__bcdpDialogWon && !pginfo.lastDialog) pginfo.lastDialog = ${j(record)}\n`
+  return `if (__bcdpDialogWon && !${varName}.lastDialog) ${varName}.lastDialog = ${j(record)}\n`
+}
+
+/** Stop the polling accept watcher and wait for an in-flight CDP call. */
+function dialogAcceptCleanup(): string {
+  return `clearInterval(__bcdpDialogTimer)\nwhile (__bcdpDialogBusy) await new Promise((__r) => setTimeout(__r, 5))\n`
 }
 
 /**
@@ -4015,6 +4044,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
     get proxyMode() { return resolveConfig(bridge.source() as RawConfig).proxyMode },
     get proxyProbeTimeoutMs() { return resolveConfig(bridge.source() as RawConfig).proxyProbeTimeoutMs },
     get isolateSpaces() { return resolveConfig(bridge.source() as RawConfig).isolateSpaces },
+    get dialogSystemInput() { return resolveConfig(bridge.source() as RawConfig).dialogSystemInput },
     get idleTimeoutMin() { return resolveConfig(bridge.source() as RawConfig).idleTimeoutMin },
     get toolInjection() { return resolveConfig(bridge.source() as RawConfig).toolInjection },
     get toolBrowse() { return resolveConfig(bridge.source() as RawConfig).toolBrowse },
@@ -5767,7 +5797,7 @@ function registerEgoStatus(
     defineTool({
       name: 'bcdp_status',
       description:
-        'Drive the shared CDP browser (ego runtime): unlock the rest of the bcdp_* tools — under lazy injection only this tool is resident, so call it first for any browsing task (open a page, fill a form, screenshot, read, or attach your own Chrome/Edge over CDP). A bcdp_* tool missing from your list is sealed by tiering, not broken.',
+        'Drive the shared CDP browser: unlock the rest of the bcdp_* tools — only this is resident under lazy injection, so call it first for any browsing task. A missing bcdp_* tool is sealed by tiering, not broken.',
       // Readiness rides in the body, not a description: this tool is the ONLY
       // resident one, so every character here is paid on every turn (the
       // ego-surface budget test is the guard). `refresh` is self-describing.
@@ -5996,7 +6026,7 @@ function registerAuthFlush(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool: T
     defineTool({
       name: 'bcdp_auth_flush',
       description:
-        'Force all persistent login cookies in the agent browser to be written to the on-disk profile. Call this after login (or before ending a browsing task) so the login survives a later DSH/browser restart — Chrome only flushes cookies to disk on graceful close, this nudges it to persist them now.',
+        'Force the agent browser\'s persistent login cookies to disk now (Chrome flushes only on graceful close) so the login survives a restart.',
       parameters: {},
       output: {
         schema: {
@@ -6208,12 +6238,12 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_space',
       description:
-        "Task space: op=open (or reuse) | close | list | handoff | takeover | window. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>), so concurrent sessions never share a browsing context. Pass `space:'default'` only for the ONE shared slot; never create numbered spaces. Profile persists across restarts unless isolateSpaces is on; ask the user if login is needed. handoff yields control to the human; takeover resumes agent control. op=window form:headed|headless|headless-shell restarts the browser in that shape and reopens the space's URL; unsaved input is lost.",
+        "Task space: op=open|close|list|handoff|takeover|window|dialog|extensions. Omitting `space` targets THIS session's own space (dsh-agent-<sessionId8>); pass `space:'default'` only for the ONE shared slot; never create numbered spaces. Profile persists across restarts unless isolateSpaces is on. handoff yields control to the human; takeover resumes agent control. op=window form:headed|headless|headless-shell restarts the browser in that shape; unsaved input is lost.",
       parameters: {
         op: {
           type: 'string',
           required: true,
-          description: '"open" | "close" | "list" | "handoff" | "takeover" | "window" | "dialog".',
+          description: 'open|close|list|handoff|takeover|window|dialog|extensions.',
         },
         headed: {
           type: 'boolean',
@@ -6231,37 +6261,200 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           type: 'boolean',
           description: 'op=close: keep the live page open (default false: close it).',
         },
-        scenario: { type: 'string', description: 'op=dialog: file-picker | client-certificate | permission-bubble.' },
-        value: { type: 'string', description: 'op=dialog: the file path to paste into the picker.' },
+        scenario: { type: 'string', description: 'op=dialog: open-picker(file-picker)|folder-picker|save-picker|permission-bubble|client-certificate. op=extensions: list|load|uninstall|enable|disable|install.' },
+        value: { type: 'string', description: 'op=dialog: legacy path. op=extensions: load path or uninstall id.' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'op=dialog: absolute path(s) to select/save; exclusive with value.' },
+        triggerSelector: { type: 'string', description: 'op=dialog: CSS selector opening the picker; exclusive with triggerScript/alreadyOpen.' },
+        triggerScript: { type: 'string', description: 'op=dialog: page JS opening the picker without awaiting it; exclusive with triggerSelector/alreadyOpen.' },
+        alreadyOpen: { type: 'boolean', description: 'op=dialog: picker already open, do not trigger; exclusive with trigger*.' },
+        overwrite: { type: 'boolean', description: 'op=dialog save-picker: allow replacing an existing target (default false: keep it).' },
+        timeoutMs: { type: 'number', description: 'op=dialog: whole-call budget in ms after preflight (default 30000).' },
         space: spaceParam,
       },
       hostExecute: async (args, exec) => {
         const op = str(args.op, '').trim()
         if (op === 'dialog') {
-          // A NATIVE DIALOG IS ANSWERED THROUGH THE SUPPORT CHANNEL, not through the page: the window
-          // belongs to the browser process, so CDP cannot press it. The scenario runs trigger → find →
-          // act → prove (support/dialog-runner.ts); this branch only supplies the two real ports and
-          // makes the sidecar's lifetime the call's, so no child outlives the answer.
+          // Native file dialogs are driven by the five-stage orchestrator (runNativeDialog): preflight
+          // (paths + policy batch), arm the page promise WITHOUT awaiting it, recognise an owned window,
+          // wpm_type -> wpm_get readback -> wpm_click, then page + disk proofs. The old element-text
+          // runner stays only for the permission bubble / certificate refusal / unknown names.
           const scenario = str(args.scenario, '').trim()
-          const support = new DesktopSupport({ caller: 'bcdp_dialog', origin: 'bcdp_space', reason: scenario })
-          const page: DialogPage = {
-            evaluate: async (expr: string) => {
-              const body =
-                'const __bcdpDialogValue = await page.evaluate(' + JSON.stringify(expr) + ');\n' +
-                'console.log(JSON.stringify(__bcdpDialogValue));'
-              const r = await runEgoScript(ctx.subprocess, body, exec, cfg, 20_000)
-              if (!r.ok) throw new Error(r.error ?? 'the page evaluation failed')
-              return r.value
-            },
+          const dialogSpace = str(args.space, cfg.activeSpace)
+          const allowSystemInput = cfg.dialogSystemInput === true
+          const support = new DesktopSupport({ caller: 'bcdp_dialog', origin: 'bcdp_space', reason: scenario, allowSystemInput })
+          const evaluate = async (expr: string) => {
+            // Runtime.evaluate with userGesture:true gives the page's picker call real transient
+            // activation (page.evaluate does not), while awaitPromise:true still returns our arm/settle
+            // scripts' synchronous JSON value and never waits for the picker's own promise (it is not
+            // the expression's return value).
+            const body =
+              useSpace(dialogSpace) + ensureRealTab() +
+              'const __bcdpDialogRaw = await cdp("Runtime.evaluate", { expression: ' + JSON.stringify(expr) + ', userGesture: true, awaitPromise: true, returnByValue: true })\n' +
+              'if (__bcdpDialogRaw && __bcdpDialogRaw.exceptionDetails) throw new Error(String(__bcdpDialogRaw.exceptionDetails.text || "page evaluation failed"))\n' +
+              'const __bcdpDialogValue = __bcdpDialogRaw && __bcdpDialogRaw.result ? __bcdpDialogRaw.result.value : undefined\n' +
+              'console.log("' + SENTINEL + '" + JSON.stringify(__bcdpDialogValue === undefined ? null : __bcdpDialogValue))\n'
+            const r = await runEgoScript(ctx.subprocess, body, exec, cfg, 20_000)
+            if (!r.ok) throw new Error(r.error ?? 'the page evaluation failed')
+            return r.value
           }
+          const trustedClick = async (selector: string): Promise<{ ok: boolean; error?: string }> => {
+            const locate = '(() => { var el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return { ok: false, error: "no element matches triggerSelector" }; el.scrollIntoView({ block: "center", inline: "center" }); var r = el.getBoundingClientRect(); return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight }; })()'
+            const body =
+              useSpace(dialogSpace) + ensureRealTab() +
+              'const __bcdpRectRaw = await cdp("Runtime.evaluate", { expression: ' + JSON.stringify(locate) + ', awaitPromise: true, returnByValue: true })\n' +
+              'if (__bcdpRectRaw && __bcdpRectRaw.exceptionDetails) throw new Error("triggerSelector lookup failed")\n' +
+              'const __bcdpRect = __bcdpRectRaw && __bcdpRectRaw.result ? __bcdpRectRaw.result.value : null\n' +
+              'if (!__bcdpRect || !__bcdpRect.ok) throw new Error((__bcdpRect && __bcdpRect.error) || "triggerSelector lookup failed")\n' +
+              'if (!(__bcdpRect.w > 0 && __bcdpRect.h > 0) || __bcdpRect.x < 0 || __bcdpRect.y < 0 || __bcdpRect.x > __bcdpRect.vw || __bcdpRect.y > __bcdpRect.vh) throw new Error("trigger element is not visible for a trusted CDP click")\n' +
+              'await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: __bcdpRect.x, y: __bcdpRect.y })\n' +
+              'await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: __bcdpRect.x, y: __bcdpRect.y, button: "left", clickCount: 1 })\n' +
+              'await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: __bcdpRect.x, y: __bcdpRect.y, button: "left", clickCount: 1 })\n' +
+              'console.log("' + SENTINEL + '" + JSON.stringify({ ok: true }))\n'
+            try {
+              const r = await runEgoScript(ctx.subprocess, body, exec, cfg, 20_000)
+              if (!r.ok) return { ok: false, error: r.error ?? 'trusted CDP click failed' }
+              return { ok: true }
+            } catch (err) {
+              return { ok: false, error: String((err as Error)?.message ?? err) }
+            }
+          }
+          const page: DialogPage = { evaluate }
+          const invalid = (detail: string) => ({ op: 'dialog', scenario, via: 'support', ...nativeDialogRefusal('invalid_request', detail, { actionSent: false }) })
           try {
-            const out = await runDialogScenario(scenario, page, support, {
-              value: str(args.value, '') || undefined,
+            if (scenario === 'permission-bubble' || scenario === 'client-certificate') {
+              const out = await runDialogScenario(scenario, page, support, { value: str(args.value, '') || undefined })
+              return { op: 'dialog', ...out }
+            }
+            const kind = scenario === 'file-picker' ? 'open-picker' : scenario
+            if (kind !== 'open-picker' && kind !== 'folder-picker' && kind !== 'save-picker') {
+              const out = await runDialogScenario(scenario, page, support, { value: str(args.value, '') || undefined })
+              return { op: 'dialog', ...out }
+            }
+            const value = str(args.value, '').trim()
+            let paths: string[] = []
+            if (args.paths !== undefined) {
+              if (!Array.isArray(args.paths) || args.paths.length === 0 || args.paths.some((p) => typeof p !== 'string' || p.trim() === '')) {
+                return invalid('paths must be a non-empty array of absolute path strings')
+              }
+              paths = (args.paths as string[]).map((p) => p.trim())
+            }
+            if (value !== '' && paths.length > 0) return invalid('give either paths[] or the legacy value, not both')
+            if (value !== '') paths = [value]
+            if (paths.length === 0) return invalid('op=dialog needs paths[] or value with the absolute path(s)')
+            if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean') return invalid('overwrite must be a boolean')
+            if (args.alreadyOpen !== undefined && typeof args.alreadyOpen !== 'boolean') return invalid('alreadyOpen must be a boolean')
+            const triggerSelector = str(args.triggerSelector, '').trim()
+            const triggerScript = str(args.triggerScript, '')
+            if (triggerSelector !== '' && triggerScript.trim() !== '') return invalid('triggerSelector and triggerScript are mutually exclusive')
+            const alreadyOpen = args.alreadyOpen === true
+            if (alreadyOpen && (triggerSelector !== '' || triggerScript.trim() !== '')) return invalid('alreadyOpen:true cannot be combined with triggerSelector/triggerScript')
+            let trigger: NativeDialogRequest['trigger']
+            if (!alreadyOpen) {
+              if (triggerSelector !== '') trigger = { via: 'selector', selector: triggerSelector }
+              else if (triggerScript.trim() !== '') trigger = { via: 'script', script: triggerScript }
+              else if (scenario === 'file-picker') trigger = { via: 'selector', selector: 'input[type=file]' }
+              else return invalid('provide triggerSelector, triggerScript, or alreadyOpen:true')
+            }
+            let timeoutMs = NATIVE_DIALOG_DEFAULT_TIMEOUT_MS
+            if (args.timeoutMs !== undefined) {
+              if (typeof args.timeoutMs !== 'number' || !Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0) return invalid('timeoutMs must be a positive number')
+              timeoutMs = args.timeoutMs
+            }
+            const effective = effectiveChannel(cfg)
+            const ownerPid = resolveNativeDialogOwnerPid({
+              link: (effective.effective?.link ?? null) as { kind?: string; endpoint?: string } | null,
+              attach: effective.attach as unknown as { wsUrl?: string; endpoint?: string },
+              listenerPid: windowsListenerPid,
+              record: localBrowserRecord(),
+              runtimeRecord: readEgoRuntimeRecord(resolveEgoStateDir(process.env)),
             })
-            return { op: 'dialog', ...out }
+            const request: NativeDialogRequest = {
+              id: 'nd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+              kind: kind as NativeDialogRequest['kind'],
+              paths,
+              overwrite: args.overwrite === true,
+              timeoutMs,
+              alreadyOpen,
+              ...(trigger ? { trigger } : {}),
+              ownerPid,
+            }
+            const out = await runNativeDialog(request, {
+              support: {
+                call: (c) => support.call(c),
+                precheck: (calls) => support.precheck(calls as Parameters<typeof support.precheck>[0]),
+              },
+              page: createNativeDialogPagePort(evaluate, trustedClick),
+              ownedPids: (owner) => descendantPidsAsync(owner),
+              allowSystemInput,
+            })
+            return { op: 'dialog', scenario, via: 'support', ...out }
           } finally {
             support.close()
           }
+        }
+        if (op === 'extensions') {
+          const parsed = parseExtensionRequest(args)
+          if (!parsed.ok) return { op: 'extensions', action: parsed.action, via: 'cdp', ok: false, code: parsed.code, retry: parsed.retry, text: parsed.message, actionSent: false }
+          const runExt = async (method: string, params: Record<string, unknown>) => {
+            try {
+              const body = useSpace(str(args.space, cfg.activeSpace)) + ensureRealTab() + '\n' + buildExtensionsScript(method, params, SENTINEL)
+              const r = await runEgoScript(ctx.subprocess, body, exec, cfg, 20_000)
+              if (!r.ok) return { ok: false as const, phase: 'transport', error: String(r.error ?? 'ego script failed') }
+              const v = r.value as { ok?: boolean; payload?: unknown; error?: unknown } | null
+              if (!v || typeof v !== 'object') return { ok: false as const, phase: 'parse', error: 'no result from Extensions CDP' }
+              if (v.ok !== true) return { ok: false as const, phase: 'cdp', error: String(v.error ?? 'Extensions CDP failed') }
+              return { ok: true as const, payload: (v.payload ?? {}) as Record<string, unknown> }
+            } catch (err) { return { ok: false as const, phase: 'transport', error: String((err as Error)?.message ?? err) } }
+          }
+          const extFail = (error: string, actionSent: boolean, extra: Record<string, unknown> = {}) => {
+            const c = classifyExtensionsError(error)
+            return { op: 'extensions', action: parsed.action, via: 'cdp', ok: false, code: c.code, retry: c.retry, text: c.text, actionSent, ...extra }
+          }
+          const readExtManifest = (p: unknown): string | null => {
+            if (typeof p !== 'string' || p === '') return null
+            try { return readFileSync(join(p, 'manifest.json'), 'utf8') } catch { return null }
+          }
+          const listExt = async () => {
+            const r = await runExt('Extensions.getExtensions', {})
+            if (!r.ok) return r
+            const raw = Array.isArray(r.payload.extensions) ? r.payload.extensions as Array<Record<string, unknown>> : []
+            return { ok: true as const, extensions: raw.map((e) => summarizeExtension(e, readExtManifest(e.path))) }
+          }
+          if (parsed.action === 'list') {
+            const listed = await listExt()
+            if (!listed.ok) return extFail(listed.error, false)
+            return { op: 'extensions', action: 'list', via: 'cdp', ok: true, extensions: listed.extensions }
+          }
+          if (parsed.action === 'load') {
+            let manifestText = ''
+            if (!existsSync(parsed.path) || !existsSync(join(parsed.path, 'manifest.json'))) {
+              return { op: 'extensions', action: 'load', via: 'cdp', ok: false, code: 'invalid_request', retry: 'never', text: 'load needs an existing directory containing manifest.json', actionSent: false }
+            }
+            try {
+              manifestText = readFileSync(join(parsed.path, 'manifest.json'), 'utf8')
+              const m = JSON.parse(manifestText) as { manifest_version?: unknown; name?: unknown }
+              if (typeof m.manifest_version !== 'number' || typeof m.name !== 'string' || m.name.trim() === '') throw new Error('bad manifest')
+            } catch {
+              return { op: 'extensions', action: 'load', via: 'cdp', ok: false, code: 'invalid_request', retry: 'never', text: 'manifest.json needs numeric manifest_version and non-empty name', actionSent: false }
+            }
+            const loaded = await runExt('Extensions.loadUnpacked', { path: parsed.path })
+            if (!loaded.ok) return extFail(loaded.error, true)
+            const id = typeof loaded.payload.id === 'string' ? loaded.payload.id : ''
+            if (id === '') return { op: 'extensions', action: 'load', via: 'cdp', ok: false, code: 'not_verified', retry: 'reobserve', text: 'loadUnpacked returned no extension id', actionSent: true }
+            const after = await listExt()
+            if (!after.ok) return extFail(after.error, true, { id })
+            const found = after.extensions.find((e) => e.id === id)
+            if (!found) return { op: 'extensions', action: 'load', via: 'cdp', ok: false, code: 'not_verified', retry: 'reobserve', text: 'loadUnpacked returned an id but the extension is absent from list readback', actionSent: true, id }
+            return { op: 'extensions', action: 'load', via: 'cdp', ok: true, id, extension: found, verified: true }
+          }
+          // uninstall
+          const removed = await runExt('Extensions.uninstall', { id: parsed.id })
+          if (!removed.ok) return extFail(removed.error, true, { id: parsed.id })
+          const after = await listExt()
+          if (!after.ok) return extFail(after.error, true, { id: parsed.id })
+          const still = after.extensions.some((e) => e.id === parsed.id)
+          if (still) return { op: 'extensions', action: 'uninstall', via: 'cdp', ok: false, code: 'not_verified', retry: 'reobserve', text: 'extension still present after uninstall', actionSent: true, id: parsed.id, remaining: after.extensions }
+          return { op: 'extensions', action: 'uninstall', via: 'cdp', ok: true, id: parsed.id, removed: true, remaining: after.extensions }
         }
         if (op !== 'window') return undefined
         const headed = args.headed
@@ -6527,7 +6720,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_navigate',
       description:
-        'Open a URL in the task space, or switch to the existing tab for it (prefer reuse over duplicates). Waits for document load, returns page info.',
+        'Open a URL in the task space or reuse its existing tab. Waits for load; returns page info.',
       tabRevive: true,
       parameters: {
         url: {
@@ -6551,18 +6744,23 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           type: 'number',
           description: 'Load wait timeout in ms (default 20000).',
         },
+        dialog: { type: 'string' },
         space: spaceParam,
       },
       buildScript: (args) => {
         const u = str(args.url, '')
+        const accept = dialogAcceptRequested(args)
+        const watcher = accept ? dialogAcceptWatcher(args) : ''
+        const cleanup = accept ? dialogAcceptCleanup() : ''
         // Reload branch first: it is the one call shape that must work with no
         // url at all. page.reload resolves the load-state boolean (never
         // throws on timeout), so `wait` only gates whether we bother waiting.
         if (bool(args.reload, false)) {
           return (
-            `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
+            `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}${watcher}` +
             `const __ok = await page.reload({ ignoreCache: ${bool(args.ignoreCache, false)}, waitUntil: ${j(bool(args.wait, true) ? 'load' : 'commit')}, timeout: ${num(args.timeout, 20_000)} })\n` +
             `const pginfo = await page.info()\n` +
+            `${cleanup}${dialogAcceptMark(args)}` +
             `console.log('${SENTINEL}' + JSON.stringify({ ok: true, reloaded: true, loaded: __ok !== false, page: pginfo }))\n`
           )
         }
@@ -6579,7 +6777,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
         // navigate the active tab so we don't pile up tabs.
         // NOTE: ensureRealTab() already declares `__tabs`, so reuse it.
         return (
-          `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
+          `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}${watcher}` +
           `const __existing = __tabs.find(t => t.url.split('#')[0] === ${j(
             u.split('#')[0],
           )})\n` +
@@ -6595,6 +6793,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
             20_000,
           )} })\n` +
           `const pginfo = await page.info()\n` +
+          `${cleanup}${dialogAcceptMark(args)}` +
           `console.log('${SENTINEL}' + JSON.stringify({ ok: true, reused: !!__existing, page: pginfo }))\n`
         )
       },
@@ -6692,13 +6891,26 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           required: true,
           description: 'JavaScript expression string to evaluate in the page.',
         },
+        dialog: { type: 'string' },
         space: spaceParam,
       },
-      buildScript: (args) =>
-        `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-        `${SAFE_FN}` +
-        `const result = await page.evaluate(${j(safeEvalWrap(str(args.expression, '')))})\n` +
-        `console.log('${SENTINEL}' + JSON.stringify({ ok: true, result: safe(result) }))\n`,
+      buildScript: (args) => {
+        const accept = dialogAcceptRequested(args)
+        const watcher = accept ? dialogAcceptWatcher(args) : ''
+        const cleanup = accept ? dialogAcceptCleanup() : ''
+        const action = `await page.evaluate(${j(safeEvalWrap(str(args.expression, '')))})`
+        const evalPart = accept
+          ? `let result\ntry { result = ${action} } finally {\n${cleanup}}\n`
+          : `const result = ${action}\n`
+        return (
+          `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}${watcher}` +
+          `${SAFE_FN}` +
+          evalPart +
+          `const pginfo = await page.info()\n` +
+          `${dialogAcceptMark(args)}` +
+          `console.log('${SENTINEL}' + JSON.stringify({ ok: true, result: safe(result), ...(pginfo.lastDialog ? { page: pginfo } : {}) }))\n`
+        )
+      },
     }),
   )
   reg(
@@ -6777,7 +6989,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_page_info',
       description:
-        'Return the current page info: url, title, viewport size (w, h), scroll offsets (sx, sy) and device metrics (pw, ph). `page.dialog` = a dialog still open in the SAME call (never a standalone one); `page.lastDialog` = the one this call settled. Also reports `humanCheck` (detected / kind / signals) and `needsHuman` — true when a person must clear a CAPTCHA or verification wall before the page will go further. `needsHuman` is a REPORT, not a pause: the call still succeeds and nothing is blocked, so ask the user to complete it (or use bcdp_wait_for_human). `canPromote` names the argument that would (`headed`); a hint, never an automatic promotion.',
+        'Return page info: url, title, viewport (w, h), scroll (sx, sy), device metrics (pw, ph). `page.dialog` = a dialog still open in the SAME call; `page.lastDialog` = the one this call settled. Also reports `humanCheck` (detected / kind / signals) and `needsHuman` — true when a person must clear a CAPTCHA or verification wall. `needsHuman` is a REPORT, not a pause: the call still succeeds and nothing is blocked, so ask the user (or use bcdp_wait_for_human). `canPromote` names the argument that would (`headed`); a hint, never automatic promotion.',
       parameters: {
         space: spaceParam,
       },
@@ -6866,7 +7078,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_wait',
       description:
-        "Wait. op=duration (fixed ms) | selector (element appears/disappears) | url (navigation) | response (network reply) | load (page load state) | function (in-page expression becomes truthy) | request (network request) | event (a download). selector takes `selector` + optional `state` (visible|attached|hidden|detached); url takes `pattern`; response takes `url` + optional `body` (none|text|json); load takes `state` (load|domcontentloaded|networkidle); function takes `expression`; request takes `url`. `timeout` in ms (default 10000; page-level ops load/function/request/event default 30000). Every op except duration accepts `space`.",
+        "Wait. op=duration (ms) | selector (CSS; state visible|attached|hidden|detached) | url (pattern) | response (url; body none|text|json) | load (state load|domcontentloaded|networkidle) | function (truthy expression) | request (url) | event (download). `timeout` ms (default 10000; page-level ops 30000). Every op except duration accepts `space`.",
       parameters: {
         op: {
           type: 'string',
@@ -6899,6 +7111,7 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           type: 'number',
           description: 'Wait in ms (default 10000; page-level ops default 30000).',
         },
+        dialog: { type: 'string' },
         space: spaceParam,
       },
       buildScript: (args) => {
@@ -6961,9 +7174,16 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
           // timeout). The expression is wrapped IN-PAGE (safeEvalWrap,
           // preserveFalsy) so a truthy cyclic/DOM/global handle degrades to a
           // string before it crosses the CDP boundary (see findings P0-2 / E).
-          return head +
-            `const __v = await page.waitForFunction(${j(safeEvalWrap(expr, true))}, undefined, { timeout: ${pageTo} })\n` +
-            send(`{ ok: !!__v, op: 'function', value: __v === false ? null : __v, reason: __v === false ? 'timed out: expression never became truthy within ${pageTo}ms' : null }`)
+          const accept = dialogAcceptRequested(args)
+          const watcher = accept ? dialogAcceptWatcher(args) : ''
+          const cleanup = accept ? dialogAcceptCleanup() : ''
+          const waitPart = accept
+            ? `let __v\ntry { __v = await page.waitForFunction(${j(safeEvalWrap(expr, true))}, undefined, { timeout: ${pageTo} }) } finally {\n${cleanup}}\n`
+            : `const __v = await page.waitForFunction(${j(safeEvalWrap(expr, true))}, undefined, { timeout: ${pageTo} })\n`
+          return head + watcher + waitPart +
+            `const __pginfo = await page.info()\n` +
+            `${dialogAcceptMark(args, '__pginfo')}` +
+            send(`{ ok: !!__v, op: 'function', value: __v === false ? null : __v, reason: __v === false ? 'timed out: expression never became truthy within ${pageTo}ms' : null, ...(__pginfo.lastDialog ? { page: __pginfo } : {}) }`)
         }
         if (op === 'request') {
           const u = str(args.url, '').trim()
@@ -7231,28 +7451,64 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     t({
       name: 'bcdp_upload',
       description:
-        'Set files on a file <input> element (path-driven). Use to upload a dataset/attachment from a local path.',
+        'Upload files without an OS dialog: selector (file <input>) or triggerSelector (button opening a chooser); path | paths[]; directory:true for webkitdirectory. Absolute paths; invalid ones refuse before any click.',
       parameters: {
         selector: {
           type: 'string',
-          required: true,
-          description: 'CSS selector of the <input type=file> element.',
+          description: 'CSS selector of the file <input>; exclusive with triggerSelector.',
         },
         path: {
           type: 'string',
-          required: true,
-          description: 'Absolute path of the file(s) to upload on this machine.',
+          description: 'One absolute file path (or one folder with directory:true); exclusive with paths.',
+        },
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Absolute file paths (input needs multiple); exclusive with path.',
+        },
+        directory: {
+          type: 'boolean',
+          description: 'true: path is one folder for a webkitdirectory input; ordinary inputs refuse folders.',
+        },
+        triggerSelector: {
+          type: 'string',
+          description: 'Button that opens a file chooser (intercepted; no OS dialog); exclusive with selector.',
         },
         space: spaceParam,
       },
-      buildScript: (args) =>
-        `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
-        `await page.locator(${j(str(args.selector, ''))}).setInputFiles(${j(
-          str(args.path, ''),
-        )})\n` +
-        `console.log('${SENTINEL}' + JSON.stringify({ ok: true, upload: ${j(
-          str(args.selector, ''),
-        )} }))\n`,
+      hostExecute: async (args) => {
+        const checked = await preflightUploadArgs(args)
+        if (!checked.ok) {
+          return {
+            ok: false,
+            upload: null,
+            code: 'INVALID_ARGS',
+            retry: 'never',
+            actionSent: false,
+            reason: checked.code,
+            error: checked.code + ': ' + checked.error,
+            text: checked.code + ': ' + checked.error,
+          }
+        }
+        return undefined
+      },
+      buildScript: (args) => {
+        const checked = normalizeUploadArgs(args)
+        if (!checked.ok) {
+          return `console.log('${SENTINEL}' + JSON.stringify({ ok: false, upload: null, code: ${j(checked.code)}, error: ${j(checked.error)}, actionSent: false }))\n`
+        }
+        const plan = checked.plan
+        const run = plan.triggerSelector
+          ? `var __bcdpUploadRun = (${UPLOAD_CHOOSER_SOURCE});\n` +
+            `var __bcdpUploadOut = await __bcdpUploadRun(page, ${j({ triggerSelector: plan.triggerSelector, files: plan.paths, directory: plan.directory, timeoutMs: UPLOAD_DEFAULT_TIMEOUT_MS })});\n`
+          : `var __bcdpUploadRun = (${UPLOAD_DIRECT_SOURCE});\n` +
+            `var __bcdpUploadOut = await __bcdpUploadRun(page, ${j({ selector: plan.selector, files: plan.paths, directory: plan.directory })});\n`
+        return (
+          `${useSpace(str(args.space, cfg.activeSpace))}${ensureRealTab()}` +
+          run +
+          `console.log('${SENTINEL}' + JSON.stringify(__bcdpUploadOut))\n`
+        )
+      },
     }),
   )
   const failFetch = (error: DownloadFetchError): Record<string, unknown> => ({
@@ -7306,7 +7562,11 @@ function registerActionTools(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
       hostExecute: async (args, exec) => {
         const parsed = parseFetchSource(args)
         if (parsed.ok === false) return failFetch(parsed)
-        if (parsed.enabled === false) return undefined
+        if (parsed.enabled === false) {
+          const blocked = preflightEventDownloadSavePath(str(args.savePath, '').trim(), existsSync)
+          if (blocked) return failFetch(blocked)
+          return undefined
+        }
         const endpoint = await resolveDownloadEndpoint(resolveEffectiveLinkForConfig(cfg.links, cfg)?.link ?? null)
         if (endpoint.ok === false) return failFetch(endpoint)
         let targetUrl = parsed.mode === 'url' ? parsed.url : ''
@@ -7489,7 +7749,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
     defineTool({
       name: 'bcdp_captcha',
       description:
-        'Check the current page for a human-verification (CAPTCHA) challenge — reCAPTCHA / hCaptcha / Cloudflare / Turnstile — and return { detected, kind }. If detected=true, ALERT THE USER that they must complete the verification in the \'ego lite - agent\' browser window (it is the same live session shown in the watch panel), then continue after they have.',
+        'Check the page for a human-verification challenge (reCAPTCHA / hCaptcha / Cloudflare / Turnstile) and return { detected, kind }. If detected, alert the user to complete it in the ego lite agent window, then continue.',
       parameters: {
         space: { type: 'string', description: 'Task-space name or numeric id; defaults to the configured defaultSpace.' },
       },
@@ -7555,7 +7815,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
     defineTool({
       name: 'bcdp_wait_for_human',
       description:
-        'Block until a human clears a CAPTCHA / completes a login or 2FA on the page, and (optionally) until `selector` appears as the "done" signal. Say what you need in the conversation FIRST ("solve it in the ego-LITE window — plain Chrome, NO space button, not your ego app — I will wait"), then call this. Returns { needed, resolved, waitedMs, polls, detected, kind, url }. A timeout is NOT an error: resolved=false means "still not done" — report back and call again, or escalate with bcdp_space({op:"handoff"}) for a full takeover. This is a deliberate blocking poll, NOT an approval flow.',
+        'Block until a human clears a CAPTCHA / completes a login or 2FA on the page, optionally until `selector` appears as the "done" signal. Say what you need in the conversation FIRST, then call this. Returns { needed, resolved, waitedMs, polls, detected, kind, url }. A timeout is NOT an error: resolved=false means "still not done" — report back and call again, or escalate with bcdp_space({op:"handoff"}). A deliberate blocking poll, NOT an approval flow.',
       parameters: {
         space: { type: 'string', description: 'Task-space name or numeric id; defaults to the active space.' },
         selector: { type: 'string', description: 'Optional CSS selector that signals completion (e.g. ".dashboard"); the poll succeeds once the challenge is gone AND this element exists.' },
@@ -7630,7 +7890,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
     defineTool({
       name: 'bcdp_help',
       description:
-        'Start here before any browser work. Returns the live backend, task space and which bcdp_* tiers are unlocked, plus a per-topic guide via `topic` (a category like overview/navigate/form/wait/login/script, or a tool name such as bcdp_click). Load the `bcdp-browser` skill for workflows and recovery recipes.',
+        'Start here before browser work: returns the live backend, task space, unlocked bcdp_* tiers, and a per-topic guide via `topic` (overview/navigate/form/wait/login/script or a tool name). Load the bcdp-browser skill for workflows.',
       parameters: {
         topic: {
           type: 'string',
@@ -8132,7 +8392,7 @@ function registerHelpAndDoctor(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (too
       const def = defineTool({
         name: 'bcdp_script',
         description:
-          'Run an arbitrary `ego-browser nodejs` heredoc script in ONE invocation (page/…locator/browser/taskSpaces/site/fetch/cdp preloaded), and return structured {ok, stdout, stderr, result, durationMs, timedOut}. The task space is selected and a real (non-blank) tab activated for you before your script runs, so page.* works directly. Set verbatim:true runs the body with no preamble. For a single page expression use bcdp_js. On tabbit the body runs in the browser Playwright runtime: no taskSpaces/cdp()/fetch.*, verbatim refused. These scripts expose the vendored SDK (`taskSpaces`, `page.locator()`, global `cdp()`, `fetch.browser|server`) — NOT the official docs\' `taskSpace()` / `page.click()`.',
+          'Run an `ego-browser nodejs` heredoc script in ONE invocation (page, browser, taskSpaces, site, fetch, cdp preloaded); returns {ok, stdout, stderr, result, durationMs, timedOut}. A task space is selected and a real non-blank tab activated first, so page.* works. verbatim:true skips the preamble. For one page expression use bcdp_js. On tabbit the body runs in the browser Playwright runtime: no taskSpaces/cdp()/fetch.*, verbatim refused. Scripts expose the vendored SDK (`taskSpaces`, `page.locator()`, global `cdp()`, `fetch.browser|server`) — NOT the official docs\' `taskSpace()` / `page.click()`.',
         parameters: {
           script: {
             type: 'string',

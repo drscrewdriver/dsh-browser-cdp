@@ -121,8 +121,15 @@ describe("dialogPolicyFor", () => {
     });
   });
 
-  it("leaves every other tool on ignore (bcdp_js / bcdp_navigate are out of scope)", () => {
-    for (const name of ["bcdp_js", "bcdp_navigate", "bcdp_page_info", "bcdp_dialog"]) {
+  it("covers js / navigate / wait with the same dismiss|accept policy", () => {
+    for (const name of ["bcdp_js", "bcdp_navigate", "bcdp_wait"]) {
+      expect(dialogPolicyFor(name, {})).toEqual({ policy: "dismiss" });
+      expect(dialogPolicyFor(name, { dialog: "accept:yes" })).toEqual({ policy: "accept", text: "yes" });
+    }
+  });
+
+  it("leaves non-dialog tools on ignore", () => {
+    for (const name of ["bcdp_page_info", "bcdp_dialog", "bcdp_snapshot"]) {
       expect(dialogPolicyFor(name, { dialog: "accept" })).toEqual({ policy: "ignore" });
     }
   });
@@ -135,10 +142,14 @@ describe("tool surface", () => {
       .properties ?? {}) as Record<string, unknown>;
   const description = (name: string): string => String(h.handles.get(name)?.description ?? "");
 
-  it("bcdp_click and bcdp_key expose dialog + dialogText", () => {
+  it("click / key expose dialog + dialogText; js / navigate / wait expose compact dialog", () => {
     for (const name of ["bcdp_click", "bcdp_key"]) {
       expect(Object.keys(params(name))).toContain("dialog");
       expect(Object.keys(params(name))).toContain("dialogText");
+    }
+    for (const name of ["bcdp_js", "bcdp_navigate", "bcdp_wait"]) {
+      expect(Object.keys(params(name))).toContain("dialog");
+      expect(Object.keys(params(name))).not.toContain("dialogText");
     }
   });
 
@@ -257,5 +268,34 @@ describe("native ego-cli dialog accept fallback", () => {
     const { script: key } = await run("bcdp_key", { key: "Enter" });
     expect(key).not.toContain("__bcdpDialogTimer");
     expect(key).not.toContain("Page.handleJavaScriptDialog");
+  });
+
+  it("wraps bcdp_js / bcdp_navigate / bcdp_wait with the concurrent accept watcher and reports page.lastDialog", async () => {
+    const { run } = mountCapturing();
+    const js = (await run("bcdp_js", { expression: "prompt('name?')", dialog: "accept:blue whale" })).script;
+    expect(js).toContain("Page.handleJavaScriptDialog");
+    expect(js).toContain('{ accept: true, promptText: "blue whale" }');
+    expect(js).toContain("await page.evaluate");
+    expect(js).toContain("pginfo.lastDialog");
+    const nav = (await run("bcdp_navigate", { url: "https://example.test/", dialog: "accept" })).script;
+    expect(nav).toContain("__bcdpDialogTimer");
+    expect(nav).toContain("Page.handleJavaScriptDialog");
+    expect(nav).toContain("pginfo.lastDialog");
+    const wait = (await run("bcdp_wait", { op: "function", expression: "confirm('w?')", dialog: "accept:yes" })).script;
+    expect(wait).toContain("__bcdpDialogTimer");
+    expect(wait).toContain('{ accept: true, promptText: "yes" }');
+    expect(wait).toContain("__pginfo.lastDialog");
+  });
+
+  it("default dismiss for js/navigate/wait adds no polling watcher; js still reads page info for the harness-settled dialog", async () => {
+    const { run } = mountCapturing();
+    const js = (await run("bcdp_js", { expression: "alert('x')" })).script;
+    expect(js).not.toContain("__bcdpDialogTimer");
+    expect(js).toContain("const pginfo = await page.info()");
+    const nav = (await run("bcdp_navigate", { url: "https://example.test/" })).script;
+    expect(nav).not.toContain("__bcdpDialogTimer");
+    const wait = (await run("bcdp_wait", { op: "function", expression: "true" })).script;
+    expect(wait).not.toContain("__bcdpDialogTimer");
+    expect(wait).toContain("__pginfo.lastDialog");
   });
 });

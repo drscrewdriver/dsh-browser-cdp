@@ -72,15 +72,11 @@ const FILE_PICKER: DialogRecipe = {
     return { ok: true };
   })()`,
   detect: { mode: 'window-title', pattern: /^(open|打开|開|abrir|ouvrir|öffnen|открыть|열기)\b/i, className: '#32770' },
-  steps: [
-    // The dialog focuses its file-name field on open; one paste fills it.
-    { tool: 'wpm_clipboard', args: { op: 'write', text: '$value' } },
-    { tool: 'wpm_key', args: { hwnd: '$hwnd', key: 'v', modifiers: ['Ctrl'] } },
-    // Enter presses the dialog's DEFAULT button. The alternative -- clicking a control by name --
-    // depends on the operator's display language ("Open" / "打开" / "Ouvrir"), and a name that does not
-    // match is a click that never happens. The default button is the same button in every language.
-    { tool: 'wpm_key', args: { hwnd: '$hwnd', key: 'Enter' } },
-  ],
+  // No executable L1 steps: the file picker is driven by the five-stage UIA orchestrator
+  // (native-dialog-plan + runNativeDialog: wpm_type replace -> wpm_get readback -> wpm_click).
+  // Keeping the old clipboard+Ctrl+V / Enter sequence here would reintroduce the default-policy
+  // refusal the plan removes; the record stays as discoverable scenario metadata only.
+  steps: [],
   verify: `(() => {
     const el = document.querySelector('input[type=file]');
     return { ok: !!el && el.files && el.files.length > 0, count: el && el.files ? el.files.length : 0 };
@@ -103,10 +99,9 @@ const CLIENT_CERTIFICATE: DialogRecipe = {
     return { ok: true, note: 'navigation raises this dialog; no page click is involved', hadInput: !!el };
   })()`,
   detect: { mode: 'window-title', pattern: /(certificate|证书|証明書|인증서)/i, className: '#32770' },
-  steps: [
-    // The certificate list preselects the first match; Enter accepts it, exactly as a person would.
-    { tool: 'wpm_key', args: { hwnd: '$hwnd', key: 'Enter' } },
-  ],
+  // No default L1 step. A certificate picker has no safe UIA selection plan in v1; the runner
+  // refuses it explicitly (unsupported_scenario) instead of injecting Enter/clipboard input.
+  steps: [],
   verify: `(() => ({ ok: document.readyState === 'complete' && !/certificate|证书/i.test(document.title) }))()`,
   waitMs: 8000,
   hint: 'A certificate picker that cannot be answered leaves the navigation hanging; hand the window to a person.',

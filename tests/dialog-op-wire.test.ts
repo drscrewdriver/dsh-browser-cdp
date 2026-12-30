@@ -13,11 +13,11 @@ const INDEX = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.
 
 describe('bcdp_space op=dialog', () => {
   it('is declared in the op vocabulary the model reads', () => {
-    expect(INDEX).toContain('"open" | "close" | "list" | "handoff" | "takeover" | "window" | "dialog"')
+    expect(INDEX).toContain('open|close|list|handoff|takeover|window|dialog|extensions.')
   })
 
   it('declares the scenario parameter, because an undiscoverable op is an unusable one', () => {
-    expect(INDEX).toMatch(/scenario: \{\s*type: 'string',\s*description: 'op=dialog: file-picker/)
+    expect(INDEX).toMatch(/scenario: \{\s*type: 'string',\s*description: 'op=dialog: open-picker/)
   })
 
   it('reaches the runner BEFORE the script path, so no page script is built for it', () => {
@@ -32,11 +32,16 @@ describe('bcdp_space op=dialog', () => {
   it('closes the sidecar on every path, including a refusal', () => {
     // `finally`, not "at the end": a throw inside the runner must not leak a child process holding the
     // desktop door open for the rest of the session.
-    const at = INDEX.indexOf("op: 'dialog', ...out")
-    expect(at).toBeGreaterThan(0)
-    const tail = INDEX.slice(at, at + 260)
-    expect(tail).toContain('finally')
-    expect(tail).toContain('support.close()')
+    const branch = INDEX.indexOf("if (op === 'dialog')")
+    expect(branch).toBeGreaterThan(0)
+    const end = INDEX.indexOf("if (op !== 'window') return undefined", branch)
+    expect(end).toBeGreaterThan(branch)
+    const body = INDEX.slice(branch, end)
+    expect(body).toContain('finally')
+    expect(body).toContain('support.close()')
+    // the new orchestrator is wired through the same branch (not a page script)
+    expect(body).toContain('runNativeDialog(')
+    expect(body).toContain('createNativeDialogPagePort(evaluate, trustedClick)')
   })
 
   it('evaluates page scripts through the SAME runner the other tools use', () => {

@@ -1,11 +1,11 @@
 # @bdd-source: src/support/dialog-runner.ts
-# @bdd-anchor: DialogPage
-# @bdd-anchor: DialogSupport
-# @bdd-anchor: DialogRunOptions
-# @bdd-anchor: DialogStepResult
-# @bdd-anchor: DialogRunResult
-# @bdd-anchor: DIALOG_UNKNOWN
-# @bdd-hash: eab72fd7fee9
+# @bdd-anchor: NativeDialogSupportReply
+# @bdd-anchor: NativeDialogSupportPort
+# @bdd-anchor: NativeDialogFsInfo
+# @bdd-anchor: NativeDialogFsPort
+# @bdd-anchor: NativeDialogClock
+# @bdd-anchor: NativeDialogPorts
+# @bdd-hash: 838806a7745a
 
 Feature: support/dialog-runner
   作为本仓维护者
@@ -14,7 +14,7 @@ Feature: support/dialog-runner
 
   Scenario: 【现状】support/dialog-runner 的导出面与锚点一致
     Given 源码文件 "src/support/dialog-runner.ts" 存在于当前工作树
-    And 其导出面包含 `DialogPage`、`DialogSupport`、`DialogRunOptions`、`DialogStepResult`、`DialogRunResult`、`DIALOG_UNKNOWN`
+    And 其导出面包含 `NativeDialogSupportReply`、`NativeDialogSupportPort`、`NativeDialogFsInfo`、`NativeDialogFsPort`、`NativeDialogClock`、`NativeDialogPorts`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/src/support/dialog-runner.feature 的锚点与源码导出一一对应
 

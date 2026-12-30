@@ -21,7 +21,7 @@ type SentCdp = {
 
 type FakeOptions = {
   /** Which input dispatch opens the dialog. */
-  opensOn?: "mousePressed" | "keyDown";
+  opensOn?: "mousePressed" | "keyDown" | "runtimeEvaluate";
   /** false = the page never shows a dialog (plain timeout path). */
   dialog?: boolean;
   dialogParams?: Record<string, unknown>;
@@ -51,6 +51,7 @@ function installFakeEgo(options: FakeOptions = {}) {
   let attachCount = 0;
   let shifted = false;
   let clockOffset = 0;
+  let pendingDialogTriggerId: number | null = null;
   const realNow = Date.now;
   if (options.dialogSkewMs !== undefined) {
     vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset);
@@ -89,9 +90,24 @@ function installFakeEgo(options: FakeOptions = {}) {
           clockOffset = 0;
           shifted = false;
         }
+        if (pendingDialogTriggerId !== null) {
+          const triggerId = pendingDialogTriggerId;
+          pendingDialogTriggerId = null;
+          // Once the dialog is answered the blocked Runtime.evaluate resumes.
+          deliver({ id: triggerId, result: { result: { type: "string", value: "settled" } } });
+        }
         return;
       case "Runtime.evaluate": {
         const expression = String(msg.params.expression ?? "");
+        if (options.opensOn === "runtimeEvaluate" && expression.includes("triggerDialog")) {
+          pendingDialogTriggerId = msg.id;
+          deliver({
+            method: "Page.javascriptDialogOpening",
+            sessionId: msg.sessionId ?? "S1",
+            params: dialogParams,
+          });
+          return;
+        }
         // page.info() reads the DOM; the input probes read their own marker.
         const value = expression.includes("document.documentElement")
           ? JSON.stringify({
@@ -148,10 +164,11 @@ const nativeFetch = globalThis.fetch;
 async function loadHarness() {
   (globalThis as { fetch?: unknown }).fetch = nativeFetch;
   vi.resetModules();
-  return (await import("../runtime/ego-browser/dist/out/index.js")) as {
+  return (await import("../runtime/ego-browser/dist/out/index.js")) as unknown as {
     click: (target: [number, number], options?: Record<string, unknown>) => Promise<void>;
     press: (combo: string) => Promise<void>;
     pageInfo: () => Promise<Record<string, unknown>>;
+    evaluate: (expression: string) => Promise<unknown>;
   };
 }
 
@@ -276,5 +293,39 @@ describe("settle answers on the event's session (issue #50)", () => {
     const attachCalls = fake.sent.filter((m) => m.method === "Target.attachToTarget");
     expect(attachCalls).toHaveLength(1);
     expect(fake.handled).toHaveLength(1);
+  });
+});
+
+describe("Runtime.evaluate-triggered dialogs auto-settle (bcdp_js / wait / navigate)", () => {
+  it("an alert inside evaluate resolves the blocked evaluation and records lastDialog", async () => {
+    const fake = installFakeEgo({
+      opensOn: "runtimeEvaluate",
+      dialogParams: { type: "alert", message: "hello from page", defaultPrompt: "" },
+    });
+    const harness = await loadHarness();
+
+    await expect(harness.evaluate("triggerDialog()")).resolves.toBe("settled");
+    expect(fake.handled).toHaveLength(1);
+    expect(fake.handled[0]).toEqual({ accept: false });
+    const handles = fake.sent.filter((m) => m.method === "Page.handleJavaScriptDialog");
+    expect(handles).toHaveLength(1);
+    expect(handles[0]!.sessionId).toBe("S1");
+    const info = await harness.pageInfo();
+    expect(info.lastDialog).toEqual({ type: "alert", message: "hello from page", accept: false, handled: true });
+  });
+
+  it("an accepted prompt uses the env policy/text even when opened by evaluate", async () => {
+    process.env.BCDP_DIALOG_POLICY = "accept";
+    process.env.BCDP_DIALOG_TEXT = "blue whale";
+    const fake = installFakeEgo({
+      opensOn: "runtimeEvaluate",
+      dialogParams: { type: "prompt", message: "name?", defaultPrompt: "" },
+    });
+    const harness = await loadHarness();
+
+    await expect(harness.evaluate("triggerDialog()")).resolves.toBe("settled");
+    expect(fake.handled[0]).toEqual({ accept: true, promptText: "blue whale" });
+    const info = await harness.pageInfo();
+    expect(info.lastDialog).toEqual({ type: "prompt", message: "name?", accept: true, handled: true, promptText: "blue whale" });
   });
 });

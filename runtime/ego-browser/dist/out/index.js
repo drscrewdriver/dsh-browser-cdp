@@ -348,7 +348,7 @@ const SESSION_TTL_MS = 2000;
 // inside the browser); without a cap, undrained events grow without bound.
 const MAX_BUFFERED_EVENTS = 10000;
 const SESSION_LOST = /Session (?:with given id )?not found|Target closed|No session/i;
-const BROWSER_LEVEL = (method) => method.startsWith("Target.") || method.startsWith("Browser.");
+const BROWSER_LEVEL = (method) => method.startsWith("Target.") || method.startsWith("Browser.") || method.startsWith("Extensions.");
 let nextMessageId = 1;
 const pending = new Map();
 const events = [];
@@ -382,6 +382,7 @@ function rawCdp(method, params = {}, sessionId = undefined, timeoutMs = RESPONSE
             reject(new Error(`CDP request timed out: ${method}`));
         }, timeoutMs);
         pending.set(id, {
+            method,
             resolve: (response) => {
                 clearTimeout(timer);
                 resolve(response);
@@ -560,6 +561,18 @@ function anyPendingDialog() {
     const entry = anyPendingDialogEntry();
     return entry ? entry.params : null;
 }
+// True while an Input.* dispatch is in flight. Those have their own post-timeout
+// settle path (click/press/down/up), which a page dialog can make time out by
+// design; auto-settling them before that path would clear pendingDialogs and
+// break the existing click/key recovery. Every other command (Runtime.evaluate,
+// Page.navigate, waits, DOM probes) is unblocked by answering the dialog now.
+function hasPendingInputDispatch() {
+    for (const entry of pending.values()) {
+        if (entry.method === "Input.dispatchMouseEvent" || entry.method === "Input.dispatchKeyEvent")
+            return true;
+    }
+    return false;
+}
 async function settlePendingDialog(options = {}) {
     if (DIALOG_POLICY === "ignore") {
         dialogDebug("settle:skip", { reason: "policy=ignore", pendingDialogs: pendingDialogs.size });
@@ -698,6 +711,17 @@ function handleMessage(message) {
             pendingDialogs.set(sessionId, data.params || {});
         }
         dialogDebug("event:opening", { eventSessionId: data.sessionId ?? null, stateSessionId: state.sessionId ?? null, pendingDialogs: pendingDialogs.size });
+        // Anyone can open a dialog (Runtime.evaluate for alert/confirm/prompt,
+        // navigation beforeunload, waitForFunction, ...), not only input
+        // dispatch. Answer it from the event's own session as soon as the event
+        // lands unless an Input.* command is the caller and owns its timeout
+        // recovery path below. policy=ignore keeps the old explicit-only behavior.
+        if (DIALOG_POLICY !== "ignore" && !hasPendingInputDispatch()) {
+            setTimeout(() => {
+                if (pendingDialogs.size > 0)
+                    void settlePendingDialog({ waitMs: 0 }).catch(() => {});
+            }, 0);
+        }
     }
     else if (data.method === "Page.javascriptDialogClosed") {
         const sessionId = data.sessionId || state.sessionId;
@@ -877,6 +901,9 @@ async function cdp(method, params = {}, sessionId = undefined, timeoutMs = undef
     // bounds ONE command instead of the 15s default. The wedged-tab diagnostic
     // must fail fast and report, not burn the host grace on timeouts it could
     // never print.
+    if (!state.cdpOverride && method.startsWith("Extensions.")) {
+        return await browserCdp(method, params, sessionId, timeoutMs);
+    }
     const result = state.cdpOverride
         ? await state.cdpOverride(method, params, sessionId)
         : (await send$1({ method, params, session_id: sessionId, timeout_ms: timeoutMs })).result || {};

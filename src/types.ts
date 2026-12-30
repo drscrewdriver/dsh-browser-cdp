@@ -331,6 +331,8 @@ export interface JudgeSettings {
 /** Resolved (post-defaults) runtime config — the canonical key set. */
 export interface ResolvedConfig {
   isolateSpaces: boolean
+  /** Explicit opt-in L1 system input for patternless native dialog buttons (default false). */
+  dialogSystemInput: boolean
   /**
    * A/C — the default task-space name used when a bcdp_* call omits `space`.
    * `':auto'` is a sentinel (honoured only in isolated-sandbox mode) that

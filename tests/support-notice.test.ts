@@ -171,7 +171,7 @@ describe('the channel records the notice itself', () => {
 
   it('publishes nothing when the sidecar is simply missing', async () => {
     resetSupportNotice()
-    const support = new DesktopSupport({ env: { PATH: '' }, caller: 'bcdp_dialog' })
+    const support = new DesktopSupport({ env: { PATH: '' }, installedCandidates: [], caller: 'bcdp_dialog' })
     const res = await support.call({ tool: 'wpm_status' })
     expect(res.refusal).toBe(SUPPORT_UNAVAILABLE)
     // Still a notice: "the desktop side is not installed" IS something a human should see.

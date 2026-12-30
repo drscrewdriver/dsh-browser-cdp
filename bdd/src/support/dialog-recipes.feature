@@ -5,7 +5,7 @@
 # @bdd-anchor: DialogRecipe
 # @bdd-anchor: DIALOG_RECIPES
 # @bdd-anchor: dialogRecipe
-# @bdd-hash: 0be4da229af4
+# @bdd-hash: ccef615af478
 
 Feature: support/dialog-recipes
   作为本仓维护者

@@ -48,7 +48,7 @@ describe("dual capture config", () => {
       cdpFps: 20, cdpQuality: 55, cdpMaxWidth: 960, cdpBackstopIntervalMs: 3000, cdpBackstopScreenshot: false, tabTracking: "active", multiSessionWatch: true,
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
-      runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
+      runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, dialogSystemInput: false, idleTimeoutMin: 0, defaultSpace: ":auto",
       links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
       cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: false, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       // 探测冷启动闸门默认关：挂载探测绝不拉起浏览器。
@@ -74,7 +74,7 @@ describe("dual capture config", () => {
       cdpFps: 30, cdpQuality: 70, cdpMaxWidth: 1200, cdpBackstopIntervalMs: 5000, cdpBackstopScreenshot: false, tabTracking: "active", multiSessionWatch: true,
       viewportWidth: 0, viewportHeight: 0, deviceScaleFactor: 0,
       ffmpegFps: 20, ffmpegMaxWidth: 1280, ffmpegBitrateKbps: 4000, ffmpegEncoder: "auto", ffmpegPath: "", githubMirror: "",
-      runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, idleTimeoutMin: 0, defaultSpace: ":auto",
+      runtimeArgs: "", chromeArgs: "", browserProxy: "", proxyGroup: [], proxyMode: "auto", proxyProbeTimeoutMs: 3000, isolateSpaces: false, dialogSystemInput: false, idleTimeoutMin: 0, defaultSpace: ":auto",
       links: [], activeTargetId: "", activeTargetIdHeaded: "", activeTargetIdHeadless: "", activationSource: "legacy", cdpMode: "auto", cdpProbeTimeoutMs: 3000,
       cursorHud: true, cursorName: "DeepSeek", allowLocalFallback: false, localHeadless: defaultLocalHeadless(), headlessMode: "auto", autoHeadedOnHuman: true, headlessShell: false, prewarmFirst: false, mockKeychain: false, localLaunchPolicy: "on-demand", localUserDataDir: "", lightpandaArgs: "", obscuraArgs: "", obscuraFontDir: "auto", moliArgs: "", moliLayout: "mock", legacyEgoToolNames: false, remoteEnabled: true,
       allowProbeColdStart: false,

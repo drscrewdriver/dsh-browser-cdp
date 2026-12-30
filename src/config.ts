@@ -70,6 +70,7 @@ const encoder = z.union([
 // a schema default before the one-release migration runs.
 export const Config = z.object({
   isolateSpaces: z.boolean().description('Space isolation: false = persistent profile (keep logins across restarts); true = isolated sandbox.').volatile(),
+  dialogSystemInput: z.boolean().default(false).description('Explicit opt-in L1: allow bcdp_space op=dialog to use WPM wpm_mouse for patternless native dialog buttons, with full sidecar gates and audit. Default false (L2/message-door only).').volatile(),
   // A — defaultSpace was read by index.ts but missing from the schema, so it
   // could only be set through a raw profile patch with no GUI form entry.
   // Now promoted to a `.volatile()` scalar: the settings page projects it,
@@ -721,6 +722,7 @@ export function resolveConfig(config: RawConfig = {}): ResolvedConfig {
       ? config.proxyProbeTimeoutMs
       : 3000,
     isolateSpaces: typeof config.isolateSpaces === 'boolean' ? config.isolateSpaces : config.isolateSpaces === 'true' || config.isolateSpaces === '1' || config.isolateSpaces === 1,
+    dialogSystemInput: config.dialogSystemInput === true,
     // A + C: `:auto` is kept verbatim here (the tracker is the one that knows
     // the sessionId). v1.6.0 — an empty/absent value folds to `:auto`, i.e.
     // session isolation is the DEFAULT behaviour; a named value (e.g. `default`)

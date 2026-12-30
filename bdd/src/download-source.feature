@@ -5,7 +5,7 @@
 # @bdd-anchor: DownloadFetchError
 # @bdd-anchor: retryForDownloadCode
 # @bdd-anchor: downloadError
-# @bdd-hash: 6f4ec6804785
+# @bdd-hash: f2af0a9f6014
 
 Feature: download-source
   作为本仓维护者

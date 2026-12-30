@@ -22,8 +22,9 @@
 // and killed on `close()` or on a protocol failure -- a wedged sidecar must not poison later calls.
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { appendSupportAudit } from './support-audit.ts'
 import { noteSupportCall } from './support-notice.ts'
 
@@ -78,9 +79,42 @@ export const SUPPORT_TOOLS: Record<string, { worstLevel: number; why: string }> 
  *  the support channel never raises it on the caller's behalf. */
 export const DEFAULT_CEILING = 2
 
+/**
+ * Explicit L1 opt-in surface: the ONLY addition is wpm_mouse, and only for a DesktopSupport
+ * instance constructed with allowSystemInput:true. It is never merged into SUPPORT_TOOLS, so the
+ * default whitelist/ceiling remains unchanged. wpm_key/clipboard injection stay absent.
+ */
+export const SYSTEM_INPUT_OPT_IN_TOOLS: Record<string, { worstLevel: number; why: string }> = {
+  ...Object.fromEntries(Object.entries(SUPPORT_TOOLS).filter(([name]) => name !== 'wpm_key')),
+  wpm_mouse: { worstLevel: 1, why: 'explicit L1 opt-in: click a patternless owned native dialog button' },
+}
+
+/** Complete sidecar gates for the explicit opt-in. The host ceiling and precheck are separate; this
+ * only travels after the user enabled BCD's dialogSystemInput / DesktopSupport allowSystemInput. */
+export const SYSTEM_INPUT_ENV: Record<string, string> = {
+  WPM_POLICY: 'full',
+  WPM_TAKEOVER_ALLOWED: '1',
+  WPM_MOUSE_INJECT_ALLOWED: '1',
+  WPM_REQUIRE_SYSTEM_INPUT_APPROVAL: '0',
+  WPM_MCP_SYSTEM_INPUT: 'allow',
+  WPM_TAKEOVER_ARM_MS: '100',
+  WPM_OVERLAY: '1',
+  WPM_SETTLE_MS: '100',
+}
+
 export interface SupportCall {
   tool: string
   args?: Record<string, unknown>
+}
+
+/**
+ * WPM 0.40.0 exposes ONE MCP tool named `wpm` whose `action` argument selects the old
+ * per-action surface (`wpm_windows` -> {action:'windows'}, ...). The browser-side names stay
+ * stable because they are the policy whitelist vocabulary; only the wire call is translated.
+ */
+export function toWpmToolCall(tool: string, args: Record<string, unknown> = {}): { name: 'wpm'; arguments: Record<string, unknown> } {
+  const action = tool.startsWith('wpm_') ? tool.slice(4) : tool
+  return { name: 'wpm', arguments: { ...args, action } }
 }
 
 export interface SupportResult {
@@ -95,6 +129,10 @@ export interface SupportResult {
   text?: string
   /** The sidecar's structured result, when it had one. */
   data?: unknown
+  /** Loudness the sidecar/action reports as actually used (1 = L1 system input). */
+  level?: number
+  takeover?: boolean
+  foregroundTaken?: boolean
 }
 
 /** One line per call. The audit lives in the caller (task_46 wires it): this module only hands over
@@ -109,21 +147,43 @@ export interface SupportAuditRow {
   refusal?: SupportRefusal
   worstLevel: number
   ceiling: number
+  level?: number
+  takeover?: boolean
+  foregroundTaken?: boolean
 }
 
 export interface ResolvedBinary {
   command: string
   args: string[]
   /** How it was found, for the refusal text: a wrong PATH is the usual reason a sidecar is missing. */
-  source: 'env' | 'path-shim' | 'path-exe'
+  source: 'env' | 'config' | 'installed' | 'path-shim' | 'path-exe'
+}
+
+export interface ResolveOptions {
+  /** Plugin-configured WPM binary (below explicit / DSH_WPM_MCP, above installed and PATH). */
+  configuredBinary?: string
+  /** Package dirs to check for host-installed dsh-windows-parallel-mcp; tests inject, default walks from this module. */
+  installedCandidates?: string[]
+  /** Node executable used to run an installed .js/.mjs bin entry (default process.execPath). */
+  nodeExecutable?: string
+  platform?: NodeJS.Platform
 }
 
 export interface DesktopSupportOptions {
-  /** Absolute path or command name. Defaults to `DSH_WPM_MCP`, then `wpm-mcp` on PATH. */
+  /** Explicit absolute path or command name; beats DSH_WPM_MCP, configuredBinary, host-installed WPM and PATH. */
   binary?: string
+  /** Configured WPM binary; never read from page content. */
+  configuredBinary?: string
+  /** Candidate host-installed package dirs (tests inject). */
+  installedCandidates?: string[]
+  /** Node executable for installed .js/.mjs bin entries. */
+  nodeExecutable?: string
   env?: Record<string, string | undefined>
   /** The caller's policy ceiling (1..4, 1 = loudest). Defaults to DEFAULT_CEILING. */
   ceiling?: number
+  /** Explicit L1 opt-in: adds wpm_mouse to this instance only, defaults ceiling to 1 and passes
+   *  the complete WPM takeover/mouse/approval env gates to the sidecar. Default false. */
+  allowSystemInput?: boolean
   /** Who is asking. Stamped on every result so a human reading the panel knows the origin. */
   caller?: string
   /** Handshake + per-call budget. */
@@ -152,17 +212,19 @@ export function isAllowedTool(tool: string): boolean {
 export function policyVerdict(
   tool: string,
   ceiling: number,
+  tools: Record<string, { worstLevel: number; why: string }> = SUPPORT_TOOLS,
 ): { ok: true; worstLevel: number } | { ok: false; refusal: SupportRefusal; text: string } {
-  if (!isAllowedTool(tool)) {
+  const allowed = Object.prototype.hasOwnProperty.call(tools, tool)
+  if (!allowed) {
     return {
       ok: false,
       refusal: SUPPORT_DENIED,
       text:
         `${SUPPORT_DENIED}: ${tool} is not on the support whitelist. ` +
-        `Allowed: ${Object.keys(SUPPORT_TOOLS).sort().join(', ')}`,
+        `Allowed: ${Object.keys(tools).sort().join(', ')}`,
     }
   }
-  const worstLevel = SUPPORT_TOOLS[tool].worstLevel
+  const worstLevel = tools[tool].worstLevel
   if (worstLevel < ceiling) {
     return {
       ok: false,
@@ -175,31 +237,149 @@ export function policyVerdict(
   return { ok: true, worstLevel }
 }
 
+export interface SupportPrecheckOk {
+  ok: true
+  ceiling: number
+  worstLevel: number
+  tools: string[]
+}
+
+export interface SupportPrecheckRefused {
+  ok: false
+  refusal: SupportRefusal
+  /** The first tool in the batch that cannot run under this ceiling. */
+  tool: string
+  /** All tools the batch wanted, in order, for the refusal text. */
+  tools: string[]
+  text: string
+}
+
+export type SupportPrecheck = SupportPrecheckOk | SupportPrecheckRefused
+
+/**
+ * Validate a WHOLE scenario up front: every tool must be whitelisted and within the ceiling.
+ * No spawn, no UI: a single wpm_key (or any unlisted tool) in the batch refuses the batch with
+ * zero side effects. That is the difference between "the second step was denied after the first
+ * click landed" and "nothing happened at all".
+ */
+export function precheckSupportBatch(
+  calls: readonly (SupportCall | string)[],
+  ceiling: number,
+  tools: Record<string, { worstLevel: number; why: string }> = SUPPORT_TOOLS,
+): SupportPrecheck {
+  const names = calls.map((call) => (typeof call === 'string' ? call : call.tool))
+  let worstLevel = 0
+  for (const tool of names) {
+    const verdict = policyVerdict(tool, ceiling, tools)
+    if (!verdict.ok) {
+      return {
+        ok: false,
+        refusal: verdict.refusal,
+        tool,
+        tools: names,
+        text: `batch precheck refused before any spawn or UI action: ${verdict.text}`,
+      }
+    }
+    worstLevel = Math.max(worstLevel, verdict.worstLevel)
+  }
+  return { ok: true, ceiling, worstLevel, tools: names }
+}
+
 const WIN_EXTS = ['.cmd', '.bat', '.exe', '']
 
 /**
- * Find the sidecar binary. Pure (given an env map) so the "is it installed" answer is testable
- * without a desktop session:
- *   DSH_WPM_MCP / opts.binary  -> used as-is;
- *   otherwise                  -> `wpm-mcp` looked up on PATH, preferring a Windows shim
- *                                 (`.cmd` needs `cmd.exe` to run, `.exe` does not).
- * Returns null when nothing matched -- the caller turns that into `support_unavailable`.
+ * Candidate package dirs for the host-installed WPM. Derived ONLY from this module's own location
+ * (never from page content): walking up from the installed lib/ lands in the profile's
+ * node_modules, where dsh-windows-parallel-mcp sits beside dsh-browser-cdp. In the monorepo source
+ * tree the same walk reaches mine-dsh-plugins/dsh-windows-parallel-mcp.
+ */
+function defaultInstalledCandidates(): string[] {
+  const out: string[] = []
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url))
+    for (let i = 0; i < 6; i++) {
+      out.push(join(dir, 'node_modules', 'dsh-windows-parallel-mcp'))
+      out.push(join(dir, 'dsh-windows-parallel-mcp'))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    /* non-file module: no location-derived candidates */
+  }
+  return out
+}
+
+/** Wrap a command path for this platform: .cmd/.bat via ComSpec, .js/.mjs via Node when installed. */
+function runCommand(
+  commandPath: string,
+  source: ResolvedBinary['source'],
+  win: boolean,
+  env: Record<string, string | undefined>,
+  opts: ResolveOptions,
+): ResolvedBinary {
+  if (win && /\.(cmd|bat)$/i.test(commandPath)) {
+    return { command: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', `"${commandPath}"`], source }
+  }
+  if (source === 'installed' && /\.(mjs|cjs|js)$/i.test(commandPath)) {
+    return { command: opts.nodeExecutable ?? process.execPath, args: [commandPath], source }
+  }
+  return { command: commandPath, args: [], source }
+}
+
+/**
+ * The `bin.wpm-mcp` entry of an installed dsh-windows-parallel-mcp package. A published bin may be
+ * a string or a map; an .mjs entry is run with Node (Windows cannot spawn .mjs directly).
+ */
+function installedBinary(pkgDir: string, env: Record<string, string | undefined>, opts: ResolveOptions, win: boolean): ResolvedBinary | null {
+  const pkgJson = join(pkgDir, 'package.json')
+  if (!existsSync(pkgJson)) return null
+  let pkg: { bin?: unknown }
+  try {
+    pkg = JSON.parse(readFileSync(pkgJson, 'utf8')) as { bin?: unknown }
+  } catch {
+    return null
+  }
+  const bin = pkg.bin
+  const rel =
+    typeof bin === 'string'
+      ? bin
+      : bin && typeof bin === 'object' && typeof (bin as Record<string, unknown>)['wpm-mcp'] === 'string'
+        ? ((bin as Record<string, unknown>)['wpm-mcp'] as string)
+        : ''
+  if (!rel.trim()) return null
+  const entry = resolvePath(pkgDir, rel.trim())
+  if (!existsSync(entry)) return null
+  return runCommand(entry, 'installed', win, env, opts)
+}
+
+/**
+ * Find the sidecar binary. Pure (given an env map and options) so the "is it installed" answer is
+ * testable without a desktop session. Precedence (the plan's order):
+ *   1. explicit override: opts.binary, else env DSH_WPM_MCP (legacy override);
+ *   2. configuredBinary (plugin config; never from the page);
+ *   3. host-installed dsh-windows-parallel-mcp -> package.json bin.wpm-mcp;
+ *   4. `wpm-mcp` on PATH, preferring a real .exe over a .cmd shim on Windows;
+ *   otherwise null -> caller answers support_unavailable with an actionable text.
  */
 export function resolveBinary(
   env: Record<string, string | undefined>,
   explicit?: string,
+  opts: ResolveOptions = {},
 ): ResolvedBinary | null {
-  const direct = explicit ?? env.DSH_WPM_MCP
-  if (direct && direct.trim()) {
-    const command = direct.trim()
-    // A `.cmd`/`.bat` shim is not executable by Node on Windows: it needs the command interpreter.
-    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) {
-      return { command: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', command], source: 'env' }
-    }
-    return { command, args: [], source: 'env' }
+  const win = (opts.platform ?? process.platform) === 'win32'
+  const direct = (explicit ?? '').trim() || (env.DSH_WPM_MCP ?? '').trim()
+  if (direct) return runCommand(direct, 'env', win, env, opts)
+
+  const configured = (opts.configuredBinary ?? '').trim()
+  if (configured) return runCommand(configured, 'config', win, env, opts)
+
+  const candidates = opts.installedCandidates ?? defaultInstalledCandidates()
+  for (const pkgDir of candidates) {
+    const found = installedBinary(pkgDir, env, opts, win)
+    if (found) return found
   }
 
-  const win = process.platform === 'win32'
   const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)
   const exts = win ? WIN_EXTS : ['']
   let shim: ResolvedBinary | null = null
@@ -287,6 +467,8 @@ export class DesktopSupport {
   readonly caller: string
   readonly ceiling: number
   private readonly opts: DesktopSupportOptions
+  private readonly tools: Record<string, { worstLevel: number; why: string }>
+  private readonly allowSystemInput: boolean
   private transport: Transport | null = null
   private pending = new Map<number, (msg: RpcMessage) => void>()
   private seq = 0
@@ -297,12 +479,31 @@ export class DesktopSupport {
   constructor(opts: DesktopSupportOptions = {}) {
     this.opts = opts
     this.caller = opts.caller ?? 'bcdp'
-    this.ceiling = opts.ceiling ?? DEFAULT_CEILING
+    this.allowSystemInput = opts.allowSystemInput === true
+    this.tools = this.allowSystemInput ? SYSTEM_INPUT_OPT_IN_TOOLS : SUPPORT_TOOLS
+    this.ceiling = opts.ceiling ?? (this.allowSystemInput ? 1 : DEFAULT_CEILING)
   }
 
   /** Whether a sidecar could be found at all, without spawning it. */
   available(): boolean {
-    return resolveBinary(this.opts.env ?? process.env, this.opts.binary) !== null
+    return resolveBinary(this.opts.env ?? process.env, this.opts.binary, this.resolveOptions()) !== null
+  }
+
+  private resolveOptions(): ResolveOptions {
+    return {
+      ...(this.opts.configuredBinary !== undefined ? { configuredBinary: this.opts.configuredBinary } : {}),
+      ...(this.opts.installedCandidates !== undefined ? { installedCandidates: this.opts.installedCandidates } : {}),
+      ...(this.opts.nodeExecutable !== undefined ? { nodeExecutable: this.opts.nodeExecutable } : {}),
+    }
+  }
+
+  /**
+   * Wholesale policy precheck for one scenario. NO whitelist/policy verdict may escape it: if ANY
+   * step is refused the caller gets a refusal BEFORE this channel is spawned or any UI action runs.
+   * Read-only (no spawn, no audit row); the caller decides what to do with the verdict.
+   */
+  precheck(calls: readonly (SupportCall | string)[]): SupportPrecheck {
+    return precheckSupportBatch(calls, this.ceiling, this.tools)
   }
 
   async call(call: SupportCall): Promise<SupportResult> {
@@ -313,7 +514,7 @@ export class DesktopSupport {
       origin: this.opts.origin,
       reason: this.opts.reason,
     }
-    const verdict = policyVerdict(call.tool, this.ceiling)
+    const verdict = policyVerdict(call.tool, this.ceiling, this.tools)
     if (!verdict.ok) {
       this.audit({ tool: call.tool, ok: false, refusal: verdict.refusal, worstLevel: -1 })
       return { ...base, ok: false, refusal: verdict.refusal, text: verdict.text }
@@ -326,7 +527,7 @@ export class DesktopSupport {
       return { ...base, ok: false, refusal: notReady.refusal, text: notReady.text }
     }
 
-    const reply = await this.request('tools/call', { name: call.tool, arguments: call.args ?? {} })
+    const reply = await this.request('tools/call', toWpmToolCall(call.tool, call.args ?? {}))
     if (!reply) {
       const text = `${SUPPORT_FAILED}: the sidecar did not answer ${call.tool}${this.deadDetail ? ` (${this.deadDetail})` : ''}`
       this.audit({ tool: call.tool, ok: false, refusal: SUPPORT_FAILED, worstLevel: verdict.worstLevel })
@@ -339,13 +540,34 @@ export class DesktopSupport {
     }
 
     const { text, data, isError } = unpackToolResult(reply.result)
-    this.audit({ tool: call.tool, ok: !isError, worstLevel: verdict.worstLevel })
+    const structured = data && typeof data === 'object' ? data as { ok?: unknown; refusal?: unknown; text?: unknown; level?: unknown; takeover?: unknown; focusTaken?: unknown; foregroundTaken?: unknown } : undefined
+    const refused = isError || structured?.ok === false
+    const body = text !== '' ? text : typeof structured?.text === 'string' ? structured.text : ''
+    const rawLevel = structured?.level
+    let level = typeof rawLevel === 'number' ? rawLevel : typeof rawLevel === 'string' && /^L?1$/i.test(rawLevel) ? 1 : undefined
+    if (level === undefined) {
+      const fromText = /\blevel=L(\d)\b/.exec(body)
+      if (fromText) level = Number(fromText[1])
+    }
+    const takeoverRaw = structured?.takeover
+    const hasTakeover = takeoverRaw !== undefined
+    const takeover = takeoverRaw === true || takeoverRaw === 'true' || takeoverRaw === 'on'
+    const fgRaw = structured?.foregroundTaken ?? structured?.focusTaken
+    const hasFg = fgRaw !== undefined
+    const foregroundTaken = fgRaw === true || fgRaw === 'true'
+    const meta = {
+      ...(level !== undefined ? { level } : {}),
+      ...(hasTakeover ? { takeover } : {}),
+      ...(hasFg ? { foregroundTaken } : {}),
+    }
+    this.audit({ tool: call.tool, ok: !refused, worstLevel: verdict.worstLevel, ...meta })
     return {
       ...base,
-      ok: !isError,
-      ...(isError ? { refusal: SUPPORT_FAILED } : {}),
-      text,
+      ok: !refused,
+      ...(refused ? { refusal: SUPPORT_FAILED } : {}),
+      text: body,
       data,
+      ...meta,
     }
   }
 
@@ -374,21 +596,26 @@ export class DesktopSupport {
 
   /** Start the child and complete the MCP handshake. Resolves to null on success, or a refusal. */
   private async start(): Promise<{ refusal: SupportRefusal; text: string } | null> {
-    const resolved = resolveBinary(this.opts.env ?? process.env, this.opts.binary)
+    const resolved = resolveBinary(this.opts.env ?? process.env, this.opts.binary, this.resolveOptions())
     if (!resolved) {
       return {
         refusal: SUPPORT_UNAVAILABLE,
         text:
-          `${SUPPORT_UNAVAILABLE}: no wpm-mcp on PATH and no DSH_WPM_MCP override. ` +
-          `The desktop side is not installed, so nothing was dispatched.`,
+          `${SUPPORT_UNAVAILABLE}: no wpm-mcp found. Checked explicit override / DSH_WPM_MCP, ` +
+          `configured binary, host-installed dsh-windows-parallel-mcp (package.json bin.wpm-mcp), then PATH. ` +
+          `Install the WPM plugin in this host profile or set DSH_WPM_MCP / the configured path; nothing was dispatched.`,
       }
     }
     const spawnFn = this.opts.spawn ?? nodeSpawn
+    const spawnEnv = this.allowSystemInput
+      ? { ...(this.opts.env ?? process.env), ...SYSTEM_INPUT_ENV }
+      : undefined
     let child: ReturnType<typeof nodeSpawn>
     try {
       child = spawnFn(resolved.command, resolved.args, {
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
+        ...(spawnEnv ? { env: spawnEnv } : {}),
       })
     } catch (err) {
       return {
@@ -486,7 +713,7 @@ export function unpackToolResult(result: unknown): {
 const channels = new Map<string, DesktopSupport>()
 
 export function desktopSupport(opts: DesktopSupportOptions = {}): DesktopSupport {
-  const key = `${opts.caller ?? 'bcdp'}|${opts.ceiling ?? DEFAULT_CEILING}|${opts.binary ?? ''}|${opts.origin ?? ''}`
+  const key = `${opts.caller ?? 'bcdp'}|${opts.ceiling ?? DEFAULT_CEILING}|${opts.binary ?? ''}|${opts.origin ?? ''}|${opts.allowSystemInput === true ? 'sys' : 'std'}`
   const hit = channels.get(key)
   if (hit) return hit
   const created = new DesktopSupport({

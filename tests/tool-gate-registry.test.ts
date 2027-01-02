@@ -9,7 +9,7 @@ import {
   pulseSession,
   type GatePolicy,
 } from "../src/toolGate.ts";
-import { createLocalRegistry, createToolSink, pulseAgent, safeAgents, type ScopedRegistry, type SinkCtx } from "../src/toolSink.ts";
+import { createLocalRegistry, createToolSink, pulseAgent, safeAgents, syncExistingAgents, type ScopedRegistry, type SinkCtx, type ToolSink } from "../src/toolSink.ts";
 
 /**
  * 注册面三路分派（src/toolSink.ts）。
@@ -279,6 +279,77 @@ describe("safeAgents — 未 inject 的服务读一下就抛", () => {
     expect(safeAgents({ agents: svc })).toBe(svc);
     expect(safeAgents({})).toBeUndefined();
     expect(safeAgents(undefined)).toBeUndefined();
+  });
+
+  it("DSH 0.4：未 inject 时通过 ctx.get('agents') 读取可选服务", () => {
+    const svc = { list: () => [{ id: "agent-A" }] };
+    const ctx = {
+      get(name: string) {
+        expect(name).toBe("agents");
+        return svc;
+      },
+      get agents(): never {
+        throw new Error('cannot get property "agents" without inject');
+      },
+    };
+    expect(safeAgents(ctx)).toBe(svc);
+  });
+
+  it("ctx.get 抛错或返回空值时回退旧宿主的属性读取", () => {
+    const svc = { get: () => ({ id: "agent-A" }) };
+    const legacy = { get: () => undefined, agents: svc };
+    expect(safeAgents(legacy)).toBe(svc);
+    const throwingGet = {
+      get() {
+        throw new Error("not ready");
+      },
+      agents: svc,
+    };
+    expect(safeAgents(throwingGet)).toBe(svc);
+  });
+});
+
+describe("syncExistingAgents — 安装/热重载时已存活的 Agent 也要拿到入口面", () => {
+  it("把入口面同步给 agents.list() 里的每个已存活 Agent", () => {
+    const h = fakeCtx({});
+    const { registry, sets } = fakeRegistry();
+    h.setInclude(() => () => undefined);
+    const policy = P({ injection: "lazy" });
+    const sink = createToolSink(h.ctx, false, (d) => namesAtDepth(NAMES, d, policy), () => registry);
+    sink.bind();
+    const a = { id: "agent-existing-a" };
+    const b = { id: "agent-existing-b" };
+    syncExistingAgents(sink, { get: (name: string) => (name === "agents" ? { list: () => [a, b] } : undefined) }, namesAtDepth(NAMES, 0, policy));
+    expect(sets.map((entry) => entry.agent)).toEqual([a, b]);
+    expect(sets[0]!.names).toEqual([ALLOW_ENTRY]);
+    expect(sets[1]!.names).toEqual([ALLOW_ENTRY]);
+  });
+
+  it("agents 服务缺席、list 抛错或返回非数组时安静跳过", () => {
+    const h = fakeCtx({});
+    const { registry, sets } = fakeRegistry();
+    h.setInclude(() => () => undefined);
+    const sink = createToolSink(h.ctx, false, () => NAMES, () => registry);
+    sink.bind();
+    const names = [ALLOW_ENTRY];
+    expect(() => syncExistingAgents(sink, {}, names)).not.toThrow();
+    expect(() => syncExistingAgents(sink, { get: () => ({ list: () => { throw new Error("boom"); } }) }, names)).not.toThrow();
+    expect(() => syncExistingAgents(sink, { get: () => ({ list: () => ({ not: "an array" }) }) }, names)).not.toThrow();
+    expect(sets).toHaveLength(0);
+  });
+
+  it("只在 registry 路径生效；其它路径不调用 sync", () => {
+    const synced: unknown[] = [];
+    const fakeSink = (mode: ToolSink["mode"]): ToolSink => ({
+      mode,
+      register: () => () => undefined,
+      bind: () => undefined,
+      sync: (agent) => { synced.push(agent); },
+    });
+    const live = { get: () => ({ list: () => [{ id: "agent-A" }] }) };
+    syncExistingAgents(fakeSink("when"), live, [ALLOW_ENTRY]);
+    syncExistingAgents(fakeSink("legacy"), live, [ALLOW_ENTRY]);
+    expect(synced).toHaveLength(0);
   });
 });
 

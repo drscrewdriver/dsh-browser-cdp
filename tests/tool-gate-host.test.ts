@@ -110,3 +110,29 @@ describe("legacy host degrades loudly (R5)", () => {
     expect(text).toMatch(/depth=/);
   });
 });
+
+describe("DSH 0.4 registry host: existing Agents receive the entry face on mount", () => {
+  it("apply() publishes the entry face to agents.list() after tools are registered", () => {
+    const h = makeHarness();
+    const existing = agentOf("existing");
+    const included: Array<{ getAll(scope?: unknown): { name?: string }[] }> = [];
+    // 0.4 宿主形态：tools.include(registry) 存在、无 when 解析器 → registry 路径。
+    (h.ctx as unknown as { tools: unknown }).tools = {
+      register: (tool: ToolHandle) => {
+        h.registered.push(tool.name);
+        h.handles.set(tool.name, tool);
+        return () => {};
+      },
+      include: (registry: { getAll(scope?: unknown): { name?: string }[] }) => {
+        included.push(registry);
+        return () => {};
+      },
+    };
+    // 0.4 的可选服务读取：属性读取会抛，ctx.get('agents') 是唯一入口。
+    (h.ctx as unknown as { get: (name: string) => unknown }).get = (name: string) =>
+      name === "agents" ? { list: () => [existing] } : undefined;
+    apply(h.ctx, {} as never);
+    expect(included).toHaveLength(1);
+    expect(included[0]!.getAll(existing).map((t) => t.name)).toEqual(["bcdp_help"]);
+  });
+});

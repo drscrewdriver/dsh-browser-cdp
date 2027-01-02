@@ -61,7 +61,7 @@ import { installSettingsAuto, registerSettingsBridge } from './settings.ts'
 import { judgeConfigured, tierOfTool, tierOpen, toolAllowed, unknownTieredTools, type TierPolicy } from './toolTiers.ts'
 import { kindSupportsTool } from './toolKinds.ts'
 import { anyUnlocked, createGateState, describeGate, gateAllows, hostScopedRegistries, hostSupportsWhen, namesAtDepth, pruneSessions, pulseSession, type GateAgent, type GatePolicy } from './toolGate.ts'
-import { createToolSink, pulseAgent, safeAgents, type SinkCtx, type ToolSink } from './toolSink.ts'
+import { createToolSink, pulseAgent, safeAgents, syncExistingAgents, type LiveAgents, type SinkCtx, type ToolSink } from './toolSink.ts'
 import { getSharedFfmpegInstallationManager } from './ffmpeg-installation.ts'
 import { SENTINEL, j, str, num, bool, readAll, SAFE_FN, safeEvalWrap } from './util.ts'
 import { dshHomePath } from './dsh-home.ts'
@@ -4164,7 +4164,7 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
   const namesFor = (depth: number): string[] => namesAtDepth(toolHandles.keys(), depth, gatePolicy())
 
   /** 取宿主 `agents` 服务；未 inject 时读属性会抛，交给 safeAgents 兜住（见 toolSink.ts）。 */
-  const agentsOf = (): { get?(id: string): unknown } | undefined => safeAgents(ctx)
+  const agentsOf = (): LiveAgents | undefined => safeAgents(ctx)
 
   /**
    * 注册面分派（A when / B registry / C legacy）。判据与失败方向都在
@@ -4360,6 +4360,10 @@ export function apply(ctx: EgoContext, config: RawConfig = {}): void {
         `${(error as Error).message}`,
     )
   }
+  // B 路径：agent/created 只管订阅后的新 Agent；安装/热重载时已存在的 Agent
+  // 也要拿到入口面，否则本会话会「插件 active、工具却不在清单里」。必须在
+  // 全部入口工具注册完成后再 set()，否则本地注册表会以 unregistered 拒绝。
+  syncExistingAgents(sink, ctx, namesFor(0))
   // 注入面与分级表自检：出现表上没登记的名—= 它落到了默认 extended，lazy 模式
   // 下会被悄悄延后注入。测试拦在前面，这条 warn 负责漏网时看得见—
   {

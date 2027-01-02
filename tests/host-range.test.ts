@@ -82,10 +82,11 @@ describe("engines.dsh 是双侧窗口 >=0.1.0-rc.2 <0.5.0-0", () => {
     expect(admits(r, "0.5.0")).toBe(false);
   });
 
-  it("dshReleases 显式登记 0.3 的两条（experimental）", () => {
+  it("dshReleases 显式登记 0.3 的两条与 0.4.0-alpha.1（experimental）", () => {
     const rel = RANGE.dsh.compatibility.dshReleases;
     expect(rel["0.3.0-alpha.1"]).toBe("experimental");
     expect(rel["0.3.0-rc.1"]).toBe("experimental");
+    expect(rel["0.4.0-alpha.1"]).toBe("experimental");
     // 已实测的 0.2 线仍是 compatible。
     expect(rel["0.2.1-rc.5 || 0.2.2-rc.1"]).toBe("compatible");
   });

@@ -33,7 +33,7 @@
  *   - import is a one-shot snapshot, never a continuous sync.
  */
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFile as execFileCb } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
@@ -390,6 +390,63 @@ async function restoreIfWiped(profileDir: string, backup: BackupInfo | null): Pr
   }
 }
 
+// ── crash-mark normalization (issue #68) ────────────────────────────────────
+//
+// The headless instance boots the REAL profile — ABE forces it (see header),
+// so isolation-by-copy is not an option. Any death WITHOUT graceful shutdown
+// leaves the profile with an unclean-exit mark (`profile.exit_type=Crashed` /
+// `profile.exited_cleanly=false`), and the NEXT normal browser launch enters
+// crash recovery: extensions get reset, site sessions drop, sync rebuilds
+// (observed on Edge 159 / Windows 11, issue #68 — both via our taskkill /F
+// escalation and via the user ending the host task, which skips finally
+// entirely). After OUR instance is confirmed dead, restore the two keys to
+// the values a graceful shutdown would have written, so the next launch does
+// not enter recovery. Best-effort: never throws, never touches other keys.
+// A mark from the USER's own browser crash is deliberately NOT masked here —
+// it is only reported (previousExitUnclean), because hiding a real crash
+// would hide a real problem.
+
+/** Pure: does this Preferences JSON carry an unclean-exit mark? Garbage → false. */
+export function prefsCarryCrashMark(prefsJson: string): boolean {
+  try {
+    const j = JSON.parse(prefsJson) as { profile?: { exit_type?: unknown; exited_cleanly?: unknown } }
+    return j.profile?.exit_type === 'Crashed' || j.profile?.exited_cleanly === false
+  } catch {
+    return false
+  }
+}
+
+/** Pure: normalized JSON with the clean-exit keys restored, or null when there is nothing to change (also on garbage input). */
+export function normalizeExitMarkJson(prefsJson: string): string | null {
+  try {
+    const j = JSON.parse(prefsJson) as { profile?: Record<string, unknown> }
+    if (!j.profile || typeof j.profile !== 'object') return null
+    const p = j.profile
+    if (p.exit_type !== 'Crashed' && p.exited_cleanly !== false) return null
+    p.exit_type = 'Normal'
+    p.exited_cleanly = true
+    return JSON.stringify(j)
+  } catch {
+    return null
+  }
+}
+
+/** Best-effort: normalize <profileDir>/Preferences in place (atomic tmp+rename). Returns true when the file changed. */
+export async function normalizeExitMark(profileDir: string): Promise<boolean> {
+  const file = join(profileDir, 'Preferences')
+  try {
+    const raw = await readFile(file, 'utf8')
+    const next = normalizeExitMarkJson(raw)
+    if (next === null) return false
+    const tmp = `${file}.ego-normalize-${process.pid}`
+    await writeFile(tmp, next, 'utf8')
+    await rename(tmp, file)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // ── main flow ───────────────────────────────────────────────────────────────
 
 export interface LoginImportOptions {
@@ -432,6 +489,10 @@ export interface LoginImportReport {
   closedSource?: boolean
   /** True when the source cookie store lost rows during the session and was restored from the pre-boot backup. */
   restoredFromBackup?: boolean
+  /** True when the source profile carried an unclean-exit mark from a PREVIOUS session (issue #68). Reported, never masked here — the next normal browser launch would enter crash recovery. */
+  previousExitUnclean?: boolean
+  /** True when this session's headless instance died and the profile's clean-exit keys were restored afterwards (issue #68), so the next normal launch does not enter crash recovery. */
+  exitMarkNormalized?: boolean
   /** Domain → cookie count. Values never leave this module. */
   domains?: { domain: string; cookies: number }[]
   error?: string
@@ -483,6 +544,15 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
     return { ok: false, error: `cannot read ${browser.label} Local State: ${(err as Error)?.message || err}` }
   }
 
+  // Issue #68 honesty: REPORT (never mask) a previous unclean exit on the
+  // source profile — the user's next normal browser launch would enter crash
+  // recovery. We do not normalize here: the mark may come from the user's own
+  // browser crash, and hiding it would hide a real problem.
+  let previousExitUnclean = false
+  try {
+    previousExitUnclean = prefsCarryCrashMark(await readFile(join(profile.dir, 'Preferences'), 'utf8'))
+  } catch { /* no Preferences yet — nothing to report */ }
+
   // ── the source browser must be CLOSED ────────────────────────────────────
   // ABE (Chrome/Edge 127+) binds cookie decryption to the genuine binary AND
   // the original profile location — booting a copied profile yields zero
@@ -529,8 +599,10 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
     // the default user-data-dir (string compare, alias passes), while ABE
     // resolves the junction to the genuine profile location (decryption
     // works). The only writes to the profile are what a normal headless boot
-    // performs; Browser.close in finally keeps the shutdown graceful so no
-    // crash-restore mark is earned.
+    // performs. Browser.close in finally keeps the shutdown graceful on the
+    // normal path — but a force-kill (our taskkill /F escalation, or the user
+    // ending the host task) still earns an unclean-exit mark, which finally
+    // then normalizes afterwards (issue #68).
     linkDir = join(tmpdir(), `ego-login-import-${process.pid}-${Date.now()}`)
     await symlink(browser.userDataDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
     // A previous import's instance may still be draining (Browser.close flushes
@@ -626,9 +698,13 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
         tail = srcHandle?.collected?.stderr?.readFrom(0).text ?? ''
       } catch { /* no collected surface on this shell */ }
       tail = tail.slice(-500)
-      return { ok: false, closedSource, error: `${browser.label} headless instance exited early (code=${earlyExit.exitCode ?? 'null'}, signal=${earlyExit.signal ?? 'none'})${tail ? `: ${tail}` : ''} — a lingering background instance may have swallowed the throwaway debug port` }
+      pendingReport = { ok: false, closedSource, error: `${browser.label} headless instance exited early (code=${earlyExit.exitCode ?? 'null'}, signal=${earlyExit.signal ?? 'none'})${tail ? `: ${tail}` : ''} — a lingering background instance may have swallowed the throwaway debug port` }
+      return pendingReport
     }
-    if (port === null) return { ok: false, closedSource, error: `${browser.label} headless instance did not expose a DevTools port within ${timeoutMs}ms (another instance may be holding the profile)` }
+    if (port === null) {
+      pendingReport = { ok: false, closedSource, error: `${browser.label} headless instance did not expose a DevTools port within ${timeoutMs}ms (another instance may be holding the profile)` }
+      return pendingReport
+    }
 
     tempCdp = await connectCdp(await browserWsUrl(port), 5000)
     // The DevTools endpoint comes up BEFORE the cookie store finishes loading
@@ -649,7 +725,7 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
     const domainStats = [...byDomain.entries()].map(([domain, cookies]) => ({ domain, cookies })).sort((a, b) => b.cookies - a.cookies)
 
     if (opts.dryRun) {
-      pendingReport = { ok: true, source: browser.label, profile: profile.dirName, dryRun: true, closedSource, totalRead: all.length, matched: matched.length, written: 0, domains: domainStats }
+      pendingReport = { ok: true, source: browser.label, profile: profile.dirName, dryRun: true, closedSource, totalRead: all.length, matched: matched.length, written: 0, domains: domainStats, previousExitUnclean }
       return pendingReport
     }
 
@@ -661,7 +737,8 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
       if (typeof bj.port !== 'number' || bj.port <= 0) throw new Error('no port in browser.json')
       egoPort = bj.port
     } catch {
-      return { ok: false, closedSource, error: 'agent browser is not running (no browser.json) — call ego_status or any ego_* tool first, then retry the import' }
+      pendingReport = { ok: false, closedSource, error: 'agent browser is not running (no browser.json) — call ego_status or any ego_* tool first, then retry the import' }
+      return pendingReport
     }
     egoCdp = await connectCdp(await browserWsUrl(egoPort), 5000)
 
@@ -671,10 +748,11 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
       await egoCdp.client.call('Storage.setCookies', { cookies: params.slice(i, i + BATCH) })
       written += Math.min(BATCH, params.length - i)
     }
-    pendingReport = { ok: true, source: browser.label, profile: profile.dirName, dryRun: false, closedSource, totalRead: all.length, matched: matched.length, written, domains: domainStats }
+    pendingReport = { ok: true, source: browser.label, profile: profile.dirName, dryRun: false, closedSource, totalRead: all.length, matched: matched.length, written, domains: domainStats, previousExitUnclean }
     return pendingReport
   } catch (err) {
-    return { ok: false, error: String((err as Error)?.message || err) }
+    pendingReport = { ok: false, error: String((err as Error)?.message || err) }
+    return pendingReport
   } finally {
     // Every exit path: close CDP sockets, gracefully shut down the headless
     // source instance (Browser.close — no crash-restore mark), then remove
@@ -714,6 +792,17 @@ export async function importLoginCookies(opts: LoginImportOptions, deps: { subpr
           }
           if (String(stdout).trim()) await Promise.race([srcHandle.done, sleep(5000)])
         } catch { /* ignore */ }
+      }
+    }
+    // Issue #68: our instance is now dead (graceful close or escalated kill).
+    // Restore the clean-exit keys so the user's next NORMAL browser launch
+    // does not enter crash recovery (extension reset / session drop / sync
+    // rebuild). Only when WE booted an instance this session — a mark from
+    // the user's own browser crash is left alone (reported via
+    // previousExitUnclean instead).
+    if (srcHandle) {
+      if (await normalizeExitMark(profile.dir)) {
+        if (pendingReport) pendingReport.exitMarkNormalized = true
       }
     }
     if (linkDir) { try { await rm(linkDir, { force: true }) } catch { /* ignore */ } }

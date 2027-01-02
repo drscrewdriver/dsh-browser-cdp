@@ -5,7 +5,7 @@
 # @bdd-anchor: ActiveSpaceTracker
 # @bdd-anchor: pageOverlayExpr
 # @bdd-anchor: waitForHumanScript
-# @bdd-hash: ec6a24786630
+# @bdd-hash: 591ce26dc7e2
 
 Feature: index
   作为本仓维护者

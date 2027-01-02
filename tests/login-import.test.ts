@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,9 @@ import {
   resolveEgoStateDir,
   browserWsUrl,
   importLoginCookies,
+  prefsCarryCrashMark,
+  normalizeExitMarkJson,
+  normalizeExitMark,
 } from "../src/login-import.ts";
 
 describe("chromiumCandidates / detectSystemBrowsers", () => {
@@ -233,6 +236,100 @@ describe("importLoginCookies early-exit forensics (issue #1-②)", () => {
     }
   }, 20_000);
 });
+// issue #68: the headless instance boots the REAL profile (ABE forces it).
+// A death without graceful shutdown earns an unclean-exit mark, and the next
+// normal browser launch enters crash recovery (extensions reset / sessions
+// drop). finally must normalize the mark after OUR instance is dead.
+describe("exit-mark normalization (issue #68)", () => {
+  it("prefsCarryCrashMark detects both unclean markers", () => {
+    expect(prefsCarryCrashMark(JSON.stringify({ profile: { exit_type: "Crashed" } }))).toBe(true);
+    expect(prefsCarryCrashMark(JSON.stringify({ profile: { exited_cleanly: false } }))).toBe(true);
+    expect(prefsCarryCrashMark(JSON.stringify({ profile: { exit_type: "Normal", exited_cleanly: true } }))).toBe(false);
+    expect(prefsCarryCrashMark(JSON.stringify({ profile: {} }))).toBe(false);
+    expect(prefsCarryCrashMark("{}")).toBe(false);
+    expect(prefsCarryCrashMark("not json")).toBe(false);
+  });
+
+  it("normalizeExitMarkJson restores the clean keys and keeps everything else", () => {
+    const raw = JSON.stringify({
+      profile: { exit_type: "Crashed", exited_cleanly: false, default_content_setting_values: { cookies: 1 } },
+      extensions: { settings: { "abc": { state: 100 } } },
+    });
+    const next = normalizeExitMarkJson(raw);
+    expect(next).not.toBeNull();
+    const j = JSON.parse(next!);
+    expect(j.profile.exit_type).toBe("Normal");
+    expect(j.profile.exited_cleanly).toBe(true);
+    // untouched neighbours survive byte-for-byte semantics
+    expect(j.profile.default_content_setting_values).toEqual({ cookies: 1 });
+    expect(j.extensions.settings.abc.state).toBe(100);
+  });
+
+  it("normalizeExitMarkJson returns null when there is nothing to change or input is garbage", () => {
+    expect(normalizeExitMarkJson(JSON.stringify({ profile: { exit_type: "Normal", exited_cleanly: true } }))).toBeNull();
+    expect(normalizeExitMarkJson("{}")).toBeNull();
+    expect(normalizeExitMarkJson("not json")).toBeNull();
+  });
+
+  it("normalizeExitMark rewrites the file in place and reports the change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bcdp-li-prefs-"));
+    try {
+      const file = join(dir, "Preferences");
+      writeFileSync(file, JSON.stringify({ profile: { exit_type: "Crashed", exited_cleanly: false } }));
+      expect(await normalizeExitMark(dir)).toBe(true);
+      const j = JSON.parse(readFileSync(file, "utf8"));
+      expect(j.profile.exit_type).toBe("Normal");
+      expect(j.profile.exited_cleanly).toBe(true);
+      // second call: nothing left to change
+      expect(await normalizeExitMark(dir)).toBe(false);
+      // missing file: best-effort false, never throws
+      rmSync(file);
+      expect(await normalizeExitMark(dir)).toBe(false);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("importLoginCookies normalizes the mark after an early-exit death (finally wiring)", async () => {
+    const ud = mkdtempSync(join(tmpdir(), "bcdp-li-ud-"));
+    const sd = mkdtempSync(join(tmpdir(), "bcdp-li-sd-"));
+    try {
+      writeFileSync(join(ud, "Local State"), JSON.stringify({ profile: { info_cache: { Default: { name: "P" } } } }));
+      // The profile carries the mark a force-killed probe would leave behind.
+      mkdirSync(join(ud, "Default"), { recursive: true });
+      const prefsFile = join(ud, "Default", "Preferences");
+      writeFileSync(prefsFile, JSON.stringify({ profile: { exit_type: "Crashed", exited_cleanly: false } }));
+      const deps = {
+        subprocess: {
+          spawn: (_spec: never) => ({
+            done: Promise.resolve({ exitCode: 1, signal: null }),
+            collected: { stderr: { readFrom: (_o: number) => ({ text: "" }) } },
+          }),
+        },
+      };
+      const res = await importLoginCookies(
+        {
+          browserOverride: { id: "chrome", label: "Fake Browser", exePath: join(ud, "fake.exe"), userDataDir: ud },
+          domains: ["x.example"],
+          stateDir: sd,
+          timeoutMs: 400,
+        } as never,
+        deps as never,
+      );
+      expect(res.ok).toBe(false); // early exit is still a failure
+      // The finally block must have normalized the mark even on this path.
+      expect(res.exitMarkNormalized).toBe(true);
+      const j = JSON.parse(readFileSync(prefsFile, "utf8"));
+      expect(j.profile.exit_type).toBe("Normal");
+      expect(j.profile.exited_cleanly).toBe(true);
+    } finally {
+      rmSync(ud, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true });
+    }
+  }, 20_000);
+});
+
 import { DARWIN_CHROME_BUNDLES, darwinChromeCandidates } from "../src/cdp/launcher.ts";
 
 describe("darwin candidates delegate to the launcher (T15)", () => {

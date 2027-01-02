@@ -6089,7 +6089,7 @@ function registerLoginImport(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
     defineTool({
       name: 'bcdp_login_import',
       description:
-        'Import login cookies from the system browser (Chrome/Edge/Brave) into the agent browser via CDP passthrough, so sites open logged in. Run dryRun first, then import explicit domains; logins persist in the profile. Cookie values are never shown.',
+        'Import login cookies from the system browser (Chrome/Edge/Brave) into the agent browser via CDP passthrough, so sites open logged in. Run dryRun first, then import explicit domains; logins persist in the profile. Cookie values are never shown. The source profile is mounted headless at its real location (App-Bound Encryption requires it); end the host gracefully after import — force-ending it mid-import can leave the browser crash-recovery mark.',
       parameters: {
         source: { type: 'string', description: 'chrome | edge | brave | auto (default auto).' },
         domains: { type: 'json', description: 'Domains to import, e.g. ["bilibili.com"] (subdomains included). Omit = all cookies; prefer an explicit list.' },
@@ -6115,6 +6115,10 @@ function registerLoginImport(ctx: EgoContext, cfg: EgoRuntimeConfig, reg: (tool:
             closedSource: { type: 'boolean' },
             /** Set when the source cookie store lost rows during the session and was restored from the pre-boot backup. */
             restoredFromBackup: { type: 'boolean' },
+            /** Set when the source profile carried an unclean-exit mark from a previous session (issue #68) — reported, never masked here. */
+            previousExitUnclean: { type: 'boolean' },
+            /** Set when this session's headless instance died and the profile's clean-exit keys were restored afterwards (issue #68). */
+            exitMarkNormalized: { type: 'boolean' },
             error: { type: 'string' },
           },
         },

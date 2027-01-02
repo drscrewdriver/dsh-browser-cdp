@@ -5,7 +5,7 @@
 # @bdd-anchor: detectSystemBrowsers
 # @bdd-anchor: BrowserProfile
 # @bdd-anchor: profilesFromLocalState
-# @bdd-hash: d2f50c557e8c
+# @bdd-hash: 9f14b7a57c4b
 
 Feature: login-import
   作为本仓维护者

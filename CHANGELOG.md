@@ -1,3 +1,14 @@
+## 1.38.2 (2027-01-02)
+
+**修复：login-import 的无头实例被强杀后，日常浏览器 profile 留下未干净退出标记，下次正常启动进入崩溃恢复——扩展被重置、全站登出、同步重建（issue #68）。** ABE（Chrome/Edge 127+）把 cookie 解密绑定到真实二进制与真实 profile 位置，复制 profile 解不出任何 cookie（已实证），所以无头实例只能挂载真实 `User Data`——这使「进程怎么死」成为安全问题：插件自己的 `taskkill /F` 升级分支、或用户在任务栏手动结束宿主任务（此时 `finally` 根本不执行），都会让 profile 带上 `profile.exit_type=Crashed` / `exited_cleanly=false` 标记；报告人在 Edge 159 / Windows 11 上实测到下一次正常启动据此进入恢复流程，扩展目录被清空、站点会话全部失效（书签/历史/密码仍在），约 3.5 分钟后同步才把扩展拉回。
+
+- **修复**：`src/login-import.ts` 新增 `prefsCarryCrashMark` / `normalizeExitMarkJson` / `normalizeExitMark`——`finally` 在确认本会话实例已死（优雅关闭或升级强杀）之后，把两个干净退出键还原为优雅关闭会写入的值（临时文件 + rename 原子写；best-effort 永不抛、只动这两个键）。报告新增 `exitMarkNormalized`。
+- **只报不遮**：导入前预检源 profile，若带有**上一次**会话的未干净标记，报告 `previousExitUnclean:true` 但**不**就地归一化——标记可能来自用户自己的浏览器崩溃，遮住它就等于遮住真问题。用户手动结束宿主导致的中途强杀无法在进程内归一化（`finally` 不执行），工具描述已披露该残余风险；下一次导入的预检会把它报出来。
+- **返回路径收口**：早退 / 无端口 / ego 未运行 / catch 四条返回统一经 `pendingReport`，`finally` 得以附加字段（与 `restoredFromBackup` 同机制）。
+- **披露**：`bcdp_login_import` 描述加注「源 profile 以无头方式挂载在真实位置（ABE 所必需）；导入后请优雅退出宿主，中途强杀可能留下崩溃恢复标记」；输出 schema 声明 `previousExitUnclean` / `exitMarkNormalized`。
+- 测试：`tests/login-import.test.ts` 新增 5 例——纯函数检测（两种标记 + 垃圾输入）、归一化保邻居键、文件就地改写与二次调用幂等、缺文件不抛；集成例断言**早退路径**下 `finally` 仍归一化标记并置 `exitMarkNormalized:true`（移除 finally 调用即失败）。
+- 验证：`npm run typecheck` 通过；`npm run lint` 通过；`npx vitest run` **246 files passed / 7 skipped，2,918 tests passed / 15 skipped**；`npm run bdd:check` 153 up to date（login-import / index 两镜像重新生成）；schema 预算闸未抬天花板（39 工具合计仍 ≤ 31,700）。
+
 ## 1.38.1 (2027-01-02)
 
 **收尾 DSH 0.4 兼容（吸收 PR #61，感谢 @pengwow），主线声明范围 `>=0.1.0-rc.2 <0.5.0-0` 的实现、元数据与文档对齐。** `e5ed45a6` 已吸收 PR #61 的宿主区间放宽与 v3 picks 目录解析（`src/workspace-picks.ts` 的 `workspaceMainDirectory`，旧宿主仍优先 `Workspace.path`）；本次补齐其余未落地部分并按当前主线适配：`safeAgents` 优先经 `ctx.get('agents')` 读取可选服务（0.4 起对未 inject 服务做属性读取会抛），仍回退旧宿主的属性读取；新增 `syncExistingAgents` 并在入口工具全部注册后调用，为安装/热重载时已存活的 registry-mode Agent 推送入口面（`bcdp_help`），`agents.list()` 缺席/异常/非数组时安静跳过；`dshReleases` 登记 `0.4.0-alpha.1: experimental`；README、package 描述与 package-lock 的区间对齐 `<0.5.0-0`。未引入 PR 的 `src/workspace-dir.ts`、其 BDD 镜像与测试（主线已有等价的 `workspace-picks.ts` + `tests/workspace-picks.test.ts`）；`lib/index.js` 已用 `npm run build` 重建。

@@ -1,3 +1,10 @@
+## 1.38.1 (2027-01-02)
+
+**收尾 DSH 0.4 兼容（吸收 PR #61，感谢 @pengwow），主线声明范围 `>=0.1.0-rc.2 <0.5.0-0` 的实现、元数据与文档对齐。** `e5ed45a6` 已吸收 PR #61 的宿主区间放宽与 v3 picks 目录解析（`src/workspace-picks.ts` 的 `workspaceMainDirectory`，旧宿主仍优先 `Workspace.path`）；本次补齐其余未落地部分并按当前主线适配：`safeAgents` 优先经 `ctx.get('agents')` 读取可选服务（0.4 起对未 inject 服务做属性读取会抛），仍回退旧宿主的属性读取；新增 `syncExistingAgents` 并在入口工具全部注册后调用，为安装/热重载时已存活的 registry-mode Agent 推送入口面（`bcdp_help`），`agents.list()` 缺席/异常/非数组时安静跳过；`dshReleases` 登记 `0.4.0-alpha.1: experimental`；README、package 描述与 package-lock 的区间对齐 `<0.5.0-0`。未引入 PR 的 `src/workspace-dir.ts`、其 BDD 镜像与测试（主线已有等价的 `workspace-picks.ts` + `tests/workspace-picks.test.ts`）；`lib/index.js` 已用 `npm run build` 重建。
+
+- 测试：`tests/tool-gate-registry.test.ts` 覆盖 `ctx.get('agents')` 读取、旧宿主回退、`syncExistingAgents` 的 registry-only 与容错边界；`tests/tool-gate-host.test.ts` 增加挂载级用例（registry 宿主 `apply()` 后已存活 Agent 拿到入口面）；`tests/host-range.test.ts` 断言 `0.4.0-alpha.1` 登记为 `experimental`。
+- 验证：`npm run typecheck` 通过；`npm test` 246 passed / 7 skipped（2913 passed / 15 skipped）；`npm run build`、`npm run bdd:check`、`npm run check:version` 通过。
+
 ## 1.38.0 (2026-12-30)
 
 **新增会话录制/回放 `bcdp_record` 与页内常驻浮层（计划 record-replay-cdp，目标版本 1.38.0）。** agent 的一次页面操作现在可以录成 `trace.json`（TraceV3），停录后按原顺序经本插件工具层重放；在常活 CDP 通道（`cdpMode=local`）上，被驱动的页面里还会出现一个可拖拽浮层（引用 / 录制 / 送入对话 + 状态行），与 DSH 观察窗互补。
